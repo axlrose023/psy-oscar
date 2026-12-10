@@ -1,11 +1,12 @@
 import datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.common.schema import Pagination, PaginationParams
 from app.api.modules.events.enums import ActivityType, EventStatus, PersonnelCategory
-
+from app.api.modules.recovery.schema import RecoveryInput
 
 # --- Nested ---
 
@@ -14,6 +15,10 @@ class EventUserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     username: str
+    last_name: str | None = None
+    first_name: str | None = None
+    patronymic: str | None = None
+    military_rank: str | None = None
 
 
 class EventAssigneeResponse(BaseModel):
@@ -25,6 +30,8 @@ class EventAssigneeResponse(BaseModel):
 
 
 class CreateEventRequest(BaseModel):
+    command_id: UUID | None = None
+    recovery: RecoveryInput | None = None
     date: datetime.date
     start_time: datetime.time | None = None
     end_time: datetime.time | None = None
@@ -33,6 +40,8 @@ class CreateEventRequest(BaseModel):
     target_unit: str | None = Field(None, max_length=200)
     respondent_id: UUID | None = None
     respondent_name: str | None = Field(None, max_length=100)
+    hr_officer_name: str | None = Field(None, max_length=100)
+    participant_ids: list[UUID] | None = None
     personnel_category: PersonnelCategory | None = None
     planned_count: int | None = Field(None, ge=0)
     actual_count: int | None = Field(None, ge=0)
@@ -43,12 +52,25 @@ class CreateEventRequest(BaseModel):
     result: str | None = None
     psychologist_id: UUID | None = None
     psychologist_ids: list[UUID] | None = None
+    training_plan_id: UUID | None = None
     task_id: UUID | None = None
 
     model_config = ConfigDict(extra="forbid")
 
 
-class UpdateEventRequest(BaseModel):
+class ScheduleCommand(BaseModel):
+    command_id: UUID | None = None
+    expected_revision: int | None = Field(default=None, ge=0)
+    model_config = ConfigDict(extra="forbid")
+
+
+class ArchiveEventRequest(ScheduleCommand):
+    reason: str = Field(default="", max_length=1000)
+
+
+class UpdateEventRequest(ScheduleCommand):
+    recovery: RecoveryInput | None = None
+    status: Literal[EventStatus.PLANNED] | None = None
     date: datetime.date | None = None
     start_time: datetime.time | None = None
     end_time: datetime.time | None = None
@@ -57,6 +79,8 @@ class UpdateEventRequest(BaseModel):
     target_unit: str | None = Field(None, max_length=200)
     respondent_id: UUID | None = None
     respondent_name: str | None = Field(None, max_length=100)
+    hr_officer_name: str | None = Field(None, max_length=100)
+    participant_ids: list[UUID] | None = None
     personnel_category: PersonnelCategory | None = None
     planned_count: int | None = Field(None, ge=0)
     actual_count: int | None = Field(None, ge=0)
@@ -68,24 +92,33 @@ class UpdateEventRequest(BaseModel):
     psychologist_ids: list[UUID] | None = None
     task_id: UUID | None = None
 
-    model_config = ConfigDict(extra="forbid")
+    @field_validator("date", "activity_type", "is_controlled")
+    @classmethod
+    def required_when_supplied(cls, value, info):
+        if value is None:
+            raise ValueError(f"{info.field_name} не може бути порожнім")
+        return value
 
 
-class CompleteEventRequest(BaseModel):
+class CompleteEventRequest(ScheduleCommand):
+    recovery: RecoveryInput | None = None
     result: str | None = None
     actual_count: int | None = Field(None, ge=0)
 
     model_config = ConfigDict(extra="forbid")
 
 
-class PostponeEventRequest(BaseModel):
+class PostponeEventRequest(ScheduleCommand):
     reason: str = Field(..., min_length=1)
     new_date: datetime.date | None = None
+    start_time: datetime.time | None = None
+    end_time: datetime.time | None = None
+    psychologist_ids: list[UUID] | None = Field(default=None, min_length=1)
 
     model_config = ConfigDict(extra="forbid")
 
 
-class CancelEventRequest(BaseModel):
+class CancelEventRequest(ScheduleCommand):
     reason: str = Field(..., min_length=1)
 
     model_config = ConfigDict(extra="forbid")
@@ -94,7 +127,19 @@ class CancelEventRequest(BaseModel):
 # --- Responses ---
 
 
+class EventParticipantResponse(BaseModel):
+    """Учасник заходу — особовий склад, що був присутній."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    user_id: UUID
+    user: EventUserResponse
+
+
 class EventResponse(BaseModel):
+    can_delete_draft: bool = False
+    schedule_revision: int = 0
+    can_archive_professional: bool = False
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -106,6 +151,8 @@ class EventResponse(BaseModel):
     target_unit: str | None
     respondent_id: UUID | None
     respondent_name: str | None
+    hr_officer_name: str | None = None
+    participants: list["EventParticipantResponse"] = []
     personnel_category: PersonnelCategory | None
     planned_count: int | None
     actual_count: int | None
@@ -125,7 +172,13 @@ class EventResponse(BaseModel):
     updated_at: datetime.datetime
 
 
+class PublicScheduleChange(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    details: dict
+
+
 class EventHistoryResponse(BaseModel):
+    schedule_change: PublicScheduleChange | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: int
@@ -147,6 +200,7 @@ class EventsPaginationParams(PaginationParams):
     respondent_id: UUID | None = None
     task_id: UUID | None = None
     is_archived: bool = False
+    is_controlled: bool | None = None
 
 
 class EventsPaginationResponse(Pagination[EventResponse]):

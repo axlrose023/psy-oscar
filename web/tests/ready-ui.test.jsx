@@ -1,0 +1,488 @@
+import { useState } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  cleanup,
+  render,
+  screen,
+  within,
+  waitFor,
+  fireEvent,
+} from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
+import UiImprovementsProvider from "../src/components/UiImprovementsProvider.jsx";
+import UiPreferencesDialog from "../src/components/UiPreferencesDialog.jsx";
+import AdaptiveDrawer from "../src/components/AdaptiveDrawer.jsx";
+import DateField from "../src/components/DateField.jsx";
+import ConfirmDialog from "../src/components/ConfirmDialog.jsx";
+import ReadyDataTable from "../src/components/ReadyDataTable.jsx";
+import DossierDynamics from "../src/components/DossierDynamics.jsx";
+import useOverlayAccessibility from "../src/hooks/useOverlayAccessibility.js";
+import useListView from "../src/hooks/useListView.js";
+import { UI_STORAGE_KEY, useUiFeatures } from "../src/lib/ui-features.js";
+import {
+  calendarEvent,
+  inclusiveRangeEnd,
+  loadCalendarEvents,
+} from "../src/lib/planning-calendar.js";
+import { parseDateInput } from "../src/lib/date-input.js";
+import { questionnaires } from "../src/api/index.js";
+
+vi.mock("../src/api/index.js", () => ({
+  questionnaires: { dynamics: vi.fn() },
+}));
+beforeEach(() => {
+  const values = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    removeItem: (key) => values.delete(key),
+  });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => ({
+      matches: false,
+      addEventListener() {},
+      removeEventListener() {},
+    })),
+  );
+  Element.prototype.scrollIntoView = vi.fn();
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+function Flags() {
+  const { features } = useUiFeatures();
+  return <output data-testid="flags">{JSON.stringify(features)}</output>;
+}
+const wrap = (children, props = {}) => (
+  <UiImprovementsProvider initialPreferences={{}} {...props}>
+    {children}
+  </UiImprovementsProvider>
+);
+
+it("rolls back each of four features independently, restores all, and persists the browser choice", async () => {
+  const user = userEvent.setup();
+  render(
+    wrap(
+      <>
+        <Flags />
+        <UiPreferencesDialog onClose={() => {}} />
+      </>,
+    ),
+  );
+  const ids = ["components", "tables", "calendar", "charts"];
+  for (let index = 0; index < ids.length; index++) {
+    const toggle = screen.getByRole("checkbox", {
+      name: new RegExp(`^${index + 1}\\.`),
+    });
+    await user.click(toggle);
+    const flags = JSON.parse(screen.getByTestId("flags").textContent);
+    expect(flags[ids[index]]).toBe(false);
+    expect(ids.filter((id) => id !== ids[index]).every((id) => flags[id])).toBe(
+      true,
+    );
+    await user.click(toggle);
+  }
+  await user.click(
+    screen.getByRole("button", { name: /Повернути попередній вигляд усіх/ }),
+  );
+  expect(
+    Object.values(JSON.parse(localStorage.getItem(UI_STORAGE_KEY))).every(
+      (v) => v === false,
+    ),
+  ).toBe(true);
+  await user.click(
+    screen.getByRole("button", { name: "Увімкнути всі доступні" }),
+  );
+  expect(
+    Object.values(JSON.parse(screen.getByTestId("flags").textContent)).every(
+      Boolean,
+    ),
+  ).toBe(true);
+});
+
+it("honors a project-wide disabled feature even when all browser switches are enabled", async () => {
+  const user = userEvent.setup();
+  render(
+    wrap(
+      <>
+        <Flags />
+        <UiPreferencesDialog onClose={() => {}} />
+      </>,
+      {
+        availability: {
+          components: true,
+          tables: true,
+          calendar: false,
+          charts: true,
+        },
+      },
+    ),
+  );
+  await user.click(
+    screen.getByRole("button", { name: "Увімкнути всі доступні" }),
+  );
+  expect(JSON.parse(screen.getByTestId("flags").textContent).calendar).toBe(
+    false,
+  );
+  expect(screen.getByRole("checkbox", { name: /^3\./ }).disabled).toBe(true);
+});
+
+it("keeps a rollback usable when local storage cannot persist preferences", async () => {
+  localStorage.setItem = () => {
+    throw new Error("storage blocked");
+  };
+  const user = userEvent.setup();
+  render(
+    wrap(
+      <>
+        <Flags />
+        <UiPreferencesDialog onClose={() => {}} />
+      </>,
+    ),
+  );
+  await user.click(screen.getByRole("checkbox", { name: /^3\./ }));
+  expect(JSON.parse(screen.getByTestId("flags").textContent).calendar).toBe(
+    false,
+  );
+  expect(screen.getByRole("alert").textContent).toContain(
+    "не дозволив зберегти",
+  );
+});
+
+it("uses the Mantine assignment drawer without changing the form payload", async () => {
+  const saved = vi.fn();
+  render(
+    wrap(
+      <AdaptiveDrawer title="Призначити тестування" onClose={() => {}}>
+        <form
+          aria-label="Призначення"
+          onSubmit={(event) => {
+            event.preventDefault();
+            saved(Object.fromEntries(new FormData(event.currentTarget)));
+          }}
+        >
+          <input name="version_id" defaultValue="original-version" />
+          <input name="norm_group" defaultValue="male" />
+          <button>Призначити</button>
+        </form>
+      </AdaptiveDrawer>,
+    ),
+  );
+  fireEvent.submit(screen.getByRole("form", { name: "Призначення" }));
+  expect(saved).toHaveBeenCalledWith({
+    version_id: "original-version",
+    norm_group: "male",
+  });
+  expect(
+    screen.getByRole("dialog", { name: "Призначити тестування" }),
+  ).toBeTruthy();
+});
+
+function DateHarness() {
+  useOverlayAccessibility();
+  const [open, setOpen] = useState(true),
+    [date, setDate] = useState("2026-11-16");
+  return (
+    <>
+      <output data-testid="date">{date}</output>
+      {open && (
+        <ConfirmDialog
+          title="Форма з датою"
+          onCancel={() => setOpen(false)}
+          onConfirm={() => {}}
+        >
+          <label>
+            Дата
+            <DateField value={date} onChange={setDate} />
+          </label>
+        </ConfirmDialog>
+      )}
+    </>
+  );
+}
+it("opens the ready date picker and consumes Escape before the parent legacy form", async () => {
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockImplementation(() => [
+    { width: 1, height: 1 },
+  ]);
+  const user = userEvent.setup();
+  render(wrap(<DateHarness />));
+  await user.click(
+    await screen.findByRole("button", { name: "Відкрити календар" }),
+  );
+  await waitFor(() =>
+    expect(
+      document.querySelector('.ready-date-field[data-calendar-open="true"]'),
+    ).toBeTruthy(),
+  );
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("dialog", { name: "Форма з датою" })).toBeTruthy();
+  expect(
+    document.querySelector('.ready-date-field[data-calendar-open="true"]'),
+  ).toBeNull();
+  expect(screen.getByTestId("date").textContent).toBe("2026-11-16");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+});
+
+it("preserves legacy date formats, date-only values and rejects impossible dates", () => {
+  expect(parseDateInput("05.07.2026")).toBe("2026-07-05");
+  expect(parseDateInput("050726")).toBe("2026-07-05");
+  expect(parseDateInput("2026-07-05")).toBe("2026-07-05");
+  expect(parseDateInput("31.02.2026")).toBeNull();
+  expect(parseDateInput("00.01.2026")).toBeNull();
+});
+
+it("hides only optional table columns, keeps zero values, and restores the complete view", async () => {
+  const user = userEvent.setup();
+  const data = [{ id: "record", name: "Людина", score: 0 }];
+  render(
+    <ReadyDataTable
+      id="test"
+      caption="Записи"
+      data={data}
+      columns={[
+        {
+          id: "name",
+          header: "Людина",
+          enableHiding: false,
+          cell: ({ row }) => row.original.name,
+        },
+        {
+          id: "score",
+          header: "Показник",
+          cell: ({ row }) => row.original.score,
+        },
+      ]}
+    />,
+  );
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("cell", { name: "0" })).toBeTruthy();
+  await user.click(screen.getByText("Колонки"));
+  expect(screen.getByRole("checkbox", { name: "Людина" }).disabled).toBe(true);
+  await user.click(screen.getByRole("checkbox", { name: "Показник" }));
+  expect(
+    within(table).queryByRole("columnheader", { name: "Показник" }),
+  ).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Відновити колонки" }));
+  expect(within(table).getByRole("cell", { name: "0" })).toBeTruthy();
+  await user.click(screen.getByRole("checkbox", { name: "Показник" }));
+  await user.keyboard("{Escape}");
+  expect(document.querySelector(".ready-columns").open).toBe(false);
+  expect(data).toEqual([{ id: "record", name: "Людина", score: 0 }]);
+});
+
+function ListHarness() {
+  const [view, setView] = useListView("", { q: "", page: 1 });
+  const location = useLocation(),
+    navigate = useNavigate();
+  return (
+    <>
+      <output data-testid="view">{JSON.stringify(view)}</output>
+      <output data-testid="url">{location.search}</output>
+      <button
+        onClick={() => {
+          const next = new URLSearchParams(location.search);
+          next.set("dossier", "person");
+          navigate(`?${next}`);
+        }}
+      >
+        Досьє
+      </button>
+      <button onClick={() => setView({ q: "новий", page: 1 })}>Пошук</button>
+    </>
+  );
+}
+it("keeps the page and search when opening a dossier and resets the page only on a new search", async () => {
+  const user = userEvent.setup();
+  render(
+    <MemoryRouter initialEntries={["/respondents?q=Коваль&page=3"]}>
+      <ListHarness />
+    </MemoryRouter>,
+  );
+  expect(JSON.parse(screen.getByTestId("view").textContent)).toEqual({
+    q: "Коваль",
+    page: 3,
+  });
+  await user.click(screen.getByRole("button", { name: "Досьє" }));
+  expect(JSON.parse(screen.getByTestId("view").textContent).page).toBe(3);
+  await user.click(screen.getByRole("button", { name: "Пошук" }));
+  expect(JSON.parse(screen.getByTestId("view").textContent)).toEqual({
+    q: "новий",
+    page: 1,
+  });
+  expect(screen.getByTestId("url").textContent).toContain("dossier=person");
+});
+
+it("loads every calendar page and reports a failed later page instead of a partial calendar", async () => {
+  const rows = Array.from({ length: 201 }, (_, i) => ({ id: String(i) }));
+  const list = vi.fn(async ({ page }) => ({
+    items: rows.slice((page - 1) * 100, page * 100),
+    total: 201,
+  }));
+  expect(await loadCalendarEvents(list, { date__gte: "2026-11-01" })).toEqual(
+    rows,
+  );
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(list).toHaveBeenLastCalledWith({
+    date__gte: "2026-11-01",
+    page: 3,
+    page_size: 100,
+  });
+  await expect(
+    loadCalendarEvents(async ({ page }) => {
+      if (page === 2) throw new Error("network");
+      return { items: rows.slice(0, 100), total: 201 };
+    }, {}),
+  ).rejects.toThrow("network");
+});
+
+it("keeps calendar dates and local times without UTC shifting or inventing an end time", () => {
+  const dateOnly = calendarEvent(
+    { id: "a", date: "2026-10-25", status: "planned", start_time: null },
+    "Бесіда",
+  );
+  expect(dateOnly.start).toBe("2026-10-25");
+  expect(dateOnly.allDay).toBe(true);
+  const timed = calendarEvent(
+    {
+      id: "b",
+      date: "2026-10-25",
+      status: "planned",
+      start_time: "09:00:00",
+      end_time: "10:00:00",
+    },
+    "Бесіда",
+  );
+  expect(timed.start).toBe("2026-10-25T09:00:00");
+  expect(timed.end).toBe("2026-10-25T10:00:00");
+  expect(inclusiveRangeEnd("2026-11-02T00:00:00+02:00")).toBe("2026-11-01");
+  expect(
+    calendarEvent({ ...timed.extendedProps.source, end_time: null }, "Бесіда")
+      .end,
+  ).toBeUndefined();
+  expect(
+    calendarEvent(
+      {
+        ...timed.extendedProps.source,
+        start_time: "01:30:00",
+        end_time: "02:00:00",
+      },
+      "Бесіда",
+    ).start,
+  ).toBe("2026-10-25T01:30:00");
+});
+
+it("compares only the same edition and norms, preserving zero, negative and unavailable values", async () => {
+  const items = [
+    {
+      id: "new",
+      version_id: "v1",
+      norm_group: "male",
+      title: "Методика",
+      version: "1",
+      submitted_at: "2026-11-16T10:00:00Z",
+      scales: [
+        { id: "A", label: "Шкала A", raw: 0, t: null },
+        { id: "B", label: "Шкала B", raw: -2, t: 40 },
+      ],
+      validity: "indeterminate",
+    },
+    {
+      id: "old",
+      version_id: "v1",
+      norm_group: "male",
+      title: "Методика",
+      version: "1",
+      submitted_at: "2026-11-15T10:00:00Z",
+      scales: [
+        { id: "A", label: "Шкала A", raw: 2, t: 50 },
+        { id: "B", label: "Шкала B", raw: 0, t: null },
+      ],
+      validity: "invalid",
+    },
+    {
+      id: "other",
+      version_id: "v2",
+      norm_group: "male",
+      title: "Методика",
+      version: "2",
+      submitted_at: "2026-11-16T10:00:00Z",
+      scales: [{ id: "A", label: "Шкала A", raw: 999, t: 999 }],
+      validity: "valid",
+    },
+  ];
+  questionnaires.dynamics.mockResolvedValue({ items, limit: 100 });
+  const original = JSON.stringify(items),
+    user = userEvent.setup();
+  render(
+    wrap(
+      <MemoryRouter>
+        <DossierDynamics respondentId="person" />
+      </MemoryRouter>,
+    ),
+  );
+  await user.selectOptions(
+    await screen.findByLabelText("Додаткова шкала"),
+    "B",
+  );
+  const table = screen.getByRole("table");
+  expect(within(table).getByRole("cell", { name: "-2" })).toBeTruthy();
+  expect(within(table).queryByRole("cell", { name: "999" })).toBeNull();
+  await user.selectOptions(screen.getByLabelText("Одиниці"), "t");
+  expect(
+    within(table).getAllByRole("cell", { name: "Недоступний" }),
+  ).toHaveLength(2);
+  expect(JSON.stringify(items)).toBe(original);
+});
+
+it("does not show another person's previous dynamics while the new dossier is loading", async () => {
+  let finish;
+  questionnaires.dynamics
+    .mockReset()
+    .mockResolvedValueOnce({
+      limit: 100,
+      items: [
+        {
+          id: "attempt",
+          version_id: "version",
+          title: "Стара методика",
+          version: "1",
+          submitted_at: "2026-11-16T10:00:00Z",
+          scales: [{ id: "A", label: "Показник", raw: 7, t: null }],
+        },
+      ],
+    })
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+  const view = (id) =>
+    wrap(
+      <MemoryRouter>
+        <DossierDynamics respondentId={id} />
+      </MemoryRouter>,
+    );
+  const { rerender } = render(view("first"));
+  await screen.findByRole("table");
+  rerender(view("second"));
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByRole("status").textContent).toContain(
+    "Завантаження динаміки",
+  );
+  finish({ items: [], limit: 100 });
+  await screen.findByText("Динаміка з’явиться після тестування");
+});

@@ -1,150 +1,295 @@
-import React, { useState, useEffect } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
-import { NAV } from "../data.js";
+import { useEffect, useId, useRef, useState } from "react";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
+import Icon, { OscarLogo } from "./Icon.jsx";
+import UiPreferencesDialog from "./UiPreferencesDialog.jsx";
+import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 
-function useClock() {
-  const [now, setNow] = useState(new Date());
-  useEffect(() => {
-    const id = setInterval(() => setNow(new Date()), 30000);
-    return () => clearInterval(id);
-  }, []);
-  return now;
-}
-
-function fmtClock(d) {
-  const p = (n) => String(n).padStart(2, "0");
-  return `${p(d.getDate())}.${p(d.getMonth() + 1)}.${d.getFullYear()} · ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-const ROLE_LABELS = { admin: "адміністратор", psychologist: "психолог", respondent: "користувач" };
-
-function OscarMark({ className = "" }) {
-  return (
-    <svg className={className} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-      <path d="M32 6 52 16v15c0 13-8.5 22.5-20 27C20.5 53.5 12 44 12 31V16L32 6Z" />
-      <path d="M32 19a13 13 0 1 0 0 26 13 13 0 0 0 0-26Zm0 7a6 6 0 1 1 0 12 6 6 0 0 1 0-12Z" />
-    </svg>
-  );
-}
-
-function userInitials(u) {
-  if (!u) return "??";
-  const l = (u.last_name || "")[0] || "";
-  const f = (u.first_name || "")[0] || "";
-  return (l + f).toUpperCase() || (u.username || "??").slice(0, 2).toUpperCase();
-}
-
-function userDisplayName(u) {
-  if (!u) return "—";
-  const parts = [u.last_name, u.first_name ? u.first_name[0] + "." : null, u.patronymic ? u.patronymic[0] + "." : null];
-  const full = parts.filter(Boolean).join(" ");
-  return full || u.username;
-}
-
-const ROUTE_META = {
-  "/":              { parent: "ГОЛОВНА",    child: "ОПЕРАТИВНИЙ ОГЛЯД" },
-  "/planning":      { parent: "ПЛАНУВАННЯ", child: "ЖУРНАЛ ЗАХОДІВ" },
-  "/tasks":         { parent: "ПОРУЧЕННЯ",  child: "ЖУРНАЛ ЗАВДАНЬ" },
-  "/profile":       { parent: "СЕРВІС",     child: "ПРОФІЛЬ" },
-  "/psychologists": { parent: "СЕРВІС",     child: "ПСИХОЛОГИ" },
-};
-
-export function TopBar({ currentUser, onLogout }) {
-  const now = useClock();
-  const location = useLocation();
-  const navigate = useNavigate();
-  const section = ROUTE_META[location.pathname] || { parent: "—", child: "" };
-  const roleLabel = ROLE_LABELS[currentUser?.role] || "—";
-  const levelLabel = currentUser?.role === "admin" ? "РІВЕНЬ ДОСТУПУ · 1" : "РІВЕНЬ ДОСТУПУ · 2";
-
-  return (
-    <div className="topbar">
-      <div className="topbar-brand">
-        <div className="topbar-brand-crest">
-          <OscarMark className="topbar-brand-mark" />
-        </div>
-        <div>
-          <div className="topbar-brand-text">Oscar</div>
-          <div className="topbar-brand-sub">АРМ психолога</div>
-        </div>
-      </div>
-      <div className="topbar-main">
-        <div className="topbar-crumbs">
-          <span>{section.parent}</span>
-          {section.child && <><i>/</i><span>{section.child}</span></>}
-        </div>
-        <div className="topbar-meta">
-          <span className="level">{levelLabel}</span>
-          <span className="clock">{fmtClock(now)}</span>
-          <button className="user topbar-user-link" type="button" onClick={() => navigate("/profile")}>
-            <span className="user-avatar">{userInitials(currentUser)}</span>
-            <span>
-              <span className="user-name">{userDisplayName(currentUser)}</span>{" "}
-              <span className="user-role">· {roleLabel}</span>
-            </span>
-          </button>
-          <button className="topbar-logout" onClick={onLogout}>Вихід →</button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const NAV_SECTIONS = [
-  { key: "workplace",  label: "Робоче місце" },
-  { key: "activities", label: "Заходи" },
-  { key: "future",     label: "Майбутні модулі" },
-  { key: "service",    label: "Сервіс" },
+const links = [
+  { to: "/", label: "Робочий стіл", icon: "home" },
+  { to: "/respondents", label: "Особовий склад", icon: "people" },
+  {
+    label: "Тестування",
+    icon: "survey",
+    children: [
+      { to: "/questionnaires", label: "Призначені тестування" },
+      { to: "/testing?tab=results", label: "Результати тестування" },
+      { to: "/questionnaires?tab=catalog", label: "Каталог методик" },
+    ],
+  },
+  {
+    label: "Документи",
+    icon: "chart",
+    children: [
+      { to: "/reports", label: "Звіти", workspaceOnly: true },
+      { to: "/selection", label: "Справи ППВ" },
+      { to: "/testing?tab=interviews", label: "Психодіагностичні бесіди" },
+      { to: "/testing?tab=certificates", label: "Довідки ППВ" },
+      { to: "/testing?tab=protocols", label: "Протоколи ППВ" },
+    ],
+  },
+  {
+    label: "Планування",
+    icon: "calendar",
+    children: [
+      { to: "/planning", label: "Календар заходів" },
+      { to: "/planning/ppsp", label: "Облік ППсП", workspaceOnly: true },
+    ],
+  },
+  { to: "/tasks", label: "Задачі", icon: "task" },
+  { to: "/psychologists", label: "Психологи", icon: "people", adminOnly: true },
 ];
 
-const ROUTE_MAP = {
-  home:          "/",
-  planning:      "/planning",
-  tasks:         "/tasks",
-  profile:       "/profile",
-  psychologists: "/psychologists",
-};
+function useNavigationDisclosure() {
+  const [open, setOpen] = useState(null);
+  const ref = useRef(null);
+  const id = useId();
 
-export function Sidebar({ role }) {
+  useEffect(() => {
+    if (!open) return;
+    const closeOutside = (event) => {
+      if (!ref.current?.contains(event.target)) setOpen(null);
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    return () => document.removeEventListener("pointerdown", closeOutside);
+  }, [open]);
+
+  const dismissal = {
+    onBlur(event) {
+      if (!event.currentTarget.contains(event.relatedTarget)) setOpen(null);
+    },
+    onKeyDown(event) {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const trigger = event.currentTarget.querySelector(
+        'button[aria-expanded="true"]',
+      );
+      if (!trigger) return;
+      event.preventDefault();
+      trigger.focus();
+      setOpen(null);
+    },
+  };
+  return { open, setOpen, ref, id, dismissal };
+}
+
+export function TopBar({
+  currentUser,
+  onLogout,
+  onToggleNavigation,
+  expanded,
+}) {
+  const [preferences, setPreferences] = useState(false);
+  const {
+    open: menu,
+    setOpen: setMenu,
+    ref: menuRef,
+    id: menuId,
+    dismissal,
+  } = useNavigationDisclosure();
+  const accountTrigger = useRef(null);
   const navigate = useNavigate();
-  const location = useLocation();
-  const items = role === "admin" ? NAV : NAV.filter((it) => !it.adminOnly);
-
-  const activeId = Object.entries(ROUTE_MAP).find(([, path]) => path === location.pathname)?.[0] || "home";
-
+  const name =
+    [currentUser?.last_name, currentUser?.first_name]
+      .filter(Boolean)
+      .join(" ") || currentUser?.username;
   return (
-    <aside className="sidebar">
-      {NAV_SECTIONS.map((sec) => {
-        const secItems = items.filter((it) => it.section === sec.key);
-        if (!secItems.length) return null;
-        return (
-          <React.Fragment key={sec.key}>
-            <div className="sidebar-section">{sec.label}</div>
-            {secItems.map((it) => (
+    <header className="topbar">
+      <button
+        className="shell-icon-button"
+        onClick={onToggleNavigation}
+        aria-expanded={expanded}
+        aria-controls="main-navigation"
+        aria-label={expanded ? "Згорнути навігацію" : "Розгорнути навігацію"}
+      >
+        <Icon name="menu" />
+      </button>
+      <NavLink
+        className="topbar-brand"
+        to="/"
+        aria-label="Oscar — робочий стіл"
+      >
+        <OscarLogo />
+      </NavLink>
+      <div className="topbar-account" ref={menuRef} {...dismissal}>
+        <button
+          className="topbar-user"
+          ref={accountTrigger}
+          aria-expanded={Boolean(menu)}
+          aria-controls={menu ? menuId : undefined}
+          onClick={() => setMenu((current) => (current ? null : "account"))}
+        >
+          <span className="shell-avatar">
+            {(name || "О")
+              .split(" ")
+              .map((x) => x[0])
+              .slice(0, 2)
+              .join("")}
+          </span>
+          <span>
+            {name}
+            <small>
+              {currentUser?.role === "admin" ? "Адміністратор" : "Психолог"}
+            </small>
+          </span>
+          <Icon name="chevron" size={16} className="topbar-user-chevron" />
+        </button>
+        {menu && (
+          <div className="account-popover" id={menuId}>
+            <button
+              onClick={() => {
+                setMenu(null);
+                navigate("/profile");
+              }}
+            >
+              <Icon name="user" />
+              Мій профіль
+            </button>
+            <button onClick={onLogout}>
+              <Icon name="logout" />
+              Вийти з кабінету
+            </button>
+            <button
+              onClick={() => {
+                accountTrigger.current?.focus({ preventScroll: true });
+                setMenu(null);
+                setPreferences(true);
+              }}
+            >
+              <Icon name="settings" />
+              Вигляд і компоненти
+            </button>
+          </div>
+        )}
+      </div>
+      {preferences && (
+        <UiPreferencesDialog onClose={() => setPreferences(false)} />
+      )}
+    </header>
+  );
+}
+function matches(to, location) {
+  const [path, query] = to.split("?");
+  if (
+    to === "/questionnaires?tab=catalog" &&
+    location.pathname === "/testing" &&
+    new URLSearchParams(location.search).get("tab") === "methodics"
+  )
+    return true;
+  if (path === "/respondents" && location.pathname.startsWith("/respondents/"))
+    return true;
+  if (
+    path === "/questionnaires" &&
+    !query &&
+    location.pathname.startsWith("/assessments/")
+  )
+    return true;
+  if (
+    location.pathname !== path &&
+    !(path === "/questionnaires" && location.pathname.startsWith(path + "/"))
+  )
+    return false;
+  const tab =
+    new URLSearchParams(location.search).get("tab") ||
+    (path === "/testing" ? "results" : null);
+  return query
+    ? tab === new URLSearchParams(query).get("tab")
+    : path !== "/questionnaires" || tab !== "catalog";
+}
+export function Sidebar({ role, expanded, onNavigate }) {
+  const { enabled } = useClinicalWorkflow();
+  const location = useLocation();
+  const { open, setOpen, ref, id, dismissal } = useNavigationDisclosure();
+  return (
+    <aside className={`sidebar ${expanded ? "is-expanded" : ""}`} ref={ref}>
+      <nav id="main-navigation" aria-label="Основна навігація">
+        {links
+          .filter((x) => !x.adminOnly || role === "admin")
+          .map((x) => ({
+            ...x,
+            children: x.children?.filter(
+              (child) => !child.workspaceOnly || enabled,
+            ),
+          }))
+          .map((item) => {
+            const active = item.children
+              ? item.children.some((x) => matches(x.to, location))
+              : matches(item.to, location);
+            const isOpen = open === item.label;
+            const flyoutId = `${id}-${item.icon}`;
+            return (
               <div
-                key={it.id}
-                className={`nav-item ${activeId === it.id ? "active" : ""} ${it.disabled ? "disabled" : ""}`}
-                onClick={() => !it.disabled && ROUTE_MAP[it.id] ? navigate(ROUTE_MAP[it.id]) : undefined}
-                aria-disabled={it.disabled ? "true" : undefined}
-                title={it.disabled ? "Буде доступно в наступних версіях" : undefined}
+                className={`nav-group ${active ? "is-active" : ""}`}
+                key={item.label}
+                {...(isOpen ? dismissal : {})}
               >
-                <span className="nav-code">{it.code}</span>
-                <span className="nav-label">{it.label}</span>
-                {(it.badge || it.disabled) && <span className="nav-badge">{it.badge || "пізніше"}</span>}
+                {item.children ? (
+                  <>
+                    <button
+                      className={`nav-item ${active ? "active" : ""}`}
+                      aria-label={item.label}
+                      title={item.label}
+                      aria-expanded={isOpen}
+                      aria-controls={isOpen ? flyoutId : undefined}
+                      onClick={() =>
+                        setOpen((current) =>
+                          current === item.label ? null : item.label,
+                        )
+                      }
+                    >
+                      <Icon name={item.icon} />
+                      <span className="nav-label">{item.label}</span>
+                      <Icon className="nav-chevron" name="chevron" size={15} />
+                    </button>
+                    {isOpen && (
+                      <div className="nav-flyout" id={flyoutId}>
+                        <strong>{item.label}</strong>
+                        {item.children.map((child) => (
+                          <Link
+                            key={child.to}
+                            to={child.to}
+                            className={
+                              matches(child.to, location) ? "active" : ""
+                            }
+                            aria-current={
+                              matches(child.to, location) ? "page" : undefined
+                            }
+                            onClick={() => {
+                              setOpen(null);
+                              onNavigate?.();
+                            }}
+                          >
+                            {child.label}
+                          </Link>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <NavLink
+                    to={item.to}
+                    end
+                    className={`nav-item ${active ? "active" : ""}`}
+                    aria-label={item.label}
+                    aria-current={active ? "page" : undefined}
+                    title={item.label}
+                    onClick={() => {
+                      setOpen(null);
+                      onNavigate?.();
+                    }}
+                  >
+                    <Icon name={item.icon} />
+                    <span className="nav-label">{item.label}</span>
+                  </NavLink>
+                )}
               </div>
-            ))}
-          </React.Fragment>
-        );
-      })}
+            );
+          })}
+      </nav>
+      <div className="sidebar-bottom">
+        <span className="sidebar-signature">Oscar</span>
+      </div>
     </aside>
   );
 }
-
 export function StatusBar() {
-  return (
-    <div className="statusbar">
-      <span className="ok">● З'єднання захищене</span>
-      <span style={{ marginLeft: "auto" }}>ДЛЯ СЛУЖБОВОГО КОРИСТУВАННЯ</span>
-    </div>
-  );
+  return null;
 }

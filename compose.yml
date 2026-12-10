@@ -65,8 +65,11 @@ services:
       POSTGRES_USER: ${APP__POSTGRES__USER}
       POSTGRES_PASSWORD: ${APP__POSTGRES__PASSWORD}
       POSTGRES_DB: ${APP__POSTGRES__DB}
+      # postgres:18 більше не додає правило для зовнішніх підключень —
+      # без цього бекенд з хоста не достукається до бази у свіжому томі
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
     volumes:
-      - db_data:/var/lib/postgresql/data
+      - db_data:/var/lib/postgresql
     ports:
       - "5432:5432"
     healthcheck:

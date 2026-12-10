@@ -4,11 +4,20 @@ from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
 from fastapi import APIRouter, Depends, Path
 from fastapi.responses import StreamingResponse
+from sqlalchemy import select
 
 from app.api.modules.auth.services.auth import AuthenticatePsychologist, AuthenticateSSE
-from app.api.modules.notifications.schema import NotificationListResponse, NotificationResponse
-from app.api.modules.notifications.service import NotificationService, _channel, _get_redis
+from app.api.modules.notifications.schema import (
+    NotificationListResponse,
+    NotificationResponse,
+)
+from app.api.modules.notifications.service import (
+    NotificationService,
+    _channel,
+    _get_redis,
+)
 from app.api.modules.users.models import User
+from app.database.uow import UnitOfWork
 
 router = APIRouter(route_class=DishkaRoute)
 
@@ -17,6 +26,7 @@ router = APIRouter(route_class=DishkaRoute)
 
 @router.get("/stream", include_in_schema=True)
 async def notifications_stream(
+    uow: FromDishka[UnitOfWork],
     current_user: User = Depends(AuthenticateSSE()),
 ) -> StreamingResponse:
     """
@@ -24,6 +34,23 @@ async def notifications_stream(
     Client connects once and receives events as they arrive.
     """
     user_id = current_user.id
+    session_version = current_user.session_version
+    await uow.rollback()  # Release the connection before waiting on Redis.
+
+    async def has_access() -> bool:
+        try:
+            return bool(
+                await uow.session.scalar(
+                    select(User.id).where(
+                        User.id == user_id,
+                        User.is_active.is_(True),
+                        User.is_archived.is_(False),
+                        User.session_version == session_version,
+                    )
+                )
+            )
+        finally:
+            await uow.rollback()
 
     async def event_generator():
         r = _get_redis()
@@ -34,6 +61,8 @@ async def notifications_stream(
             yield "event: connected\ndata: {}\n\n"
             while True:
                 message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=25.0)
+                if not await has_access():
+                    return
                 if message and message["type"] == "message":
                     data = message["data"]
                     yield f"event: notification\ndata: {data}\n\n"

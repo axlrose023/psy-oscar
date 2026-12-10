@@ -1,0 +1,51 @@
+import { useLocation, useSearchParams } from "react-router-dom";
+import { useEffect, useState } from "react";
+
+// URL is the source of truth, including Back and opening/closing a dossier.
+export default function useListView(prefix, defaults) {
+  const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
+  const field = (key) => (prefix ? `${prefix}_${key}` : key);
+  const view = Object.fromEntries(
+    Object.entries(defaults).map(([key, fallback]) => {
+      const raw = params.get(field(key));
+      const value =
+        raw === null
+          ? fallback
+          : typeof fallback === "boolean"
+            ? raw === "1"
+            : typeof fallback === "number"
+              ? Math.max(1, Number.parseInt(raw, 10) || fallback)
+              : raw;
+      return [key, value];
+    }),
+  );
+  function update(patch) {
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        const changes = typeof patch === "function" ? patch(view) : patch;
+        for (const [key, value] of Object.entries(changes)) {
+          if (value === defaults[key] || value === "" || value == null)
+            next.delete(field(key));
+          else
+            next.set(
+              field(key),
+              typeof value === "boolean" ? (value ? "1" : "0") : String(value),
+            );
+        }
+        return next;
+      },
+      { replace: true, preventScrollReset: true, state },
+    );
+  }
+  return [view, update];
+}
+export function useDebouncedSearch(value) {
+  const [query, setQuery] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(value), 300);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return query;
+}

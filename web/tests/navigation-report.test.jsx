@@ -1,0 +1,260 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { ClinicalWorkflowContext } from "../src/lib/clinical-workflow.jsx";
+import { Sidebar, TopBar } from "../src/components/Shell.jsx";
+import RespondentReportPage, {
+  ReportRecord,
+} from "../src/pages/RespondentReport.jsx";
+import {
+  loadRespondentResults,
+  reportRecords,
+} from "../src/lib/respondent-report.js";
+import { users, testing, questionnaires } from "../src/api/index.js";
+vi.mock("../src/api/index.js", () => ({
+  users: { get: vi.fn() },
+  testing: { listResults: vi.fn() },
+  questionnaires: { detail: vi.fn() },
+}));
+const person = { id: "p", last_name: "Демо", first_name: "Людина" };
+const manual = {
+  id: "r1",
+  respondent: person,
+  psychologist: { last_name: "Психолог" },
+  methodic: { id: "m1", name: "Архівна ручна методика", is_active: false },
+  test_date: "2026-11-15",
+  activity_type: "ppv",
+  scale_results: { Нуль: 0 },
+  notes: "Збережена примітка",
+  is_valid: false,
+};
+const electronic = {
+  ...manual,
+  id: "r2",
+  attempt_id: "a2",
+  methodic: { id: "m2", name: "Електронна методика" },
+  test_date: "2026-11-16",
+  activity_type: "adaptation",
+};
+const detail = {
+  id: "a2",
+  respondent_id: "p",
+  status: "scored",
+  version: "2",
+  norm_group_label: "Чоловіча таблиця",
+  answered: 2,
+  total: 2,
+  calculation: { validity: "indeterminate" },
+  report: {
+    kind: "mbdo",
+    scales: [
+      {
+        id: "5",
+        label: "Шкала 5",
+        raw: null,
+        t: null,
+        corrected: null,
+        alternatives: { "5_variant_1": 0, "5_variant_2": 3 },
+        issue: "Відповідність ключа не підтверджено",
+      },
+      { id: "L", label: "L", raw: 0, t: 0, corrected: 0 },
+    ],
+  },
+  conclusion: "Збережений висновок",
+  reviewed_at: "2026-11-16T10:00:00Z",
+  reviewed_by_name: "Психолог",
+  warnings: ["Зауваження джерела"],
+  source: "Джерело.doc; SHA256 " + "a".repeat(64),
+};
+function mount(element, url = "/") {
+  const router = createMemoryRouter(
+    [
+      {
+        path: url.includes("/respondents/") ? "/respondents/:id/report" : "*",
+        element: (
+          <ClinicalWorkflowContext.Provider
+            value={{ enabled: true, available: true }}
+          >
+            {element}
+          </ClinicalWorkflowContext.Provider>
+        ),
+      },
+    ],
+    { initialEntries: [url] },
+  );
+  render(<RouterProvider router={router} />);
+  return router;
+}
+beforeEach(() => {
+  vi.clearAllMocks();
+  users.get.mockResolvedValue(person);
+  testing.listResults.mockResolvedValue({
+    items: [manual, electronic],
+    total: 2,
+  });
+  questionnaires.detail.mockResolvedValue(detail);
+  vi.stubGlobal("print", vi.fn());
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+it("shows one catalogue and highlights only its matching query in the sidebar", async () => {
+  const user = userEvent.setup();
+  mount(
+    <Sidebar role="psychologist" expanded />,
+    "/questionnaires?tab=catalog",
+  );
+  await user.click(screen.getByRole("button", { name: "Тестування" }));
+  const links = screen.getAllByRole("link");
+  expect(
+    links.filter(
+      (l) => l.getAttribute("href") === "/questionnaires?tab=catalog",
+    ),
+  ).toHaveLength(1);
+  expect(
+    links
+      .filter((l) => l.getAttribute("aria-current") === "page")
+      .map((l) => l.textContent),
+  ).toEqual(["Каталог методик"]);
+  expect(screen.queryByRole("button", { name: "Методики" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Психологи" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Мій профіль" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "Планування" }));
+  expect(
+    screen.getByRole("link", { name: "Облік ППсП" }).getAttribute("href"),
+  ).toBe("/planning/ppsp");
+});
+
+it("closes navigation disclosures on Escape or when focus leaves", async () => {
+  const user = userEvent.setup();
+  mount(
+    <>
+      <TopBar currentUser={{ username: "Психолог" }} expanded />
+      <Sidebar role="psychologist" expanded />
+    </>,
+  );
+  const account = screen.getByRole("button", { name: /Психолог/ });
+  const testing = screen.getByRole("button", { name: "Тестування" });
+  const destinations = [
+    [account, "button", "Мій профіль", "Вигляд і компоненти"],
+    [testing, "link", "Призначені тестування", "Каталог методик"],
+  ];
+
+  for (const [trigger, role, first, last] of destinations) {
+    await user.click(trigger);
+    await user.tab();
+    const item = screen.getByRole(role, { name: first });
+    expect(document.activeElement).toBe(item);
+    const popover = document.getElementById(trigger.getAttribute("aria-controls"));
+    expect(popover?.contains(item)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+
+    await user.keyboard("{Enter}");
+    screen.getByRole(role, { name: last }).focus();
+    await user.tab();
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  }
+});
+
+it("loads every results page and preserves archived manual methods", async () => {
+  const all = Array.from({ length: 201 }, (_, i) => ({
+    ...manual,
+    id: "r" + i,
+  }));
+  const list = vi.fn(async ({ page }) => ({
+    total: all.length,
+    items: all.slice((page - 1) * 100, page * 100),
+  }));
+  const records = await loadRespondentResults(list, "p");
+  expect(records).toHaveLength(201);
+  expect(list).toHaveBeenCalledTimes(3);
+  expect(records[0].methodic.is_active).toBe(false);
+  expect(
+    reportRecords([manual, electronic], {
+      from: "2026-11-16",
+      to: "2026-11-16",
+      activity: "adaptation",
+    }),
+  ).toEqual([electronic]);
+});
+it("rejects partial or mismatched-person results rather than printing an incomplete report", async () => {
+  await expect(
+    loadRespondentResults(
+      vi.fn().mockResolvedValue({ items: [manual], total: 2 }),
+      "p",
+    ),
+  ).rejects.toThrow("повний перелік");
+  await expect(
+    loadRespondentResults(
+      vi.fn().mockResolvedValue({ items: [manual], total: 1 }),
+      "other",
+    ),
+  ).rejects.toThrow("повний перелік");
+  const list = vi
+    .fn()
+    .mockResolvedValueOnce({
+      items: Array.from({ length: 100 }, (_, i) => ({
+        ...manual,
+        id: "r" + i,
+      })),
+      total: 101,
+    })
+    .mockRejectedValueOnce(new Error("Збій сторінки"));
+  await expect(loadRespondentResults(list, "p")).rejects.toThrow(
+    "Збій сторінки",
+  );
+});
+it("keeps zero values, unavailable norms, source limitations and the saved clinician conclusion", () => {
+  mount(
+    <>
+      <ReportRecord record={manual} />
+      <ReportRecord record={electronic} detail={detail} />
+    </>,
+  );
+  expect(screen.getAllByText("0").length).toBeGreaterThan(0);
+  expect(screen.getByText(/ММ: 0; Mf: 3/)).toBeTruthy();
+  expect(screen.getByText("Відповідність ключа не підтверджено")).toBeTruthy();
+  expect(screen.getByText("Збережений висновок")).toBeTruthy();
+  expect(screen.getByText("Зауваження джерела")).toBeTruthy();
+  expect(screen.queryByText(/a{64}/)).toBeNull();
+});
+it("waits for all automatic results before enabling print and passes a return link", async () => {
+  let resolve;
+  questionnaires.detail.mockReturnValue(
+    new Promise((r) => {
+      resolve = r;
+    }),
+  );
+  const user = userEvent.setup();
+  mount(<RespondentReportPage />, "/respondents/p/report");
+  await waitFor(() => expect(questionnaires.detail).toHaveBeenCalledWith("a2"));
+  expect(screen.getByRole("button", { name: "Друк / PDF" }).disabled).toBe(
+    true,
+  );
+  resolve(detail);
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Друк / PDF" }).disabled).toBe(
+      false,
+    ),
+  );
+  expect(screen.getByText("Архівна ручна методика")).toBeTruthy();
+  expect(screen.getByText("Електронна методика")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Друк / PDF" }));
+  expect(window.print).toHaveBeenCalledOnce();
+});
+it("shows a failed result load without offering a partial PDF", async () => {
+  questionnaires.detail.mockRejectedValue(
+    new Error("Немає доступу до результату"),
+  );
+  mount(<RespondentReportPage />, "/respondents/p/report");
+  await screen.findByRole("alert");
+  expect(screen.getByRole("button", { name: "Друк / PDF" }).disabled).toBe(
+    true,
+  );
+  expect(screen.queryByText("Архівна ручна методика")).toBeNull();
+});

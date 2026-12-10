@@ -1,9 +1,8 @@
-from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 
-from app.api.modules.events.enums import EventStatus
 from app.api.modules.events.models import Event, EventHistory
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
@@ -22,6 +21,13 @@ class EventManager:
             )
         return event
 
+    async def _get_event_for_update(self, event_id: UUID) -> Event:
+        # Lock only the calendar row, without the outer joins used for display.
+        await self.uow.session.scalar(
+            select(Event.id).where(Event.id == event_id).with_for_update()
+        )
+        return await self._get_event_or_404(event_id)
+
     def _ensure_can_modify(self, event: Event, user: User) -> None:
         if user.role == UserRole.admin:
             return
@@ -32,7 +38,13 @@ class EventManager:
             )
 
     async def _record_history(
-        self, event_id: UUID, changed_by_id: UUID, event_type: str, description: str
+        self,
+        event_id: UUID,
+        changed_by_id: UUID,
+        event_type: str,
+        description: str,
+        *,
+        schedule=None,
     ) -> None:
         history = EventHistory(
             event_id=event_id,
@@ -41,16 +53,17 @@ class EventManager:
             description=description,
         )
         await self.uow.event_history.create(history)
+        if schedule:
+            event, before, body = schedule
+            from app.api.modules.events.models import ScheduleChange
+            from app.api.modules.events.schedule import signature, slot
 
-    def _check_overdue(self, event: Event) -> Event:
-        if (
-            event.status in (EventStatus.DRAFT, EventStatus.PLANNED)
-            and event.execution_deadline
-        ):
-            now = datetime.now(UTC)
-            deadline = event.execution_deadline
-            if deadline.tzinfo is None:
-                deadline = deadline.replace(tzinfo=UTC)
-            if deadline < now:
-                event.status = EventStatus.OVERDUE
-        return event
+            self.uow.session.add(
+                ScheduleChange(
+                    history_id=history.id,
+                    author_id=changed_by_id,
+                    command_id=body.command_id if body else None,
+                    fingerprint=signature(event_type, body),
+                    details={"before": before, "after": slot(event)},
+                )
+            )

@@ -1,0 +1,381 @@
+import CaseLink from "../components/CaseLink.jsx";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { supervised, testing, workflow } from "../api/index.js";
+import { ACTIVITY_TYPES, PPV_VERDICTS } from "../data.js";
+import { safeReturn } from "../lib/clinical-workflow.jsx";
+import { fmtDate } from "../lib/people.js";
+import Icon from "../components/Icon.jsx";
+import ConfirmDialog from "../components/ConfirmDialog.jsx";
+import UnsavedNavigationGuard from "../components/UnsavedNavigationGuard.jsx";
+
+const statuses = {
+  assigned: "Призначено",
+  in_progress: "Проходиться",
+  scored: "Завершено",
+  cancelled: "Скасовано",
+};
+const materialKinds = [
+  [
+    "interview",
+    "Бесіда",
+    "interviews",
+    "interview_date",
+    "onOpenInterview",
+    "onNewInterview",
+  ],
+  [
+    "certificate",
+    "Довідка ППВ",
+    "certificates",
+    "certificate_date",
+    "onOpenCertificate",
+    "onNewCertificate",
+  ],
+  [
+    "protocol",
+    "Протокол ППВ",
+    "protocols",
+    "protocol_date",
+    "onOpenProtocol",
+    "onNewProtocol",
+  ],
+];
+export default function AssessmentPage({ actions }) {
+  const { id } = useParams(),
+    navigate = useNavigate(),
+    location = useLocation();
+  const [data, setData] = useState(null),
+    [dossier, setDossier] = useState(null),
+    [error, setError] = useState(""),
+    [materialError, setMaterialError] = useState(""),
+    [conclusion, setConclusion] = useState(""),
+    [materials, setMaterials] = useState({}),
+    [busy, setBusy] = useState(false),
+    [launch, setLaunch] = useState(false),
+    [saved, setSaved] = useState(false);
+  const dirty =
+    !!data &&
+    (conclusion !== (data.conclusion || "") ||
+      JSON.stringify(materials) !== JSON.stringify(data.materials || {}));
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    dirtyRef.current = dirty;
+  }, [dirty]);
+  const load = useCallback(async () => {
+    try {
+      const result = await workflow.assessment(id);
+      if (!dirtyRef.current) {
+        setData(result);
+        setConclusion(result.conclusion || "");
+        setMaterials(result.materials || {});
+      }
+      setError("");
+      try {
+        setDossier(await testing.dossier(result.respondent_id));
+        setMaterialError("");
+      } catch (e) {
+        setMaterialError(e.message);
+      }
+    } catch (e) {
+      setError(e.message);
+    }
+  }, [id]);
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      if (active) load();
+    }, 0);
+    window.__assessmentReload = load;
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      if (window.__assessmentReload === load) delete window.__assessmentReload;
+    };
+  }, [load]);
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    setSaved(false);
+    try {
+      const d = await workflow.updateAssessment(id, {
+        revision: data.revision,
+        conclusion: conclusion.trim() || null,
+        materials,
+      });
+      setData(d);
+      setConclusion(d.conclusion || "");
+      setMaterials(d.materials || {});
+      setSaved(true);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function start() {
+    setBusy(true);
+    try {
+      await supervised.launch(data.next_attempt_id);
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+      setLaunch(false);
+    }
+  }
+  const completed = data?.completed === data?.total;
+  return (
+    <div className="page assessment-page">
+      <CaseLink kind="assessment" id={id}/>
+      <UnsavedNavigationGuard when={dirty} />
+      <button
+        className="btn ghost workspace-back"
+        onClick={() =>
+          navigate(
+            safeReturn(
+              location.state?.returnTo,
+              data ? `/respondents/${data.respondent_id}` : "/questionnaires",
+            ),
+          )
+        }
+      >
+        <Icon name="arrow" size={16} />
+        Повернутися
+      </button>
+      {error && (
+        <p role="alert" className="ef-error">
+          {error}{" "}
+          {!data && (
+            <button className="text-btn" onClick={load}>
+              Повторити
+            </button>
+          )}
+        </p>
+      )}
+      {!data && !error && <p role="status">Завантаження обстеження…</p>}
+      {data && (
+        <>
+          <div className="workspace-page-heading">
+            <div>
+              <span className="workspace-eyebrow">
+                {ACTIVITY_TYPES.find((a) => a.value === data.activity_type)
+                  ?.label || data.activity_type}{" "}
+                · {fmtDate(data.created_at?.slice(0, 10))}
+              </span>
+              <h1>{data.name}</h1>
+              <button
+                className="table-link"
+                onClick={() =>
+                  navigate(`/respondents/${data.respondent_id}`, {
+                    state: { returnTo: location.pathname },
+                  })
+                }
+              >
+                {data.respondent_name}
+              </button>
+            </div>
+            {data.next_attempt_id && (
+              <button
+                className="btn primary"
+                disabled={busy || dirty}
+                onClick={() => setLaunch(true)}
+              >
+                <Icon name="play" size={17} />
+                {data.status === "assigned"
+                  ? "Розпочати обстеження"
+                  : "Продовжити обстеження"}
+              </button>
+            )}
+          </div>
+          <div className="assessment-summary">
+            <div>
+              <strong>
+                {data.completed} <span>/ {data.total}</span>
+              </strong>
+              <span>методик завершено</span>
+            </div>
+            <div>
+              <strong>
+                {completed
+                  ? "Методики завершено"
+                  : data.status === "interrupted"
+                    ? "Є скасована методика"
+                    : "Обстеження триває"}
+              </strong>
+              <span>
+                {data.conclusion
+                  ? "Підсумок психолога збережено"
+                  : "Підсумок психолога ще не внесено"}
+              </span>
+            </div>
+          </div>
+          <section className="workspace-panel">
+            <div className="workspace-section-head">
+              <h2>Методики обстеження</h2>
+              <span className="hint">Результат кожної зберігається окремо</span>
+            </div>
+            <ol className="assessment-attempts">
+              {data.items.map((a, i) => (
+                <li key={a.id}>
+                  <span className="assessment-position">{i + 1}</span>
+                  <div>
+                    <strong>{a.title}</strong>
+                    <small>
+                      {a.answered} / {a.total} відповідей
+                      {a.status === "scored"
+                        ? a.reviewed_at
+                          ? " · Висновок внесено"
+                          : " · Очікує висновку"
+                        : ""}
+                    </small>
+                  </div>
+                  <span className={`qt-status qt-status-${a.status}`}>
+                    {statuses[a.status]}
+                  </span>
+                  <button
+                    className="btn ghost small"
+                    onClick={() =>
+                      navigate(`/questionnaires/${a.id}`, {
+                        state: { returnTo: location.pathname },
+                      })
+                    }
+                  >
+                    {a.status === "scored" ? "Результат" : "Переглянути"}
+                  </button>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <form onSubmit={save} className="assessment-record-form">
+            <section className="workspace-panel">
+              <div className="workspace-section-head">
+                <div>
+                  <h2>Матеріали обстеження</h2>
+                  <p className="hint">
+                    Оберіть записи, які стосуються саме цього обстеження.
+                  </p>
+                </div>
+              </div>
+              {materialError ? (
+                <p className="ef-error" role="alert">
+                  {materialError}{" "}
+                  <button className="text-btn" onClick={load}>
+                    Повторити
+                  </button>
+                </p>
+              ) : !dossier ? (
+                <p role="status">Завантаження матеріалів…</p>
+              ) : (
+                <div className="assessment-materials">
+                  {materialKinds.map(
+                    ([key, label, list, date, open, create]) => (
+                      <div key={key} className="assessment-material-row">
+                        <label className="field">
+                          <span className="field-label">{label}</span>
+                          <select
+                            name={`assessment_${key}`}
+                            className="select"
+                            disabled={busy}
+                            value={materials[key] || ""}
+                            onChange={(e) => {
+                              setSaved(false);
+                              setMaterials((old) => {
+                                const next = { ...old };
+                                if (e.target.value) next[key] = e.target.value;
+                                else delete next[key];
+                                return next;
+                              });
+                            }}
+                          >
+                            <option value="">Не обрано</option>
+                            {dossier[list].map((item) => (
+                              <option key={item.id} value={item.id}>
+                                {fmtDate(item[date])} ·{" "}
+                                {item.psychologist?.last_name || "Психолог"}
+                                {key === "certificate"
+                                  ? ` · ${PPV_VERDICTS.find((v) => v.value === item.verdict)?.label || "Висновок у довідці"}`
+                                  : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        {materials[key] && (
+                          <button
+                            type="button"
+                            className="btn ghost small"
+                            onClick={() => actions[open](materials[key])}
+                          >
+                            Відкрити
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="text-btn"
+                          onClick={() => actions[create](data.respondent_id)}
+                        >
+                          <Icon name="plus" size={15} />
+                          Додати
+                        </button>
+                      </div>
+                    ),
+                  )}
+                </div>
+              )}
+              <p className="hint">
+                Вибір документів зберігає зв’язки. Комплектність протоколу
+                перевіряється в самому документі.
+              </p>
+            </section>
+            <section className="workspace-panel">
+              <label className="field">
+                <span className="workspace-field-heading">
+                  Підсумок психолога
+                </span>
+                <span className="hint">
+                  Загальний підсумок цього обстеження. Висновки окремих методик
+                  залишаються в їхніх результатах.
+                </span>
+                <textarea
+                  name="assessment_conclusion"
+                  className="textarea"
+                  rows={6}
+                  maxLength={5000}
+                  disabled={busy}
+                  value={conclusion}
+                  onChange={(e) => {
+                    setConclusion(e.target.value);
+                    setSaved(false);
+                  }}
+                />
+                <small className="hint">{conclusion.length} / 5000</small>
+              </label>
+              <div className="workspace-form-footer">
+                <span className="hint" role="status">
+                  {saved
+                    ? "Матеріали та підсумок збережено."
+                    : dirty
+                      ? "Є незбережені зміни"
+                      : ""}
+                </span>
+                <button className="btn primary" disabled={!dirty || busy}>
+                  {busy ? "Зберігаємо…" : "Зберегти"}
+                </button>
+              </div>
+            </section>
+          </form>
+        </>
+      )}
+      {launch && (
+        <ConfirmDialog
+          title="Передати екран респонденту?"
+          message={`${data.respondent_name}. Методики відкриватимуться послідовно. Для повернення до кабінету потрібен ваш пароль.`}
+          confirmText="Передати екран"
+          disabled={busy}
+          onCancel={() => setLaunch(false)}
+          onConfirm={start}
+        />
+      )}
+    </div>
+  );
+}

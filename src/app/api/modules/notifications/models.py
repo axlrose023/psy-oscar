@@ -1,7 +1,17 @@
 import datetime
 import uuid
 
-from sqlalchemy import UUID, Boolean, DateTime, ForeignKey, Integer, String, Text, func, text
+from sqlalchemy import (
+    UUID,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base

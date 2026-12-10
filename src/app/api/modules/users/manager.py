@@ -1,14 +1,19 @@
 import datetime
+from collections import Counter
 from uuid import UUID
 
 import bcrypt
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 
 from app.api.common.utils import build_filters
 from app.api.modules.auth.manager import AuthService
+from app.api.modules.events.enums import ActivityType
+from app.api.modules.events.models import Event
+from app.api.modules.testing.models import InterviewProtocol, PpvCertificate, TestResult
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import (
+    RespondentAssignment,
     User,
     UserCourse,
     UserDiscipline,
@@ -19,11 +24,41 @@ from app.api.modules.users.models import (
 from app.api.modules.users.schema import (
     ChangePasswordRequest,
     CreateUserRequest,
+    DirectoryOption,
+    RespondentDirectoryOptions,
     UpdateUserProfileRequest,
     UsersPaginationParams,
     UsersPaginationResponse,
+    WorkloadItem,
+    WorkloadParams,
+    WorkloadResponse,
 )
 from app.database.uow import UnitOfWork
+
+_WORKLOAD_LIMIT = 1000
+
+
+def current_assignment():
+    today = datetime.date.today()
+    return (
+        RespondentAssignment.is_active.is_(True),
+        RespondentAssignment.start_date <= today,
+        or_(
+            RespondentAssignment.end_date.is_(None),
+            RespondentAssignment.end_date >= today,
+        ),
+    )
+
+
+def _person_label(user: "User | None") -> str | None:
+    """ПІБ людини для звітів; логін — лише як запасний варіант."""
+    if user is None:
+        return None
+    full_name = " ".join(
+        part for part in (user.last_name, user.first_name, user.patronymic) if part
+    )
+    return full_name or user.username
+
 
 # Mapping: related entity name → model class
 _RELATED_MODELS = {
@@ -58,12 +93,22 @@ class UserService:
             )
         return user
 
-    def _ensure_can_edit(self, target_id: UUID, current_user: User) -> None:
-        if current_user.role != UserRole.admin and current_user.id != target_id:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="You can only edit your own profile",
-            )
+    async def _ensure_can_edit(self, target_id: UUID, current_user: User) -> None:
+        """Адмін — будь-кого; будь-хто — себе; психолог — ще й картки особового складу.
+
+        Останнє прямо випливає з Інструкції: картку психологічного супроводу
+        кандидата заповнює закріплений психолог, а не адміністратор системи.
+        """
+        if current_user.role == UserRole.admin or current_user.id == target_id:
+            return
+        if current_user.role == UserRole.psychologist:
+            target = await self._get_user_or_404(target_id)
+            if target.role == UserRole.respondent:
+                return
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ви можете редагувати свій профіль та картки особового складу",
+        )
 
     async def _get_related_or_404(
         self, entity_name: str, entity_id: UUID, user_id: UUID
@@ -89,8 +134,46 @@ class UserService:
         pagination_data = params.model_dump(exclude_unset=True)
         pagination_data.pop("page_size", None)
         pagination_data.pop("page", None)
+        search = pagination_data.pop("search", None)
+        for key in ("departments", "psychologist_ids", "without_psychologist"):
+            pagination_data.pop(key, None)
 
         filters = build_filters(User, pagination_data)
+        if params.departments or params.psychologist_ids or params.without_psychologist:
+            filters.append(User.role == UserRole.respondent)
+        if params.departments:
+            filters.append(
+                User.department_key.in_(
+                    [value.casefold() for value in params.departments]
+                )
+            )
+        if params.psychologist_ids or params.without_psychologist:
+            assignment = select(RespondentAssignment.id).where(
+                RespondentAssignment.respondent_id == User.id, *current_assignment()
+            )
+            matches = []
+            if params.psychologist_ids:
+                matches.append(
+                    assignment.where(
+                        RespondentAssignment.psychologist_id.in_(
+                            params.psychologist_ids
+                        )
+                    ).exists()
+                )
+            if params.without_psychologist:
+                matches.append(~assignment.exists())
+            filters.append(or_(*matches))
+        if search:
+            term = f"%{search}%"
+            filters.append(
+                or_(
+                    User.last_name.ilike(term),
+                    User.first_name.ilike(term),
+                    User.patronymic.ilike(term),
+                    User.username.ilike(term),
+                    User.tax_number.ilike(term),
+                )
+            )
 
         users = await self.uow.users.get_all(
             limit=params.page_size,
@@ -108,7 +191,57 @@ class UserService:
     async def get_user_by_id(self, user_id: UUID) -> User:
         return await self._get_detail_or_404(user_id)
 
-    async def create_user(self, request: CreateUserRequest) -> User:
+    async def respondent_directory_options(
+        self, current_user: User, include_inactive: bool
+    ) -> RespondentDirectoryOptions:
+        respondents = [User.role == UserRole.respondent]
+        if not include_inactive:
+            respondents.extend([User.is_active.is_(True), User.is_archived.is_(False)])
+        departments = await self.uow.session.execute(
+            select(User.department_key, func.min(User.department).label("name"))
+            .where(*respondents, User.department_key.is_not(None))
+            .group_by(User.department_key)
+            .order_by("name", User.department_key)
+        )
+        assigned = (
+            select(RespondentAssignment.psychologist_id)
+            .join(User, User.id == RespondentAssignment.respondent_id)
+            .where(*respondents, *current_assignment())
+        )
+        staff = await self.uow.session.scalars(
+            select(User)
+            .where(
+                or_(
+                    (User.role == UserRole.psychologist) & User.is_archived.is_(False),
+                    User.id.in_(assigned),
+                    User.id == current_user.id,
+                )
+            )
+            .order_by(User.last_name, User.first_name, User.username, User.id)
+        )
+        named_staff = [(user, _person_label(user) or user.username) for user in staff]
+        name_counts = Counter(name for _, name in named_staff)
+        return RespondentDirectoryOptions(
+            departments=[
+                DirectoryOption(value=key, label=name) for key, name in departments
+            ],
+            psychologists=[
+                DirectoryOption(
+                    value=str(user.id),
+                    label=(f"{name} ({user.username})" if name_counts[name] > 1 else name)
+                    + (
+                        " · архів"
+                        if user.is_archived
+                        else " · неактивний"
+                        if not user.is_active
+                        else ""
+                    ),
+                )
+                for user, name in named_staff
+            ],
+        )
+
+    async def create_user(self, request: CreateUserRequest, current_user: User) -> User:
         filters = build_filters(User, {"username": request.username})
         existing = await self.uow.users.get_all(limit=1, offset=0, filters=filters)
         if existing:
@@ -116,11 +249,15 @@ class UserService:
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"Логін '{request.username}' вже використовується",
             )
+        # психолог заводить лише особовий склад; психологів і адмінів створює адміністратор
+        role = request.role
+        if current_user.role != UserRole.admin:
+            role = UserRole.respondent
         hashed_password = self.auth_service.hash_password(request.password)
         user = User(
             username=request.username,
             password=hashed_password,
-            role=request.role,
+            role=role,
             is_active=True,
         )
         await self.uow.users.create(user)
@@ -146,16 +283,18 @@ class UserService:
                 this_year = bd.replace(year=today.year + 1)
             diff = (this_year - today).days
             if diff <= days:
-                results.append({
-                    "id": u.id,
-                    "username": u.username,
-                    "last_name": u.last_name,
-                    "first_name": u.first_name,
-                    "patronymic": u.patronymic,
-                    "military_rank": u.military_rank,
-                    "birth_date": u.birth_date,
-                    "days_until": diff,
-                })
+                results.append(
+                    {
+                        "id": u.id,
+                        "username": u.username,
+                        "last_name": u.last_name,
+                        "first_name": u.first_name,
+                        "patronymic": u.patronymic,
+                        "military_rank": u.military_rank,
+                        "birth_date": u.birth_date,
+                        "days_until": diff,
+                    }
+                )
         results.sort(key=lambda x: x["days_until"])
         return results
 
@@ -164,9 +303,20 @@ class UserService:
     async def update_profile(
         self, user_id: UUID, request: UpdateUserProfileRequest, current_user: User
     ) -> User:
-        self._ensure_can_edit(user_id, current_user)
+        await self._ensure_can_edit(user_id, current_user)
         user = await self._get_user_or_404(user_id)
         data = request.model_dump(exclude_unset=True)
+        if "department" in data:
+            if (
+                user.role != UserRole.respondent
+                or current_user.role == UserRole.respondent
+            ):
+                raise HTTPException(
+                    403, "Підрозділ респондента змінює психолог або адміністратор"
+                )
+            data["department_key"] = (
+                data["department"].casefold() if data["department"] else None
+            )
         if not data:
             return await self._get_detail_or_404(user_id)
         await self.uow.users.update(user, data)
@@ -193,7 +343,7 @@ class UserService:
     async def add_related(
         self, entity_name: str, user_id: UUID, data: dict, current_user: User
     ):
-        self._ensure_can_edit(user_id, current_user)
+        await self._ensure_can_edit(user_id, current_user)
         await self._get_user_or_404(user_id)
         model = _RELATED_MODELS[entity_name]
         entity = model(user_id=user_id, **data)
@@ -218,7 +368,7 @@ class UserService:
         data: dict,
         current_user: User,
     ):
-        self._ensure_can_edit(user_id, current_user)
+        await self._ensure_can_edit(user_id, current_user)
         entity = await self._get_related_or_404(entity_name, entity_id, user_id)
         for key, value in data.items():
             setattr(entity, key, value)
@@ -229,13 +379,18 @@ class UserService:
     async def delete_related(
         self, entity_name: str, user_id: UUID, entity_id: UUID, current_user: User
     ) -> None:
-        self._ensure_can_edit(user_id, current_user)
+        await self._ensure_can_edit(user_id, current_user)
         entity = await self._get_related_or_404(entity_name, entity_id, user_id)
         await self.uow.session.delete(entity)
         await self.uow.commit()
 
-    async def archive_user(self, user_id: UUID) -> User:
+    async def archive_user(self, user_id: UUID, current_user: User) -> User:
         user = await self._get_user_or_404(user_id)
+        if current_user.role != UserRole.admin and user.role != UserRole.respondent:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Архівувати психологів може лише адміністратор",
+            )
         if user.is_archived:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -245,3 +400,101 @@ class UserService:
         user.is_active = False
         await self.uow.commit()
         return await self._get_user_or_404(user_id)
+
+    # --- Workload ---
+
+    async def get_psychologist_workload(
+        self, user_id: UUID, params: WorkloadParams
+    ) -> WorkloadResponse:
+        await self._get_user_or_404(user_id)
+
+        def date_field_filters(model, date_field: str) -> dict[str, object]:
+            filters = {"psychologist_id": user_id}
+            if params.date_from:
+                filters[f"{date_field}__gte"] = params.date_from
+            if params.date_to:
+                filters[f"{date_field}__lte"] = params.date_to
+            return filters
+
+        events = await self.uow.events.get_all(
+            limit=_WORKLOAD_LIMIT,
+            offset=0,
+            filters=build_filters(Event, date_field_filters(Event, "date")),
+        )
+        test_results = await self.uow.test_results.get_all(
+            limit=_WORKLOAD_LIMIT,
+            offset=0,
+            filters=build_filters(
+                TestResult, date_field_filters(TestResult, "test_date")
+            ),
+        )
+        interviews = await self.uow.interview_protocols.get_all(
+            limit=_WORKLOAD_LIMIT,
+            offset=0,
+            filters=build_filters(
+                InterviewProtocol,
+                date_field_filters(InterviewProtocol, "interview_date"),
+            ),
+        )
+        certificates = await self.uow.ppv_certificates.get_all(
+            limit=_WORKLOAD_LIMIT,
+            offset=0,
+            filters=build_filters(
+                PpvCertificate, date_field_filters(PpvCertificate, "certificate_date")
+            ),
+        )
+
+        items: list[WorkloadItem] = []
+
+        for event in events:
+            items.append(
+                WorkloadItem(
+                    item_type="event",
+                    date=event.date,
+                    activity_type=event.activity_type.value,
+                    respondent_name=event.respondent_name,
+                    summary=event.content,
+                )
+            )
+
+        for result in test_results:
+            items.append(
+                WorkloadItem(
+                    item_type="test_result",
+                    date=result.test_date,
+                    activity_type=result.activity_type.value,
+                    respondent_name=_person_label(result.respondent),
+                    summary=result.methodic.name if result.methodic else None,
+                )
+            )
+
+        for interview in interviews:
+            items.append(
+                WorkloadItem(
+                    item_type="interview",
+                    date=interview.interview_date,
+                    activity_type=interview.activity_type.value,
+                    respondent_name=_person_label(interview.respondent),
+                    summary="Психодіагностична бесіда",
+                )
+            )
+
+        for certificate in certificates:
+            items.append(
+                WorkloadItem(
+                    item_type="certificate",
+                    date=certificate.certificate_date,
+                    activity_type=ActivityType.PPV.value,
+                    respondent_name=_person_label(certificate.respondent),
+                    summary="Довідка про результати ППВ",
+                )
+            )
+
+        if params.sort == "date_asc":
+            items.sort(key=lambda i: i.date)
+        elif params.sort == "activity_type":
+            items.sort(key=lambda i: (i.activity_type or "", i.date), reverse=False)
+        else:
+            items.sort(key=lambda i: i.date, reverse=True)
+
+        return WorkloadResponse(total=len(items), items=items)

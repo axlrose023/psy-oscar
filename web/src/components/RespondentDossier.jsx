@@ -1,0 +1,678 @@
+import { recordActivation } from "../lib/record-activation.js";
+import { useCallback, useEffect, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import { testing, users } from "../api/index.js";
+import { ACTIVITY_TYPES, PPV_VERDICTS, PERSONNEL_CATEGORIES } from "../data.js";
+import { fmtDate, fullName, shortName } from "../lib/people.js";
+import { AttemptList } from "../pages/Questionnaires.jsx";
+import AssignmentBlock from "./AssignmentBlock.jsx";
+import DossierDynamics from "./DossierDynamics.jsx";
+import Icon from "./Icon.jsx";
+import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
+import DossierOverview from "./DossierOverview.jsx";
+
+const activity = (value) =>
+  ACTIVITY_TYPES.find((a) => a.value === value)?.label || value || "—";
+const verdict = (value) =>
+  PPV_VERDICTS.find((v) => v.value === value) || {
+    label: value,
+    color: "var(--text-faint)",
+  };
+import { AdaptationSection } from "./Adaptation.jsx";
+import { RecoveryHistory } from "./Recovery.jsx";
+import { CareHistory } from "./CareHistory.jsx";
+
+const tabs = [
+  ["overview", "Огляд"],
+  ["care", "Супровід"],
+  ["adaptation", "Адаптація"],
+  ["attempts", "Тестування"],
+  ["dynamics", "Динаміка"],
+  ["results", "Результати"],
+  ["interviews", "Бесіди"],
+  ["certificates", "Довідки ППВ"],
+  ["protocols", "Протоколи"],
+  ["access", "Закріплення"],
+];
+export default function RespondentDossier({
+  respondentId,
+  currentUser,
+  onClose,
+  onOpenResult,
+  onOpenEvent,
+  onNewRecovery,
+  calendarRevision = 0,
+  onOpenInterview,
+  onOpenCertificate,
+  onOpenProtocol,
+  onNewResult,
+  onNewInterview,
+  onNewCertificate,
+  onNewProtocol,
+  presentation = "drawer",
+  activeTab,
+  onTabChange,
+}) {
+  const { enabled: workspaceEnabled } = useClinicalWorkflow();
+  const fullPage = presentation === "page";
+  const navigate = useNavigate();
+  const { state: dossierState } = useLocation();
+  const [data, setData] = useState(null),
+    [person, setPerson] = useState(null),
+    [error, setError] = useState(""),
+    [localTab, setLocalTab] = useState("overview");
+  const tab = tabs.some(([id]) => id === activeTab) ? activeTab : localTab;
+  const setTab = (value) => {
+    setLocalTab(value);
+    onTabChange?.(value);
+  };
+  const load = useCallback(() => {
+    testing
+      .dossier(respondentId)
+      .then((d) => {
+        setData(d);
+        setError("");
+      })
+      .catch((e) => setError(e.message));
+    users
+      .get(respondentId)
+      .then(setPerson)
+      .catch(() => {});
+  }, [respondentId]);
+  useEffect(() => {
+    const t = setTimeout(load, 0);
+    return () => clearTimeout(t);
+  }, [load, calendarRevision]);
+  useEffect(() => {
+    window.__dossierReload = load;
+    return () => {
+      window.__dossierReload = null;
+    };
+  }, [load]);
+  const p = person || data?.respondent;
+  function assign() {
+    if (!data?.can_assign_questionnaires) {
+      setTab("access");
+      return;
+    }
+    if (!fullPage) onClose();
+    navigate(`/questionnaires?respondent=${respondentId}&new=1`);
+  }
+  function sectionHeader(title, action) {
+    return (
+      <div className="dossier-section-heading">
+        <h2>{title}</h2>
+        {action && (
+          <button className="btn ghost small" onClick={action}>
+            <Icon name="plus" size={16} />
+            Додати
+          </button>
+        )}
+      </div>
+    );
+  }
+  const results = data?.test_results || [],
+    interviews = data?.interviews || [],
+    certificates = data?.certificates || [],
+    protocols = data?.protocols || [];
+  return (
+    <>
+      {!fullPage && <div className="scrim" onClick={onClose} />}
+      <aside
+        className={`drawer dossier-drawer ${fullPage ? "dossier-full-page" : ""}`}
+      >
+        <div className="drawer-head">
+          <span className="drawer-title">Досьє респондента</span>
+          {workspaceEnabled && !fullPage && (
+            <button
+              className="text-btn"
+              onClick={() => {
+                onClose();
+                navigate(`/respondents/${respondentId}`);
+              }}
+            >
+              Відкрити повністю <Icon name="chevron" size={16} />
+            </button>
+          )}
+          <button
+            className="drawer-close"
+            aria-label={fullPage ? "Повернутися до списку" : "Закрити досьє"}
+            onClick={onClose}
+          >
+            {fullPage ? <Icon name="arrow" size={18} /> : "×"}
+          </button>
+        </div>
+        {error && (
+          <div className="ef-error" role="alert">
+            {error}
+          </div>
+        )}
+        {!data && !error && <p className="ef-loading">Завантаження досьє…</p>}
+        {data && (
+          <div className="dossier-layout">
+            <aside className="dossier-identity">
+              <div className="dossier-avatar" aria-hidden="true">
+                {[p?.last_name?.[0], p?.first_name?.[0]]
+                  .filter(Boolean)
+                  .join("") || "О"}
+              </div>
+              <h2>{fullName(p) || p?.username}</h2>
+              <p>{p?.military_rank || "Звання не вказано"}</p>
+              {workspaceEnabled && (
+                <button
+                  className="text-btn dossier-report-action"
+                  onClick={() => {
+                    if (!fullPage) onClose();
+                    navigate(`/respondents/${respondentId}/report`);
+                  }}
+                >
+                  Звіт за тестуванням <Icon name="file" size={15} />
+                </button>
+              )}
+              {tab !== "attempts" && (
+                <button
+                  className="btn primary"
+                  disabled={!data.can_assign_questionnaires}
+                  onClick={assign}
+                >
+                  <Icon name="play" size={16} />
+                  Призначити тестування
+                </button>
+              )}
+              {!data.can_assign_questionnaires && (
+                <p className="hint">
+                  Для призначення потрібне чинне закріплення психолога або
+                  доступ адміністратора.{" "}
+                  <button
+                    className="table-link"
+                    onClick={() => setTab("access")}
+                  >
+                    Переглянути закріплення
+                  </button>
+                </p>
+              )}
+              <dl>
+                <div>
+                  <dt>Дата народження</dt>
+                  <dd>{fmtDate(p?.birth_date)}</dd>
+                </div>
+                <div>
+                  <dt>Категорія</dt>
+                  <dd>
+                    {PERSONNEL_CATEGORIES.find(
+                      (c) => c.value === p?.personnel_category,
+                    )?.label || "Не вказано"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Підрозділ</dt>
+                  <dd>{p?.department || "Не вказано"}</dd>
+                </div>
+                <div>
+                  <dt>Телефон</dt>
+                  <dd>{p?.phone || "Не вказано"}</dd>
+                </div>
+                {(!workspaceEnabled || currentUser?.role === "admin") && (
+                  <div>
+                    <dt>Логін</dt>
+                    <dd>{p?.username || "—"}</dd>
+                  </div>
+                )}
+              </dl>
+            </aside>
+            <div className="dossier-workspace">
+              <div className="tabbar">
+                {tabs.map(([id, title]) => (
+                  <button
+                    className={`tab ${tab === id ? "active" : ""}`}
+                    key={id}
+                    onClick={() => setTab(id)}
+                  >
+                    {title}
+                    {id === "results"
+                      ? ` (${results.length})`
+                      : id === "interviews"
+                        ? ` (${interviews.length})`
+                        : id === "certificates"
+                          ? ` (${certificates.length})`
+                          : id === "protocols"
+                            ? ` (${protocols.length})`
+                            : ""}
+                  </button>
+                ))}
+              </div>
+              <div className="drawer-body">
+                {["care", "adaptation"].includes(tab) &&
+                  !data.can_view_care && (
+                    <section className="dossier-section-heading">
+                      <div>
+                        <h2>{tab === "care" ? "Супровід" : "Адаптація"}</h2>
+                        <p className="hint">
+                          {currentUser?.role === "admin"
+                            ? "Для перегляду потрібен підтверджений клінічний доступ керівника."
+                            : "Для перегляду потрібне чинне закріплення за напрямом ПсС."}
+                        </p>
+                        <button
+                          type="button"
+                          className="btn small"
+                          onClick={() => setTab("access")}
+                        >
+                          Переглянути закріплення
+                        </button>
+                      </div>
+                    </section>
+                  )}
+                {tab === "adaptation" && data.can_view_care && (
+                  <AdaptationSection
+                    key={respondentId + calendarRevision}
+                    respondentId={respondentId}
+                    onOpenEvent={onOpenEvent}
+                  />
+                )}
+                {tab === "care" && data.can_view_care && (
+                  <>
+                    <CareHistory
+                      key={respondentId + calendarRevision}
+                      respondentId={respondentId}
+                      onOpen={(id) => {
+                        if (!fullPage) onClose();
+                        navigate(`/care/visits/${id}`, {
+                          state: {
+                            returnTo: `/respondents/${respondentId}?section=care`,
+                            returnState: dossierState,
+                          },
+                        });
+                      }}
+                    />
+                    <RecoveryHistory
+                      key={"recovery" + respondentId + calendarRevision}
+                      person={p}
+                      id={respondentId}
+                      onOpen={onOpenEvent}
+                      onNew={onNewRecovery}
+                    />
+                  </>
+                )}
+                {tab === "overview" && (
+                  <>
+                    <h2>Психологічний супровід</h2>
+                    <p className="hint">
+                      Призначення, результати обстежень і документи цієї людини
+                      в одному досьє.
+                    </p>
+                    <div
+                      className={`dossier-status ${data.ppv_locked ? "is-locked" : ""}`}
+                    >
+                      {data.last_certificate_date ? (
+                        <>
+                          <strong>
+                            Остання довідка:{" "}
+                            {fmtDate(data.last_certificate_date)}
+                          </strong>
+                          <p
+                            style={{
+                              color: verdict(data.last_certificate_verdict)
+                                .color,
+                            }}
+                          >
+                            {verdict(data.last_certificate_verdict).label}
+                          </p>
+                          <p>
+                            {data.ppv_locked
+                              ? `Висновок діє ще ${data.days_until_ppv_expiry} дн. Повторне ППВ потребує окремої підстави згідно з Інструкцією.`
+                              : `Строк дії висновку завершився ${Math.abs(data.days_until_ppv_expiry)} дн. тому.`}
+                          </p>
+                        </>
+                      ) : (
+                        <>ППВ раніше не проводилося. Чинної довідки немає.</>
+                      )}
+                    </div>
+                    <div className="dossier-overview-cards">
+                      {[
+                        ["Результати тестів", results.length, "results"],
+                        ["Бесіди", interviews.length, "interviews"],
+                        ["Довідки ППВ", certificates.length, "certificates"],
+                        ["Протоколи", protocols.length, "protocols"],
+                      ].map(([title, count, id]) => (
+                        <button key={id} onClick={() => setTab(id)}>
+                          <strong>{count}</strong>
+                          <span>{title}</span>
+                          <Icon name="chevron" size={16} />
+                        </button>
+                      ))}
+                    </div>
+                    {workspaceEnabled && (
+                      <DossierOverview
+                        respondentId={respondentId}
+                        data={data}
+                        setTab={setTab}
+                        onOpenResult={onOpenResult}
+                        onOpenInterview={onOpenInterview}
+                        onOpenCertificate={onOpenCertificate}
+                        onOpenProtocol={onOpenProtocol}
+                      />
+                    )}
+                    {!workspaceEnabled && (
+                      <>
+                        <h3>Останні результати</h3>
+                        {results.length ? (
+                          <div className="dossier-recent">
+                            {results.slice(0, 5).map((r) => (
+                              <button
+                                key={r.id}
+                                onClick={() => onOpenResult(r.id)}
+                              >
+                                <span>
+                                  {r.methodic?.short_name || r.methodic?.name}
+                                  <small>
+                                    {fmtDate(r.test_date)} ·{" "}
+                                    {activity(r.activity_type)}
+                                  </small>
+                                </span>
+                                <Icon name="chevron" size={17} />
+                              </button>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="hint">
+                            Завершених обстежень поки немає.
+                          </p>
+                        )}
+                      </>
+                    )}
+                    <div className="dossier-secondary-actions">
+                      <button
+                        className="btn ghost"
+                        onClick={() => onNewInterview(respondentId)}
+                      >
+                        Додати бесіду
+                      </button>
+                      <button
+                        className="btn ghost"
+                        onClick={() => onNewResult(respondentId)}
+                      >
+                        Внести ручний результат
+                      </button>
+                    </div>
+                  </>
+                )}
+                {tab === "attempts" && (
+                  <>
+                    <div className="dossier-section-heading">
+                      <h2>Призначені тестування</h2>
+                      <button
+                        className="btn primary small"
+                        disabled={!data.can_assign_questionnaires}
+                        onClick={assign}
+                      >
+                        <Icon name="plus" size={16} />
+                        Призначити
+                      </button>
+                    </div>
+                    <AttemptList
+                      respondentId={respondentId}
+                      onOpen={fullPage ? undefined : onClose}
+                    />
+                  </>
+                )}
+                {tab === "dynamics" && (
+                  <DossierDynamics
+                    respondentId={respondentId}
+                    onOpen={fullPage ? undefined : onClose}
+                  />
+                )}
+                {tab === "results" && (
+                  <>
+                    {sectionHeader("Результати тестування", () =>
+                      onNewResult(respondentId),
+                    )}
+                    {!results.length ? (
+                      <p className="qt-empty">Результатів поки немає.</p>
+                    ) : (
+                      <div className="qt-table-wrap">
+                        <table className="tbl">
+                          <thead>
+                            <tr>
+                              <th>Дата</th>
+                              <th>Методика</th>
+                              <th>Результати</th>
+                              <th>Напрям</th>
+                              <th>Психолог</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {results.map((r) => (
+                              <tr
+                                key={r.id}
+                                {...recordActivation(
+                                  r,
+                                  (item) => onOpenResult(item.id),
+                                  "Відкрити результат",
+                                )}
+                              >
+                                <td>{fmtDate(r.test_date)}</td>
+                                <td>
+                                  <button
+                                    className="table-link"
+                                    onClick={() => onOpenResult(r.id)}
+                                  >
+                                    {r.methodic?.short_name || r.methodic?.name}
+                                  </button>
+                                </td>
+                                <td>
+                                  {r.attempt_id ? (
+                                    <button
+                                      className="table-link"
+                                      onClick={() => onOpenResult(r.id)}
+                                    >
+                                      Шкали та достовірність
+                                    </button>
+                                  ) : r.scale_results ? (
+                                    Object.entries(r.scale_results)
+                                      .slice(0, 3)
+                                      .map(([k, v]) => `${k}: ${v}`)
+                                      .join(", ")
+                                  ) : (
+                                    r.result_text || "—"
+                                  )}
+                                  {!r.attempt_id && r.is_valid === false && (
+                                    <small className="sub">
+                                      Недостовірний результат
+                                    </small>
+                                  )}
+                                </td>
+                                <td>{activity(r.activity_type)}</td>
+                                <td>{shortName(r.psychologist)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+                {tab === "interviews" && (
+                  <>
+                    {sectionHeader("Психодіагностичні бесіди", () =>
+                      onNewInterview(respondentId),
+                    )}
+                    {!interviews.length ? (
+                      <p className="qt-empty">Бесід поки немає.</p>
+                    ) : (
+                      <div className="qt-table-wrap">
+                        <table className="tbl">
+                          <thead>
+                            <tr>
+                              <th>Дата</th>
+                              <th>Напрям</th>
+                              <th>Висновок</th>
+                              <th>Психолог</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {interviews.map((iv) => (
+                              <tr
+                                key={iv.id}
+                                {...recordActivation(
+                                  iv,
+                                  (item) => onOpenInterview(item.id),
+                                  "Відкрити бесіду",
+                                )}
+                              >
+                                <td>
+                                  <button
+                                    className="table-link"
+                                    onClick={() => onOpenInterview(iv.id)}
+                                  >
+                                    {fmtDate(iv.interview_date)}
+                                  </button>
+                                </td>
+                                <td>{activity(iv.activity_type)}</td>
+                                <td>
+                                  {iv.conclusion?.slice(0, 120) || "Не внесено"}
+                                </td>
+                                <td>{shortName(iv.psychologist)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+                {tab === "certificates" && (
+                  <>
+                    <button
+                      className="btn ghost small"
+                      onClick={() => {
+                        if (!fullPage) onClose();
+                        navigate("/selection?respondent=" + respondentId);
+                      }}
+                    >
+                      Справи ППВ респондента
+                    </button>
+                    {sectionHeader("Довідки про результати ППВ", () =>
+                      onNewCertificate(respondentId),
+                    )}
+                    {!certificates.length ? (
+                      <p className="qt-empty">Довідок поки немає.</p>
+                    ) : (
+                      <div className="qt-table-wrap">
+                        <table className="tbl">
+                          <thead>
+                            <tr>
+                              <th>Дата</th>
+                              <th>Висновок</th>
+                              <th>Вид діяльності</th>
+                              <th>Психолог</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {certificates.map((c) => (
+                              <tr
+                                key={c.id}
+                                {...recordActivation(
+                                  c,
+                                  (item) => onOpenCertificate(item.id),
+                                  "Відкрити довідку",
+                                )}
+                              >
+                                <td>
+                                  <button
+                                    className="table-link"
+                                    onClick={() => onOpenCertificate(c.id)}
+                                  >
+                                    {fmtDate(c.certificate_date)}
+                                  </button>
+                                </td>
+                                <td style={{ color: verdict(c.verdict).color }}>
+                                  {verdict(c.verdict).label}
+                                  {c.is_repeat && (
+                                    <small className="sub">Повторне ППВ</small>
+                                  )}
+                                </td>
+                                <td>{c.recommended_activity || "—"}</td>
+                                <td>{shortName(c.psychologist)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+                {tab === "protocols" && (
+                  <>
+                    {sectionHeader("Протоколи ППВ", () =>
+                      onNewProtocol(respondentId),
+                    )}
+                    {!protocols.length ? (
+                      <p className="qt-empty">Протоколів поки немає.</p>
+                    ) : (
+                      <div className="qt-table-wrap">
+                        <table className="tbl">
+                          <thead>
+                            <tr>
+                              <th>Дата</th>
+                              <th>Матеріали</th>
+                              <th>Аудіо/відео</th>
+                              <th>Психолог</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {protocols.map((pr) => (
+                              <tr
+                                key={pr.id}
+                                {...recordActivation(
+                                  pr,
+                                  (item) => onOpenProtocol(item.id),
+                                  "Відкрити протокол",
+                                )}
+                              >
+                                <td>
+                                  <button
+                                    className="table-link"
+                                    onClick={() => onOpenProtocol(pr.id)}
+                                  >
+                                    {fmtDate(pr.protocol_date)}
+                                  </button>
+                                </td>
+                                <td>
+                                  {
+                                    Object.values(pr.items || {}).filter(
+                                      (i) => i.present,
+                                    ).length
+                                  }{" "}
+                                  із 9
+                                </td>
+                                <td>{pr.media_file_name || "—"}</td>
+                                <td>{shortName(pr.psychologist)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+                {tab === "access" && (
+                  <>
+                    <h2>Закріплення психологів</h2>
+                    <p className="hint">
+                      Поточні закріплення за напрямами, строки та історія.
+                      Доступ до автоматичних результатів перевіряється сервером.
+                    </p>
+                    <AssignmentBlock
+                      respondentId={respondentId}
+                      currentUser={currentUser}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </aside>
+    </>
+  );
+}

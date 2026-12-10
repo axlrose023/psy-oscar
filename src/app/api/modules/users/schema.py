@@ -1,11 +1,14 @@
 import datetime
+from enum import StrEnum
+from typing import Annotated
+from unicodedata import normalize
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.common.schema import Pagination, PaginationParams
+from app.api.modules.events.enums import PersonnelCategory
 from app.api.modules.users.enums import UserRole
-
 
 # --- Base Response (list/short) ---
 
@@ -17,6 +20,45 @@ class UserResponse(BaseModel):
     role: UserRole
     is_active: bool
     is_archived: bool
+    last_name: str | None = None
+    first_name: str | None = None
+    patronymic: str | None = None
+    tax_number: str | None = None
+    birth_date: datetime.date | None = None
+    phone: str | None = None
+    military_rank: str | None = None
+    personnel_category: PersonnelCategory | None = None
+    email: str | None = None
+    position: str | None = None
+    pz_direction: str | None = None
+    department: str | None = None
+
+
+class DirectoryOption(BaseModel):
+    value: str
+    label: str
+
+
+class RespondentDirectoryOptions(BaseModel):
+    departments: list[DirectoryOption]
+    psychologists: list[DirectoryOption]
+
+
+class StaffAccessStatus(BaseModel):
+    id: UUID
+    last_activity_at: datetime.datetime | None
+    suspended_at: datetime.datetime | None
+    deadline: datetime.datetime | None
+    warning: bool
+
+
+class StaffAccessEventResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    action: str
+    occurred_at: datetime.datetime
+    inactivity_days: int | None
+    actor_id: UUID | None
 
 
 # --- Related entity schemas ---
@@ -151,15 +193,8 @@ class UserDocumentUpdate(BaseModel):
 
 
 class UserDetailResponse(UserResponse):
-    tax_number: str | None = None
-    last_name: str | None = None
-    first_name: str | None = None
-    patronymic: str | None = None
     photo: str | None = None
-    birth_date: datetime.date | None = None
-    phone: str | None = None
     email: str | None = None
-    military_rank: str | None = None
     position: str | None = None
     address: str | None = None
     marital_status: str | None = None
@@ -170,8 +205,6 @@ class UserDetailResponse(UserResponse):
     rating: str | None = None
     contract_end_date: datetime.date | None = None
     pz_direction: str | None = None
-    is_active: bool
-    is_archived: bool
 
     family_members: list[UserFamilyMemberResponse] = []
     education: list[UserEducationResponse] = []
@@ -203,6 +236,15 @@ class UpdateUserProfileRequest(BaseModel):
     rating: str | None = Field(None, max_length=5)
     contract_end_date: datetime.date | None = None
     pz_direction: str | None = Field(None, max_length=50)
+    personnel_category: PersonnelCategory | None = None
+    department: str | None = Field(None, max_length=160)
+
+    @field_validator("department", mode="before")
+    @classmethod
+    def clean_department(cls, value):
+        if isinstance(value, str):
+            return normalize("NFC", " ".join(value.split())) or None
+        return value
 
     model_config = ConfigDict(extra="forbid")
 
@@ -244,7 +286,17 @@ class UsersPaginationParams(PaginationParams):
     id: UUID | None = None
     username: str | None = None
     username__search: str | None = None
+    # пошук по ПІБ, логіну та ІПН одночасно — психолог шукає людину за прізвищем
+    search: str | None = None
     role: UserRole | None = None
+    is_active: bool | None = None
+    is_archived: bool | None = None
+    personnel_category: PersonnelCategory | None = None
+    departments: list[Annotated[str, Field(min_length=1, max_length=480)]] = Field(
+        default_factory=list, max_length=30
+    )
+    psychologist_ids: list[UUID] = Field(default_factory=list, max_length=30)
+    without_psychologist: bool = False
 
 
 # --- Create (existing, unchanged) ---
@@ -256,3 +308,85 @@ class CreateUserRequest(BaseModel):
     role: UserRole = UserRole.respondent
 
     model_config = ConfigDict(extra="forbid")
+
+
+# --- Psychologist workload ---
+
+
+class WorkloadParams(BaseModel):
+    date_from: datetime.date | None = None
+    date_to: datetime.date | None = None
+    sort: str = Field("date_desc", pattern="^(date_desc|date_asc|activity_type)$")
+
+
+class WorkloadItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    item_type: str
+    date: datetime.date
+    activity_type: str | None
+    respondent_name: str | None
+    summary: str | None
+
+
+class WorkloadResponse(BaseModel):
+    total: int
+    items: list[WorkloadItem]
+
+
+# --- Закріплення психолога за респондентом ---
+
+
+class AssignmentScope(StrEnum):
+    """Напрями, на які поширюється закріплення (Інструкція: ППВ, ППсП, ПсС)."""
+
+    PPV = "ppv"
+    PPSP = "ppsp"
+    PSS = "pss"
+
+
+class AssignmentUserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    username: str
+    last_name: str | None = None
+    first_name: str | None = None
+    patronymic: str | None = None
+    military_rank: str | None = None
+
+
+class CreateAssignmentRequest(BaseModel):
+    respondent_id: UUID
+    psychologist_id: UUID
+    start_date: datetime.date
+    end_date: datetime.date | None = None
+    scopes: list[AssignmentScope] = Field(..., min_length=1)
+    reason: str | None = Field(None, max_length=1000)
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class UpdateAssignmentRequest(BaseModel):
+    end_date: datetime.date | None = None
+    scopes: list[AssignmentScope] | None = Field(None, min_length=1)
+    reason: str | None = Field(None, max_length=1000)
+    is_active: bool | None = None
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AssignmentResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    respondent: AssignmentUserResponse
+    psychologist: AssignmentUserResponse
+    assigned_by: AssignmentUserResponse | None
+    start_date: datetime.date
+    end_date: datetime.date | None
+    scopes: list[str]
+    reason: str | None
+    is_active: bool
+    created_at: datetime.datetime
+    updated_at: datetime.datetime

@@ -1,4 +1,3 @@
-import json
 import uuid
 from collections.abc import Sequence
 

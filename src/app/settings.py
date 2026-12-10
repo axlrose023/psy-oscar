@@ -1,8 +1,9 @@
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal, final
+from uuid import UUID
 
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from yarl import URL
 
@@ -47,6 +48,23 @@ class PathsConfig:
     modules_path = app_path / "api" / "modules"
 
 
+class InactivityConfig(BaseModel):
+    days: int = Field(default=0, ge=0, le=365)
+    starts_at: AwareDatetime | None = None
+
+    @model_validator(mode="after")
+    def validate_start(self) -> "InactivityConfig":
+        if self.days and self.starts_at is None:
+            raise ValueError("An inactivity policy requires a timezone-aware starts_at")
+        return self
+
+
+class TrainingFeedbackForm(BaseModel):
+    reference: str = Field(min_length=1, max_length=200)
+    scale_min: Literal[0, 1]
+    collection: Literal["named", "unnamed"]
+
+
 @final
 class Config(BaseSettings):
     model_config: SettingsConfigDict = SettingsConfigDict(
@@ -61,6 +79,24 @@ class Config(BaseSettings):
 
     api: APIConfig
     jwt: JwtConfig
+    inactivity: InactivityConfig = InactivityConfig()
+    training_feedback_form: TrainingFeedbackForm | None = None
+    report_converter: str | None = None
+    planning_holidays: frozenset[str] = frozenset()
+    planning_workdays: frozenset[str] = frozenset()
+    recovery_writes_enabled: bool = True
+    climate_collection_enabled: bool = True
+    manual_questionnaire_writes_enabled: bool = True
+    report_writes_enabled: bool = True
+    training_extras_enabled: bool = True
+    selection_writes_enabled: bool = True
+    adaptation_writes_enabled: bool = True
+    adaptation_calendar_confirmed: bool = True
+    care_writes_enabled: bool = True
+    # Individually appointed heads of the whole clinical service (Appendix B.1).
+    care_leaders: frozenset[UUID] = frozenset()
+    # Explicitly appointed psychologist-clerks. Job titles do not confer access.
+    care_registrars: frozenset[UUID] = frozenset()
 
     postgres: PostgresConfig
     redis: RedisConfig

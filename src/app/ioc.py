@@ -11,7 +11,15 @@ from app.api.modules.notifications.service import NotificationService
 from app.api.modules.tasks.services.comment import CommentService
 from app.api.modules.tasks.services.history import HistoryService
 from app.api.modules.tasks.services.task import TaskService
+from app.api.modules.testing.interactive.service import QuestionnaireService
+from app.api.modules.testing.services.certificate import PpvCertificateService
+from app.api.modules.testing.services.dossier import RespondentDossierService
+from app.api.modules.testing.services.interview import InterviewProtocolService
+from app.api.modules.testing.services.methodic import MethodicService
+from app.api.modules.testing.services.protocol import PpvProtocolService
+from app.api.modules.testing.services.test_result import TestResultService
 from app.api.modules.users.manager import UserService
+from app.api.modules.users.services.assignment import AssignmentService
 from app.clients.providers import HttpClientsProvider
 from app.database.engine import SessionFactory
 from app.database.uow import UnitOfWork
@@ -78,6 +86,38 @@ class ServicesProvider(Provider):
     @provide(scope=Scope.REQUEST)
     async def get_notification_service(self, uow: UnitOfWork) -> NotificationService:
         return NotificationService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_questionnaire_service(self, uow: UnitOfWork) -> QuestionnaireService:
+        return QuestionnaireService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_methodic_service(self, uow: UnitOfWork) -> MethodicService:
+        return MethodicService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_test_result_service(self, uow: UnitOfWork) -> TestResultService:
+        return TestResultService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_interview_protocol_service(self, uow: UnitOfWork) -> InterviewProtocolService:
+        return InterviewProtocolService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_ppv_certificate_service(self, uow: UnitOfWork) -> PpvCertificateService:
+        return PpvCertificateService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_ppv_protocol_service(self, uow: UnitOfWork) -> PpvProtocolService:
+        return PpvProtocolService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_assignment_service(self, uow: UnitOfWork) -> AssignmentService:
+        return AssignmentService(uow)
+
+    @provide(scope=Scope.REQUEST)
+    async def get_respondent_dossier_service(self, uow: UnitOfWork) -> RespondentDossierService:
+        return RespondentDossierService(uow)
 
 
 def get_async_container() -> AsyncContainer:

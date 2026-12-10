@@ -1,0 +1,6 @@
+{
+  "components": true,
+  "tables": true,
+  "calendar": true,
+  "charts": true
+}

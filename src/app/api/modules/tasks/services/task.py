@@ -20,7 +20,6 @@ from app.api.modules.tasks.schema import (
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
 
-
 TASK_STATUS_LABELS = {
     TaskStatus.CREATED: "Створено",
     TaskStatus.ASSIGNED: "Призначено",
@@ -150,7 +149,7 @@ class TaskService(TaskManager):
             await self._notify(
                 user_id=uid,
                 type="task_assigned",
-                title=f"Вас призначено виконавцем задачі",
+                title="Вас призначено виконавцем задачі",
                 body=f'«{title}»',
                 entity_type="task",
                 entity_id=tid,

@@ -1,143 +1,93 @@
-import { useState, useRef } from "react";
+import { useRef, useState } from "react";
 import { login } from "../api/index.js";
+import Icon, { OscarLogo } from "../components/Icon.jsx";
 
 export default function LoginScreen({ onLogin }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
-  const [attempts, setAttempts] = useState(0);
-  const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState(null);
-  const passRef = useRef(null);
-
-  const MAX_ATTEMPTS = 3;
-  const remaining = Math.max(0, MAX_ATTEMPTS - attempts);
-  const locked = attempts >= MAX_ATTEMPTS;
-
+  const [visible, setVisible] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const passwordRef = useRef(null);
   async function submit(e) {
-    e?.preventDefault();
-    if (locked || submitting) return;
-    if (!username.trim() || !password) {
-      setError("Введіть логін та пароль");
-      setAttempts((a) => a + 1);
-      passRef.current?.focus();
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    setError("");
     try {
       await login(username.trim(), password);
-      onLogin();
+      await onLogin();
     } catch (err) {
-      setSubmitting(false);
-      const next = attempts + 1;
-      setAttempts(next);
-      if (next >= MAX_ATTEMPTS) {
-        setError("Обліковий запис тимчасово заблоковано. Зверніться до адміністратора.");
-        passRef.current?.blur();
-      } else {
-        setError(err.message || "Невірний логін або пароль");
-        passRef.current?.select();
-      }
+      setError(err.message || "Не вдалося увійти. Перевірте логін і пароль.");
+      setBusy(false);
+      passwordRef.current?.focus();
     }
   }
-
-  const today = new Date();
-  const dateStr = `${String(today.getDate()).padStart(2,"0")}.${String(today.getMonth()+1).padStart(2,"0")}.${today.getFullYear()}`;
-
   return (
-    <div className="login-screen">
-      <div className="login-corner tl">УДО · СПС-АРМ-01</div>
-      <div className="login-corner tr">ДЛЯ СЛУЖБОВОГО КОРИСТУВАННЯ</div>
-      <div className="login-corner bl">КЛАС. ЗАХ. — К3 / ОЗ</div>
-      <div className="login-corner br">{dateStr} · UA-KYI-01</div>
-
-      <form className="login-card" onSubmit={submit}>
-        <div className="login-card-header">
-          <div className="login-crest" aria-hidden="true">
-            <svg className="login-crest-mark" viewBox="0 0 64 64" role="img">
-              <path d="M32 6 52 16v15c0 13-8.5 22.5-20 27C20.5 53.5 12 44 12 31V16L32 6Z" />
-              <path d="M32 19a13 13 0 1 0 0 26 13 13 0 0 0 0-26Zm0 7a6 6 0 1 1 0 12 6 6 0 0 1 0-12Z" />
-            </svg>
-          </div>
-          <div className="login-card-title-row">
-            <div className="login-card-title">Oscar</div>
-            <div className="login-card-sub">Автоматизоване робоче місце психолога УДО України</div>
-          </div>
-        </div>
-
-        <div className="login-form">
-          <div className="login-system-line">
-            <span>СЕАНС · {dateStr}</span>
-            <span className="lock">▮ АВТОРИЗАЦІЯ ОБОВʼЯЗКОВА</span>
-          </div>
-
-          {error && (
-            <div className={`login-warn ${attempts >= 2 ? "danger" : ""}`}>
-              <span className="label">
-                {locked ? "Заблоковано" : attempts >= 2 ? "Останнє попередження" : "Попередження"}
-              </span>
-              {" "}{error}{!locked && attempts > 0 && ` Залишилось спроб: ${remaining}.`}
-            </div>
-          )}
-
-          <label className="field">
-            <span className="field-label">Логін<span className="req">*</span></span>
-            <input
-              className="input"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              disabled={locked || submitting}
-              autoFocus
-              autoComplete="username"
-            />
-          </label>
-          <label className="field">
-            <span className="field-label">Пароль<span className="req">*</span></span>
-            <div className="password-field">
+    <main className="auth-screen">
+      <section className="auth-content">
+        <div className="auth-inner">
+          <OscarLogo large />
+          <p className="auth-intro">
+            Автоматизація процесів психологічного супроводу в УДО України
+          </p>
+          <h1>Вхід у систему</h1>
+          <form onSubmit={submit} aria-busy={busy}>
+            {error && (
+              <div className="auth-error" role="alert">
+                {error}
+              </div>
+            )}
+            <label className="field">
+              <span className="field-label">Логін</span>
               <input
-                ref={passRef}
-                type={showPassword ? "text" : "password"}
                 className="input"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                disabled={locked || submitting}
-                placeholder="••••••••"
-                autoComplete="current-password"
+                autoFocus
+                autoComplete="username"
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                disabled={busy}
               />
-              <button
-                type="button"
-                className="password-toggle"
-                onClick={() => setShowPassword((value) => !value)}
-                disabled={locked || submitting}
-                aria-label={showPassword ? "Приховати пароль" : "Показати пароль"}
-                title={showPassword ? "Приховати пароль" : "Показати пароль"}
-              >
-                {showPassword ? (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 3l18 18" />
-                    <path d="M10.6 10.6A2 2 0 0 0 13.4 13.4" />
-                    <path d="M9.9 4.2A10.7 10.7 0 0 1 12 4c5 0 8.5 3.1 10 8a15.1 15.1 0 0 1-3.1 5.1" />
-                    <path d="M6.6 6.6A14.2 14.2 0 0 0 2 12c1.5 4.9 5 8 10 8 1.7 0 3.2-.4 4.5-1" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M2 12c1.5-4.9 5-8 10-8s8.5 3.1 10 8c-1.5 4.9-5 8-10 8s-8.5-3.1-10-8Z" />
-                    <circle cx="12" cy="12" r="3" />
-                  </svg>
-                )}
-              </button>
-            </div>
-          </label>
-
-          <div className="login-actions">
-            <span />
-            <button type="submit" className="btn primary" disabled={locked || submitting}>
-              {submitting ? "…" : "Увійти"}
+            </label>
+            <label className="field">
+              <span className="field-label">Пароль</span>
+              <span className="auth-password">
+                <input
+                  ref={passwordRef}
+                  className="input"
+                  type={visible ? "text" : "password"}
+                  autoComplete="current-password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  disabled={busy}
+                />
+                <button
+                  type="button"
+                  aria-label={visible ? "Приховати пароль" : "Показати пароль"}
+                  aria-pressed={visible}
+                  onClick={() => setVisible(!visible)}
+                >
+                  <Icon name="eye" />
+                </button>
+              </span>
+            </label>
+            <button className="btn primary auth-submit" disabled={busy}>
+              {busy ? "Входимо…" : "Увійти"}
             </button>
-          </div>
+          </form>
+          <p className="auth-help">
+            Доступ надає адміністратор вашого підрозділу.
+          </p>
         </div>
-      </form>
-    </div>
+      </section>
+      <aside className="auth-art" aria-hidden="true">
+        <svg viewBox="0 0 400 480">
+          <path d="M200 20 360 100v120c0 110-70 180-160 230C110 400 40 330 40 220V100L200 20Z" />
+          <circle cx="200" cy="220" r="80" />
+        </svg>
+      </aside>
+    </main>
   );
 }

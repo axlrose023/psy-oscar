@@ -34,6 +34,10 @@ async def engine(override_database_in_settings) -> AsyncEngine:
         dbapi_conn.execute("PRAGMA foreign_keys = ON")
 
     async def _prepare() -> None:
+        from app.database.migrations.import_models import import_models
+        from app.settings import get_config
+
+        import_models(get_config().paths)
         async with test_engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
 

@@ -1,0 +1,174 @@
+import { useEffect, useRef, useState } from "react";
+import { groupWellbeing } from "../api/index.js";
+import { OscarLogo } from "../components/Icon.jsx";
+import "../questionnaires.css";
+import "../wellbeing.css";
+
+export default function GroupWellbeing() {
+  const [code] = useState(() => window.location.hash.slice(1));
+  const [form, setForm] = useState(null);
+  const [position, setPosition] = useState(-1);
+  const [answers, setAnswers] = useState({});
+  const [selected, setSelected] = useState(null);
+  const [state, setState] = useState("loading");
+  const [error, setError] = useState("");
+  const heading = useRef(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!/^[a-f0-9]{64}$/.test(code))
+      return () => {
+        active = false;
+      };
+    groupWellbeing
+      .form(code)
+      .then((value) => {
+        if (!active) return;
+        setForm(value);
+        setState(value.submitted ? "done" : "ready");
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err.message);
+        setState("error");
+      });
+    return () => {
+      active = false;
+    };
+  }, [code]);
+
+  useEffect(() => {
+    heading.current?.focus();
+  }, [position, state]);
+
+  const questions = form?.questions;
+  const question = questions?.[position];
+  const last = question && position === questions.length - 1;
+  const invalid = !/^[a-f0-9]{64}$/.test(code);
+
+  async function next(event) {
+    event.preventDefault();
+    if (selected === null || state !== "ready") return;
+    const complete = { ...answers, [question.id]: selected };
+    if (!last) {
+      setAnswers(complete);
+      setSelected(null);
+      setPosition(position + 1);
+      return;
+    }
+    setError("");
+    setState("saving");
+    try {
+      await groupWellbeing.submit(code, complete);
+      setAnswers({});
+      setSelected(null);
+      setState("done");
+    } catch (err) {
+      setError(err.message);
+      setState("ready");
+    }
+  }
+
+  return (
+    <div className="test-screen wellbeing-screen">
+      <header className="test-header">
+        <OscarLogo />
+        <span className="test-header-label">Анонімне опитування</span>
+      </header>
+      <main className="test-main">
+        {state === "loading" && !invalid && (
+          <p role="status">Завантаження опитування…</p>
+        )}
+        {(state === "error" || invalid) && (
+          <section className="test-state">
+            <h1 tabIndex={-1} ref={heading}>
+              Опитування недоступне
+            </h1>
+            <p>
+              {invalid
+                ? "Відкрийте одноразове посилання, яке Вам передали."
+                : error}
+            </p>
+          </section>
+        )}
+        {state === "done" && (
+          <section className="test-state">
+            <h1 tabIndex={-1} ref={heading}>
+              Анкету прийнято
+            </h1>
+            <p>Дякуємо за участь. Можете закрити цю вкладку.</p>
+          </section>
+        )}
+        {state === "ready" && position < 0 && (
+          <section className="test-question-card">
+            <h1 tabIndex={-1} ref={heading}>
+              {form.title}
+            </h1>
+            <p>
+              Оберіть один варіант у кожному з {questions.length} запитань.
+              Участь добровільна. Результати переглядають у зведеному вигляді
+              після завершення збору.
+            </p>
+            <button
+              type="button"
+              className="test-button test-button-primary"
+              onClick={() => setPosition(0)}
+            >
+              Почати
+            </button>
+          </section>
+        )}
+        {question && (state === "ready" || state === "saving") && (
+          <form onSubmit={next} className="test-question-card">
+            <p className="test-question-label">
+              Запитання {position + 1} із {questions.length}
+            </p>
+            <h2 tabIndex={-1} ref={heading}>
+              {question.text}
+            </h2>
+            <fieldset
+              className="test-answer-options"
+              key={question.id}
+              disabled={state === "saving"}
+            >
+              <legend className="qt-sr-only">Оберіть одну відповідь</legend>
+              {question.options.map((option, index) => (
+                <label
+                  key={option}
+                  className={selected === index ? "is-selected" : ""}
+                >
+                  <input
+                    type="radio"
+                    name={question.id}
+                    checked={selected === index}
+                    onChange={() => setSelected(index)}
+                  />
+                  <span className="test-option-indicator" aria-hidden="true" />
+                  <span>{option}</span>
+                </label>
+              ))}
+            </fieldset>
+            {error && (
+              <p className="test-error" role="alert">
+                {error}
+              </p>
+            )}
+            <div className="test-navigation">
+              <button
+                type="submit"
+                className="test-button test-button-primary"
+                disabled={selected === null || state === "saving"}
+              >
+                {state === "saving"
+                  ? "Надсилаємо…"
+                  : last
+                    ? "Надіслати анкету"
+                    : "Далі"}
+              </button>
+            </div>
+          </form>
+        )}
+      </main>
+    </div>
+  );
+}

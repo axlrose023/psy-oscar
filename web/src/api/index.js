@@ -1,13 +1,25 @@
 const BASE = import.meta.env.VITE_API_URL || "http://localhost:8000";
 
-const STORAGE_TOKEN   = "psy_token";
+const STORAGE_TOKEN = "psy_token";
 const STORAGE_REFRESH = "psy_refresh";
 
-export function getToken()      { return localStorage.getItem(STORAGE_TOKEN); }
-export function getRefresh()    { return localStorage.getItem(STORAGE_REFRESH); }
-export function setTokens(a, r) { localStorage.setItem(STORAGE_TOKEN, a); if (r) localStorage.setItem(STORAGE_REFRESH, r); }
-export function clearTokens()   { localStorage.removeItem(STORAGE_TOKEN); localStorage.removeItem(STORAGE_REFRESH); }
-export function isLoggedIn()    { return !!getToken(); }
+export function getToken() {
+  return localStorage.getItem(STORAGE_TOKEN);
+}
+export function getRefresh() {
+  return localStorage.getItem(STORAGE_REFRESH);
+}
+export function setTokens(a, r) {
+  localStorage.setItem(STORAGE_TOKEN, a);
+  if (r) localStorage.setItem(STORAGE_REFRESH, r);
+}
+export function clearTokens() {
+  localStorage.removeItem(STORAGE_TOKEN);
+  localStorage.removeItem(STORAGE_REFRESH);
+}
+export function isLoggedIn() {
+  return !!getToken();
+}
 
 let _refreshing = null;
 
@@ -21,11 +33,18 @@ async function refreshTokens() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: r }),
     });
-    if (!res.ok) { clearTokens(); throw new Error("session_expired"); }
+    if (!res.ok) {
+      clearTokens();
+      throw new Error("session_expired");
+    }
     const data = await res.json();
     setTokens(data.access_token, data.refresh_token || r);
   })();
-  try { await _refreshing; } finally { _refreshing = null; }
+  try {
+    await _refreshing;
+  } finally {
+    _refreshing = null;
+  }
 }
 
 async function request(method, path, body, params, _retry = true) {
@@ -34,7 +53,9 @@ async function request(method, path, body, params, _retry = true) {
     Object.entries(params).forEach(([k, v]) => {
       if (v === undefined || v === null || v === "") return;
       if (Array.isArray(v)) {
-        v.filter((item) => item !== undefined && item !== null && item !== "").forEach((item) => {
+        v.filter(
+          (item) => item !== undefined && item !== null && item !== "",
+        ).forEach((item) => {
           url.searchParams.append(k, item);
         });
         return;
@@ -48,11 +69,13 @@ async function request(method, path, body, params, _retry = true) {
 
   const res = await fetch(url.toString(), {
     method,
+    cache: "no-store",
+    credentials: "include",
     headers,
     body: body ? JSON.stringify(body) : undefined,
   });
 
-  if (res.status === 401 && _retry) {
+  if (res.status === 401 && path !== "/auth/login" && _retry) {
     try {
       await refreshTokens();
       return request(method, path, body, params, false);
@@ -63,7 +86,7 @@ async function request(method, path, body, params, _retry = true) {
     }
   }
 
-  if (res.status === 401) {
+  if (res.status === 401 && path !== "/auth/login") {
     clearTokens();
     window.dispatchEvent(new CustomEvent("psy:unauthorized"));
     throw new Error("Сесія закінчилась. Будь ласка, увійдіть знову.");
@@ -76,98 +99,418 @@ async function request(method, path, body, params, _retry = true) {
     let msg = "Помилка сервера";
     if (data?.detail) {
       if (typeof data.detail === "string") msg = data.detail;
-      else if (Array.isArray(data.detail) && data.detail[0]?.msg) msg = data.detail[0].msg;
+      else if (data.detail.message) msg = data.detail.message;
+      else if (Array.isArray(data.detail) && data.detail[0]?.msg)
+        msg = data.detail[0].msg;
     }
-    throw new Error(msg);
+    const error = new Error(msg);
+    error.status = res.status;
+    if (Array.isArray(data?.detail?.issues)) error.issues = data.detail.issues;
+    throw error;
   }
   return data;
 }
 
-const get   = (path, params) => request("GET",    path, null, params);
-const post  = (path, body)   => request("POST",   path, body);
-const patch = (path, body)   => request("PATCH",  path, body);
-const del   = (path)         => request("DELETE", path);
+const get = (path, params) => request("GET", path, null, params);
+const post = (path, body) => request("POST", path, body);
+const patch = (path, body) => request("PATCH", path, body);
+const del = (path) => request("DELETE", path);
 
 export async function login(username, password) {
   const data = await post("/auth/login", { username, password });
   setTokens(data.access_token, data.refresh_token);
   return data;
 }
-export function logout() { clearTokens(); }
+export function logout() {
+  clearTokens();
+}
 
 export const users = {
-  me:        ()           => get("/users/me"),
-  updateMe:  (body)       => patch("/users/me", body),
-  changePassword: (body)  => request("PUT", "/users/me/password", body),
-  list:      (params)     => get("/users", params),
-  birthdays: (days = 30)  => get("/users/birthdays", { days }),
-  get:    (id)       => get(`/users/${id}`),
-  create: (body)     => post("/users", body),
+  me: () => get("/users/me"),
+  updateMe: (body) => patch("/users/me", body),
+  changePassword: (body) => request("PUT", "/users/me/password", body),
+  list: (params) => get("/users", params),
+  respondentFilters: (includeInactive) =>
+    get("/users/respondent-filters", { include_inactive: includeInactive }),
+  recordActivity: () => post("/users/me/activity"),
+  staffAccess: (ids) => get("/users/staff-access", { ids }),
+  accessHistory: (id) => get(`/users/${id}/access-history`),
+  restoreAccess: (id) => post(`/users/${id}/restore-access`),
+  birthdays: (days = 30) => get("/users/birthdays", { days }),
+  get: (id) => get(`/users/${id}`),
+  create: (body) => post("/users", body),
   update: (id, body) => patch(`/users/${id}`, body),
-  archive:(id)       => post(`/users/${id}/archive`),
-  addFamilyMember:    (id, body)       => post(`/users/${id}/family-members`, body),
-  updateFamilyMember: (uid, eid, body) => patch(`/users/${uid}/family-members/${eid}`, body),
-  deleteFamilyMember: (uid, eid)       => del(`/users/${uid}/family-members/${eid}`),
-  addEducation:    (id, body)       => post(`/users/${id}/education`, body),
-  updateEducation: (uid, eid, body) => patch(`/users/${uid}/education/${eid}`, body),
-  deleteEducation: (uid, eid)       => del(`/users/${uid}/education/${eid}`),
-  addCourse:    (id, body)       => post(`/users/${id}/courses`, body),
+  archive: (id) => post(`/users/${id}/archive`),
+  addFamilyMember: (id, body) => post(`/users/${id}/family-members`, body),
+  updateFamilyMember: (uid, eid, body) =>
+    patch(`/users/${uid}/family-members/${eid}`, body),
+  deleteFamilyMember: (uid, eid) => del(`/users/${uid}/family-members/${eid}`),
+  addEducation: (id, body) => post(`/users/${id}/education`, body),
+  updateEducation: (uid, eid, body) =>
+    patch(`/users/${uid}/education/${eid}`, body),
+  deleteEducation: (uid, eid) => del(`/users/${uid}/education/${eid}`),
+  addCourse: (id, body) => post(`/users/${id}/courses`, body),
   updateCourse: (uid, eid, body) => patch(`/users/${uid}/courses/${eid}`, body),
-  deleteCourse: (uid, eid)       => del(`/users/${uid}/courses/${eid}`),
-  addDiscipline:    (id, body)       => post(`/users/${id}/disciplines`, body),
-  updateDiscipline: (uid, eid, body) => patch(`/users/${uid}/disciplines/${eid}`, body),
-  deleteDiscipline: (uid, eid)       => del(`/users/${uid}/disciplines/${eid}`),
-  addDocument:    (id, body)       => post(`/users/${id}/documents`, body),
-  updateDocument: (uid, eid, body) => patch(`/users/${uid}/documents/${eid}`, body),
-  deleteDocument: (uid, eid)       => del(`/users/${uid}/documents/${eid}`),
-  myFamilyMembers:    ()         => get("/users/me/family-members"),
-  addMyFamilyMember:  (body)     => post("/users/me/family-members", body),
-  updateMyFamilyMember: (id, body) => patch(`/users/me/family-members/${id}`, body),
-  deleteMyFamilyMember: (id)     => del(`/users/me/family-members/${id}`),
-  myEducation:        ()         => get("/users/me/education"),
-  addMyEducation:     (body)     => post("/users/me/education", body),
-  updateMyEducation:  (id, body) => patch(`/users/me/education/${id}`, body),
-  deleteMyEducation:  (id)       => del(`/users/me/education/${id}`),
-  myCourses:          ()         => get("/users/me/courses"),
-  addMyCourse:        (body)     => post("/users/me/courses", body),
-  updateMyCourse:     (id, body) => patch(`/users/me/courses/${id}`, body),
-  deleteMyCourse:     (id)       => del(`/users/me/courses/${id}`),
-  myDisciplines:      ()         => get("/users/me/disciplines"),
-  addMyDiscipline:    (body)     => post("/users/me/disciplines", body),
+  deleteCourse: (uid, eid) => del(`/users/${uid}/courses/${eid}`),
+  addDiscipline: (id, body) => post(`/users/${id}/disciplines`, body),
+  updateDiscipline: (uid, eid, body) =>
+    patch(`/users/${uid}/disciplines/${eid}`, body),
+  deleteDiscipline: (uid, eid) => del(`/users/${uid}/disciplines/${eid}`),
+  addDocument: (id, body) => post(`/users/${id}/documents`, body),
+  updateDocument: (uid, eid, body) =>
+    patch(`/users/${uid}/documents/${eid}`, body),
+  deleteDocument: (uid, eid) => del(`/users/${uid}/documents/${eid}`),
+  myFamilyMembers: () => get("/users/me/family-members"),
+  addMyFamilyMember: (body) => post("/users/me/family-members", body),
+  updateMyFamilyMember: (id, body) =>
+    patch(`/users/me/family-members/${id}`, body),
+  deleteMyFamilyMember: (id) => del(`/users/me/family-members/${id}`),
+  myEducation: () => get("/users/me/education"),
+  addMyEducation: (body) => post("/users/me/education", body),
+  updateMyEducation: (id, body) => patch(`/users/me/education/${id}`, body),
+  deleteMyEducation: (id) => del(`/users/me/education/${id}`),
+  myCourses: () => get("/users/me/courses"),
+  addMyCourse: (body) => post("/users/me/courses", body),
+  updateMyCourse: (id, body) => patch(`/users/me/courses/${id}`, body),
+  deleteMyCourse: (id) => del(`/users/me/courses/${id}`),
+  myDisciplines: () => get("/users/me/disciplines"),
+  addMyDiscipline: (body) => post("/users/me/disciplines", body),
   updateMyDiscipline: (id, body) => patch(`/users/me/disciplines/${id}`, body),
-  deleteMyDiscipline: (id)       => del(`/users/me/disciplines/${id}`),
-  myDocuments:        ()         => get("/users/me/documents"),
-  addMyDocument:      (body)     => post("/users/me/documents", body),
-  updateMyDocument:   (id, body) => patch(`/users/me/documents/${id}`, body),
-  deleteMyDocument:   (id)       => del(`/users/me/documents/${id}`),
+  deleteMyDiscipline: (id) => del(`/users/me/disciplines/${id}`),
+  myDocuments: () => get("/users/me/documents"),
+  addMyDocument: (body) => post("/users/me/documents", body),
+  updateMyDocument: (id, body) => patch(`/users/me/documents/${id}`, body),
+  deleteMyDocument: (id) => del(`/users/me/documents/${id}`),
+  getWorkload: (id, params) => get(`/users/${id}/workload`, params),
+};
+
+// Закріплення психолога за респондентом (створює/змінює лише рівень доступу 1)
+export const assignments = {
+  list: (params) => get("/assignments", params),
+  create: (body) => post("/assignments", body),
+  update: (id, body) => patch(`/assignments/${id}`, body),
+  remove: (id) => del(`/assignments/${id}`),
+};
+
+async function wellbeingRequest(action, body) {
+  const response = await fetch(BASE + "/group-wellbeing/" + action, {
+    method: "POST",
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json();
+  if (!response.ok)
+    throw new Error(typeof result.detail === "string" ? result.detail : "Не вдалося надіслати запит");
+  return result;
+}
+
+export const groupWellbeing = {
+  form: (code) => wellbeingRequest("form", { code }),
+  submit: (code, answers) => wellbeingRequest("submit", { code, answers }),
+};
+
+export const groupStudies = {
+  climate: (id) => get(`/testing/group-studies/${id}/climate`),
+  issueClimate: (id, digests) => post(`/testing/group-studies/${id}/climate/passes`, { digests }),
+  closeClimate: (id) => post(`/testing/group-studies/${id}/climate/close`, {}),
+  document: (id, method, form, year) =>
+    get(`/testing/group-studies/${id}/${method}/documents/${form}`, { year }),
+  list: (eventId) => get(`/testing/group-studies/${eventId}`),
+  save: (eventId, body) =>
+    request("PUT", `/testing/group-studies/${eventId}`, body),
+};
+
+export const recovery = {
+  options: (person)=>request("GET","/recovery/options",undefined,{person}),
+  get: (id) => request("GET", "/recovery/" + id),
+  history: (id) => request("GET", "/recovery/people/" + id),
+  save: (id, body) => request("PUT", "/recovery/" + id, body),
 };
 
 export const events = {
-  list:     (params)   => get("/events", params),
-  get:      (id)       => get(`/events/${id}`),
-  create:   (body)     => post("/events", body),
-  update:   (id, body) => patch(`/events/${id}`, body),
+  warnings:(day,person)=>request("GET","/events/date-warnings",undefined,{day,person}),
+  list: (params) => get("/events", params),
+  get: (id) => get(`/events/${id}`),
+  create: (body) => post("/events", body),
+  update: (id, body) => patch(`/events/${id}`, body),
   complete: (id, body) => post(`/events/${id}/complete`, body || {}),
   postpone: (id, body) => post(`/events/${id}/postpone`, body),
-  cancel:   (id, body) => post(`/events/${id}/cancel`, body),
-  archive:  (id)       => post(`/events/${id}/archive`, {}),
-  delete:   (id)       => del(`/events/${id}`),
-  history:  (id)       => get(`/events/${id}/history`),
+  cancel: (id, body) => post(`/events/${id}/cancel`, body),
+  archive: (id,body={}) => post(`/events/${id}/archive`, body),
+  delete: (id) => del(`/events/${id}`),
+  history: (id) => get(`/events/${id}/history`),
+  hrOfficers: () => get("/events/hr-officers"),
+};
+
+export const testing = {
+  dossier: (respondentId) =>
+    get(`/testing/respondents/${respondentId}/dossier`),
+  listMethodics: (params) => get("/testing/methodics", params),
+  createMethodic: (body) => post("/testing/methodics", body),
+  updateMethodic: (id, body) => patch(`/testing/methodics/${id}`, body),
+  listResults: (params) => get("/testing/results", params),
+  getResult: (id) => get(`/testing/results/${id}`),
+  paperAnswers: (body) => post("/testing/paper-answers", body),
+  paperScales: (body) => post("/testing/results/paper-scales", body),
+  scan: (id) => get(`/testing/results/${id}/scan`),
+  createResult: (body) => post("/testing/results", body),
+  updateResult: (id, body) => patch(`/testing/results/${id}`, body),
+  deleteResult: (id) => del(`/testing/results/${id}`),
+  resultHistory: (id) => get(`/testing/results/${id}/history`),
+  listInterviews: (params) => get("/testing/interviews", params),
+  getInterview: (id) => get(`/testing/interviews/${id}`),
+  createInterview: (body) => post("/testing/interviews", body),
+  updateInterview: (id, body) => patch(`/testing/interviews/${id}`, body),
+  deleteInterview: (id) => del(`/testing/interviews/${id}`),
+  interviewHistory: (id) => get(`/testing/interviews/${id}/history`),
+  listProtocols: (params) => get("/testing/protocols", params),
+  getProtocol: (id) => get(`/testing/protocols/${id}`),
+  createProtocol: (body) => post("/testing/protocols", body),
+  updateProtocol: (id, body) => patch(`/testing/protocols/${id}`, body),
+  deleteProtocol: (id) => del(`/testing/protocols/${id}`),
+  protocolHistory: (id) => get(`/testing/protocols/${id}/history`),
+  listCertificates: (params) => get("/testing/certificates", params),
+  getCertificate: (id) => get(`/testing/certificates/${id}`),
+  createCertificate: (body) => post("/testing/certificates", body),
+  updateCertificate: (id, body) => patch(`/testing/certificates/${id}`, body),
+  deleteCertificate: (id) => del(`/testing/certificates/${id}`),
+  certificateHistory: (id) => get(`/testing/certificates/${id}/history`),
 };
 
 export const tasks = {
-  list:            (params)      => get("/tasks", params),
-  get:             (id)          => get(`/tasks/${id}`),
-  create:          (body)        => post("/tasks", body),
-  update:          (id, body)    => patch(`/tasks/${id}`, body),
-  assign:          (id, body)    => post(`/tasks/${id}/assign`, body),
-  unassign:        (id, body)    => post(`/tasks/${id}/unassign`, body),
-  start:           (id)          => post(`/tasks/${id}/start`, {}),
-  submit:          (id)          => post(`/tasks/${id}/submit`, {}),
-  approve:         (id)          => post(`/tasks/${id}/approve`, {}),
-  requestRevision: (id, comment) => post(`/tasks/${id}/request-revision`, { comment }),
-  delete:          (id)          => del(`/tasks/${id}`),
-  history:         (id)          => get(`/tasks/${id}/history`),
-  comments:        (id)          => get(`/tasks/${id}/comments`),
-  addComment:      (id, text)    => post(`/tasks/${id}/comments`, { text }),
+  list: (params) => get("/tasks", params),
+  get: (id) => get(`/tasks/${id}`),
+  create: (body) => post("/tasks", body),
+  update: (id, body) => patch(`/tasks/${id}`, body),
+  assign: (id, body) => post(`/tasks/${id}/assign`, body),
+  unassign: (id, body) => post(`/tasks/${id}/unassign`, body),
+  start: (id) => post(`/tasks/${id}/start`, {}),
+  submit: (id) => post(`/tasks/${id}/submit`, {}),
+  approve: (id) => post(`/tasks/${id}/approve`, {}),
+  requestRevision: (id, comment) =>
+    post(`/tasks/${id}/request-revision`, { comment }),
+  delete: (id) => del(`/tasks/${id}`),
+  history: (id) => get(`/tasks/${id}/history`),
+  comments: (id) => get(`/tasks/${id}/comments`),
+  addComment: (id, text) => post(`/tasks/${id}/comments`, { text }),
+};
+
+// Interactive tests: respondent endpoints never return scoring keys or norms.
+export const questionnaires = {
+  dynamics: (id) => get(`/testing/respondents/${id}/dynamics`),
+  answers: (id) => get(`/testing/attempts/${id}/answers`),
+  catalog: () => get("/testing/questionnaires"),
+  authoringOptions: () => get("/testing/questionnaires/authoring-options"),
+  manualDraft: (id) => get(`/testing/questionnaires/${id}/authoring`),
+  saveManualDraft: (id, body) =>
+    request("PUT", `/testing/questionnaires/${id}/authoring`, body),
+  checkManualDraft: (id, body) => post(`/testing/questionnaires/${id}/check`, body),
+  definition: (id) => get(`/testing/questionnaires/${id}/definition`),
+  updateDraft: (id, body) =>
+    request("PUT", `/testing/questionnaires/${id}`, body),
+  importVersion: (body) => post("/testing/questionnaires", body),
+  versionStatus: (id, status, checksum) =>
+    post(`/testing/questionnaires/${id}/status`, {
+      status,
+      expected_checksum: checksum,
+    }),
+  list: (params) => get("/testing/attempts", params),
+  assign: (body) => post("/testing/attempts", body),
+  detail: (id) => get(`/testing/attempts/${id}`),
+  cancel: (id, body) => post(`/testing/attempts/${id}/cancel`, body),
+  review: (id, body) => post(`/testing/attempts/${id}/review`, body),
+  mine: (params) => get("/testing/my/attempts", params),
+  myDetail: (id) => get(`/testing/my/attempts/${id}`),
+  start: (id) => post(`/testing/my/attempts/${id}/start`),
+  answer: (id, questionId, body) =>
+    request("PUT", `/testing/my/attempts/${id}/answers/${questionId}`, body),
+  submit: (id, body) => post(`/testing/my/attempts/${id}/submit`, body),
+};
+
+const HANDOFF_MARKER = "psy_handoff_active";
+export const workflow = {
+  queue: (params) => get("/testing/workflow/queue", params),
+  preview: (id, params) => get(`/testing/workflow/preview/${id}`, params),
+  templates: () => get("/testing/workflow/templates"),
+  createTemplate: (body) => post("/testing/workflow/templates", body),
+  archiveTemplate: (id) =>
+    post(`/testing/workflow/templates/${id}/archive`, {}),
+  assign: (body) => post("/testing/workflow/assessments", body),
+  assessment: (id) => get(`/testing/workflow/assessments/${id}`),
+  updateAssessment: (id, body) =>
+    request("PUT", `/testing/workflow/assessments/${id}`, body),
+  personAssessments: (id) =>
+    get(`/testing/workflow/respondents/${id}/assessments`),
+  attemptAssessment: (id) => get(`/testing/workflow/attempts/${id}/assessment`),
+};
+export const training = {
+  sessions: (params) => get("/testing/training/sessions", params),
+  detail: (id) => get(`/testing/training/sessions/${id}`),
+  save: (id, body) => request("PUT", `/testing/training/sessions/${id}`, body),
+  plans: (year) => get("/testing/training/plans", { year }),
+  createPlan: (body) => post("/testing/training/plans", body),
+  updatePlan: (id, body) =>
+    request("PUT", `/testing/training/plans/${id}`, body),
+  report: (year, params) =>
+    get("/testing/training/report", { year, ...params }),
+};
+export function isHandoffActive() {
+  return localStorage.getItem(HANDOFF_MARKER) === "1";
+}
+function enterHandoff() {
+  localStorage.setItem(HANDOFF_MARKER, "1");
+  clearTokens();
+  window.location.replace("/test-session");
+}
+async function handoffRequest(method, path, body) {
+  const response = await fetch(BASE + "/testing/handoff/" + path, {
+    method,
+    credentials: "include",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(
+      typeof data.detail === "string"
+        ? data.detail
+        : "Не вдалося виконати дію. Запросіть психолога.",
+    );
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+export const supervised = {
+  next: (attemptId) =>
+    handoffRequest("POST", "next", { attempt_id: attemptId }),
+  current: () => handoffRequest("GET", "current"),
+  start: (body) => handoffRequest("POST", "start", body),
+  decline: (revision, attempt_id) =>
+    handoffRequest("POST", "decline", { revision, attempt_id }),
+  present: (id, body) => handoffRequest("POST", `present/${id}`, body),
+  answer: (questionId, body) =>
+    handoffRequest("PUT", `answers/${questionId}`, body),
+  submit: (body) => handoffRequest("POST", "submit", body),
+  async launch(id) {
+    try {
+      await post(`/testing/attempts/${id}/handoff`, {});
+    } catch (error) {
+      // Recover a successful handoff when its network response was lost.
+      try {
+        await handoffRequest("GET", "current");
+      } catch {
+        throw error;
+      }
+    }
+    enterHandoff();
+  },
+  async returnToPsychologist(password) {
+    const data = await handoffRequest("POST", "return", { password });
+    setTokens(data.access_token, data.refresh_token);
+    localStorage.removeItem(HANDOFF_MARKER);
+    window.location.replace(`/questionnaires/${data.attempt_id}`);
+  },
+  loginForPsychologist() {
+    localStorage.removeItem(HANDOFF_MARKER);
+    clearTokens();
+    window.location.replace("/login");
+  },
+};
+
+export const care = {
+  changes: (id, offset = 0) => get(`/care/visits/${id}/changes`, { offset }),
+  attach: (id, plan) => post(`/care/visits/${id}/attach/${plan}`),
+  transfer: (id, revision) => post(`/care/visits/${id}/transfer/${revision}`),
+  history: (id, offset = 0) => get(`/care/people/${id}`, { offset }),
+  start: (id, body) => post(`/care/people/${id}/visits`, body),
+  visit: (id) => get(`/care/visits/${id}`),
+  save: (id, body) => request("PUT", `/care/visits/${id}`, body),
+  plan: (id, body) => request("PUT", `/care/visits/${id}/plan`, body),
+  document: (id, form) => get(`/care/visits/${id}/documents/${form}`),
+};
+export const careCertificates = {
+  context: (id) => get(`/care/visits/${id}/registration`),
+  register: (id, data) => post(`/care/visits/${id}/certificates`, data),
+  download: (id, certificate, kind) =>
+    get(`/care/visits/${id}/certificates/${certificate}/${kind}`),
+};
+export const adaptation = {
+  notes: (p, s) => get(`/adaptation/${p}/stages/${s}/notes`),
+  transfer: (id, revision) => post(`/adaptation/${id}/transfer/${revision}`),
+  pending: () => get("/adaptation/registrations/pending"),
+  scan: (p, s, body) => post(`/adaptation/${p}/stages/${s}/scans`, body),
+  signed: (p, s, d) => get(`/adaptation/${p}/stages/${s}/issued/${d}/scan`),
+  received: (id) => get(`/adaptation/registrations/${id}/scan`),
+  list: (id) => get(`/adaptation/people/${id}`),
+  period: (person, id, body) =>
+    request("PUT", `/adaptation/people/${person}/periods/${id}`, body),
+  stage: (period, id, body) =>
+    request("PUT", `/adaptation/${period}/stages/${id}`, body),
+  extra: (period, id, body) =>
+    request("PUT", `/adaptation/${period}/extra/${id}`, body),
+  meeting: (period, id, body) =>
+    post(`/adaptation/${period}/stages/${id}/meetings`, body),
+  queue: (view, offset = 0) => get("/adaptation/queue", { view, offset }),
+  fromEvent: (id) => get(`/adaptation/meetings/${id}`),
+  preview: (period, id, form) =>
+    get(`/adaptation/${period}/stages/${id}/forms/${form}`),
+  issue: (period, id, body) =>
+    post(`/adaptation/${period}/stages/${id}/issue`, body),
+  issued: (period, id, doc) =>
+    get(`/adaptation/${period}/stages/${id}/issued/${doc}`),
+};
+
+const casesPath = "/selection-cases";
+export const selection = {
+  move: (id, body) => post(casesPath + "/" + id + "/move", body),
+  containing: (kind, id) => get(casesPath + "/for/" + kind + "/" + id),
+  pending: () => get(casesPath + "/registrations/pending"),
+  packet: (id) => get(casesPath + "/registrations/" + id + "/scan"),
+  register: (id, body) =>
+    post(casesPath + "/registrations/" + id + "/record", body),
+  list: (params) => get(casesPath, params),
+  read: (id) => get(casesPath + "/" + id),
+  create: (id, body) => request("PUT", casesPath + "/" + id, body),
+  edit: (id, body) => patch(casesPath + "/" + id, body),
+  action: (id, body) => post(casesPath + "/" + id + "/actions", body),
+  available: (id, kind, offset) =>
+    get(casesPath + "/" + id + "/available/" + kind, { offset }),
+  attach: (id, body) => post(casesPath + "/" + id + "/materials", body),
+  file: (id, body) => post(casesPath + "/" + id + "/files", body),
+  original: (id, file) => get(casesPath + "/" + id + "/files/" + file),
+  form: (id, name) => get(casesPath + "/" + id + "/forms/" + name),
+};
+
+const trainingBase = "/testing/training";
+export const trainingExtras = {
+  materials: (plan) => get(`${trainingBase}/plans/${plan}/materials`),
+  addMaterial: (plan, id, body) =>
+    request("PUT", `${trainingBase}/plans/${plan}/materials/${id}`, body),
+  file: (plan, id) => get(`${trainingBase}/plans/${plan}/materials/${id}/file`),
+  details: (id) => get(`${trainingBase}/sessions/${id}/extra`),
+  assign: (id, task, body) =>
+    request("PUT", `${trainingBase}/sessions/${id}/homework/${task}`, body),
+  mark: (id, task, person, body) =>
+    request(
+      "PUT",
+      `${trainingBase}/sessions/${id}/homework/${task}/${person}`,
+      body,
+    ),
+  feedback: (id, body) =>
+    request("PUT", `${trainingBase}/sessions/${id}/feedback`, body),
+};
+
+export const reporting = {
+  options: () => get("/reports/options"),
+  preview: (filters, section, offset = 0) =>
+    request("POST", "/reports/preview", filters, { section, offset }),
+  copies: (filters, offset = 0) =>
+    request("POST", "/reports/copies", filters, { offset }),
+  issue: (id, body) => request("PUT", `/reports/copies/${id}`, body),
+  download: (id, format) => get(`/reports/copies/${id}/${format}`),
 };

@@ -5,6 +5,7 @@ import jwt
 from fastapi import Depends, HTTPException, Query, Request, status
 from fastapi.security import OAuth2PasswordBearer
 
+from app.api.modules.auth.services.sessions import require_live_session
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
 from app.database.uow import UnitOfWork
@@ -35,6 +36,7 @@ class AuthenticateUser:
         credential_exception = self._build_credential_exception()
         payload = self._validate_token(token, config, credential_exception)
         user = await self._get_user(uow, payload["sub"], credential_exception)
+        await require_live_session(payload, uow, user)
         self._check_role(user)
         return user
 

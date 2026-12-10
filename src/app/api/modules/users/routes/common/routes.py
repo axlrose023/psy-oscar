@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Path
 from fastapi.params import Query
 
 from app.api.modules.auth.services.auth import (
+    AuthenticateAdmin,
     AuthenticatePsychologist,
     AuthenticateRespondent,
 )
@@ -14,6 +15,8 @@ from app.api.modules.users.models import User
 from app.api.modules.users.schema import (
     BirthdayEntry,
     ChangePasswordRequest,
+    RespondentDirectoryOptions,
+    StaffAccessStatus,
     UpdateUserProfileRequest,
     UserCourseCreate,
     UserCourseResponse,
@@ -34,6 +37,12 @@ from app.api.modules.users.schema import (
     UsersPaginationParams,
     UsersPaginationResponse,
 )
+from app.api.modules.users.services.staff_access import (
+    list_staff_access,
+    record_staff_activity,
+)
+from app.database.uow import UnitOfWork
+from app.settings import Config
 
 router = APIRouter(route_class=DishkaRoute)
 
@@ -59,12 +68,40 @@ async def get_users(
     return await service.get_users(params=params)
 
 
+@router.get("/respondent-filters", response_model=RespondentDirectoryOptions)
+async def get_respondent_filters(
+    service: FromDishka[UserService],
+    current_user: User = Depends(AuthenticatePsychologist()),
+    include_inactive: bool = False,
+) -> RespondentDirectoryOptions:
+    return await service.respondent_directory_options(current_user, include_inactive)
+
+
 @router.get("/me", response_model=UserDetailResponse)
 async def get_me(
     service: FromDishka[UserService],
     current_user: User = Depends(AuthenticateRespondent()),
 ) -> UserDetailResponse:
     return await service.get_user_by_id(current_user.id)
+
+
+@router.post("/me/activity", status_code=204)
+async def record_activity(
+    uow: FromDishka[UnitOfWork],
+    current_user: User = Depends(AuthenticatePsychologist()),
+) -> None:
+    await record_staff_activity(uow.session, current_user)
+    await uow.commit()
+
+
+@router.get("/staff-access", response_model=list[StaffAccessStatus])
+async def get_staff_access(
+    uow: FromDishka[UnitOfWork],
+    config: FromDishka[Config],
+    current_user: User = Depends(AuthenticateAdmin()),
+    ids: list[UUID] = Query(max_length=100),
+) -> list[StaffAccessStatus]:
+    return await list_staff_access(uow.session, ids, config.inactivity)
 
 
 @router.get("/{user_id}", response_model=UserDetailResponse)
@@ -131,7 +168,11 @@ async def update_my_family_member(
     entry_id: UUID = Path(...),
 ) -> UserFamilyMemberResponse:
     return await service.update_related(
-        "family_members", current_user.id, entry_id, request.model_dump(exclude_unset=True), current_user
+        "family_members",
+        current_user.id,
+        entry_id,
+        request.model_dump(exclude_unset=True),
+        current_user,
     )
 
 
@@ -141,7 +182,9 @@ async def delete_my_family_member(
     current_user: User = Depends(AuthenticateRespondent()),
     entry_id: UUID = Path(...),
 ) -> None:
-    await service.delete_related("family_members", current_user.id, entry_id, current_user)
+    await service.delete_related(
+        "family_members", current_user.id, entry_id, current_user
+    )
 
 
 # --- My education ---
@@ -174,7 +217,11 @@ async def update_my_education(
     entry_id: UUID = Path(...),
 ) -> UserEducationResponse:
     return await service.update_related(
-        "education", current_user.id, entry_id, request.model_dump(exclude_unset=True), current_user
+        "education",
+        current_user.id,
+        entry_id,
+        request.model_dump(exclude_unset=True),
+        current_user,
     )
 
 
@@ -217,7 +264,11 @@ async def update_my_course(
     entry_id: UUID = Path(...),
 ) -> UserCourseResponse:
     return await service.update_related(
-        "courses", current_user.id, entry_id, request.model_dump(exclude_unset=True), current_user
+        "courses",
+        current_user.id,
+        entry_id,
+        request.model_dump(exclude_unset=True),
+        current_user,
     )
 
 
@@ -260,7 +311,11 @@ async def update_my_discipline(
     entry_id: UUID = Path(...),
 ) -> UserDisciplineResponse:
     return await service.update_related(
-        "disciplines", current_user.id, entry_id, request.model_dump(exclude_unset=True), current_user
+        "disciplines",
+        current_user.id,
+        entry_id,
+        request.model_dump(exclude_unset=True),
+        current_user,
     )
 
 
@@ -303,7 +358,11 @@ async def update_my_document(
     entry_id: UUID = Path(...),
 ) -> UserDocumentResponse:
     return await service.update_related(
-        "documents", current_user.id, entry_id, request.model_dump(exclude_unset=True), current_user
+        "documents",
+        current_user.id,
+        entry_id,
+        request.model_dump(exclude_unset=True),
+        current_user,
     )
 
 

@@ -58,21 +58,27 @@ class TestCreateUser:
 
         assert resp.status_code == 401
 
-    async def test_create_user_forbidden_psychologist(
+    @pytest.mark.parametrize("requested_role", ["respondent", "psychologist", "admin"])
+    async def test_psychologist_registers_only_respondents(
         self,
         client: AsyncClient,
         authenticated_psychologist: dict,
+        requested_role: str,
     ):
-        access_token = authenticated_psychologist["access_token"]
-        headers = {"Authorization": f"Bearer {access_token}"}
-        payload = {
-            "username": "testuser3",
-            "password": "testpass123",
+        headers = {
+            "Authorization": f"Bearer {authenticated_psychologist['access_token']}"
         }
-
-        resp = await client.post(self.endpoint, json=payload, headers=headers)
-
-        assert resp.status_code == 403
+        resp = await client.post(
+            self.endpoint,
+            headers=headers,
+            json={
+                "username": f"testuser3_{requested_role}",
+                "password": "testpass123",
+                "role": requested_role,
+            },
+        )
+        assert resp.status_code == 201
+        assert resp.json()["role"] == "respondent"
 
     async def test_create_user_forbidden_respondent(
         self,

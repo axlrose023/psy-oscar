@@ -1,0 +1,402 @@
+from uuid import uuid5
+
+from fastapi import HTTPException
+from sqlalchemy import case, func, select, update
+from sqlalchemy.exc import IntegrityError
+
+from app.api.modules.testing.interactive.models import QuestionnaireAttempt as Attempt
+from app.api.modules.testing.interactive.schema import AssignAttempt
+from app.api.modules.testing.interactive.service import visibility
+from app.api.modules.testing.models import (
+    InterviewProtocol,
+    Methodic,
+    PpvCertificate,
+    PpvProtocol,
+)
+from app.api.modules.testing.workflow.models import (
+    Assessment,
+    AssessmentHistory,
+    AssessmentItem,
+    AssessmentTemplate,
+)
+from app.api.modules.users.enums import UserRole
+
+
+class WorkflowService:
+    def __init__(self, questionnaires):
+        self.q = questionnaires
+        self.db = questionnaires.db
+
+    async def queue(self, user, view, page, page_size, search, respondent_id=None):
+        clauses = [visibility(user)]
+        if respondent_id:
+            clauses.append(Attempt.respondent_id == respondent_id)
+        counts = (
+            (
+                await self.db.execute(
+                    select(
+                        *[
+                            func.sum(case((condition, 1), else_=0)).label(key)
+                            for key, condition in [
+                                ("assigned", Attempt.status == "assigned"),
+                                ("in_progress", Attempt.status == "in_progress"),
+                                (
+                                    "pending",
+                                    (Attempt.status == "scored")
+                                    & Attempt.reviewed_at.is_(None),
+                                ),
+                                (
+                                    "reviewed",
+                                    (Attempt.status == "scored")
+                                    & Attempt.reviewed_at.is_not(None),
+                                ),
+                            ]
+                        ]
+                    ).where(*clauses)
+                )
+            )
+            .mappings()
+            .one()
+        )
+        return {
+            "counts": {key: value or 0 for key, value in counts.items()},
+            **await self.q.list(
+                user,
+                respondent_id,
+                page,
+                page_size,
+                status=view if view in ("assigned", "in_progress") else "scored",
+                search=search,
+                review=view if view in ("pending", "reviewed") else None,
+            ),
+        }
+
+    async def preview(self, version_id, user, page, page_size):
+        v = await self.q.version(version_id)
+        m = await self.db.get(Methodic, v.methodic_id)
+        if user.role != UserRole.admin and (v.status != "published" or not m.is_active):
+            raise HTTPException(404, "Методику не знайдено")
+        questions = v.content["questions"]
+        return {
+            "id": v.id,
+            "title": v.title,
+            "version": v.version,
+            "instructions": v.content.get("instructions", ""),
+            "norm_groups": v.content.get("norm_groups", {}),
+            "total": len(questions),
+            "page": page,
+            "page_size": page_size,
+            "items": questions[(page - 1) * page_size : page * page_size],
+        }
+
+    async def templates(self, user):
+        rows = (
+            await self.db.scalars(
+                select(AssessmentTemplate)
+                .where(
+                    AssessmentTemplate.owner_id == user.id,
+                    AssessmentTemplate.is_active.is_(True),
+                )
+                .order_by(AssessmentTemplate.created_at.desc())
+            )
+        ).all()
+        return [
+            {"id": r.id, "name": r.name, "version_ids": r.version_ids} for r in rows
+        ]
+
+    async def create_template(self, body, user):
+        for id in body.version_ids:
+            v = await self.q.version(id)
+            m = await self.db.get(Methodic, v.methodic_id)
+            if v.status != "published" or not m.is_active:
+                raise HTTPException(400, "До набору можна додати лише активні редакції")
+            self.q.ensure_runnable(v)
+        row = AssessmentTemplate(
+            owner_id=user.id,
+            name=body.name,
+            version_ids=[str(id) for id in body.version_ids],
+            is_active=True,
+        )
+        self.db.add(row)
+        await self.db.commit()
+        return {"id": row.id, "name": row.name, "version_ids": row.version_ids}
+
+    async def archive_template(self, id, user):
+        row = await self.db.get(AssessmentTemplate, id)
+        if not row or row.owner_id != user.id:
+            raise HTTPException(404, "Набір не знайдено")
+        row.is_active = False
+        await self.db.commit()
+        return {"id": row.id}
+
+    async def assign(self, body, user):
+        actor_id = user.id
+        await self.q.resolve_event(body, user)
+        spec = body.model_dump(mode="json", exclude={"request_id"})
+        if not body.event_id:
+            spec.pop(
+                "event_id", None
+            )  # Historical specifications omit this optional field.
+        previous = await self.db.scalar(
+            select(Assessment).where(
+                Assessment.owner_id == user.id, Assessment.request_id == body.request_id
+            )
+        )
+        if previous:
+            if previous.specification != spec:
+                raise HTTPException(409, "Повторний запит містить інші дані")
+            return await self.detail(previous.id, user)
+        choices = []
+        for position, item in enumerate(body.items):
+            request = AssignAttempt(
+                respondent_id=body.respondent_id,
+                version_id=item.version_id,
+                norm_group=item.norm_group,
+                event_id=body.event_id,
+                activity_type=body.activity_type,
+                request_id=uuid5(body.request_id, str(position)),
+            )
+            await self.q.validate_assignment(request, user)
+            choices.append(request)
+        record = Assessment(
+            owner_id=user.id,
+            respondent_id=body.respondent_id,
+            request_id=body.request_id,
+            name=body.name,
+            activity_type=body.activity_type.value,
+            event_id=body.event_id,
+            specification=spec,
+            materials={},
+            revision=0,
+        )
+        self.db.add(record)
+        try:
+            await self.db.flush()
+            for position, choice in enumerate(choices):
+                attempt = Attempt(
+                    **choice.model_dump(exclude={"activity_type"}),
+                    assigned_by_id=user.id,
+                    activity_type=body.activity_type.value,
+                    status="assigned",
+                    revision=0,
+                    answers={},
+                )
+                self.db.add(attempt)
+                await self.db.flush()
+                self.db.add(
+                    AssessmentItem(
+                        assessment_id=record.id,
+                        position=position,
+                        attempt_id=attempt.id,
+                    )
+                )
+                self.q.audit(
+                    attempt, user, "assigned", "Призначено у складі обстеження"
+                )
+            self.db.add(
+                AssessmentHistory(
+                    assessment_id=record.id,
+                    actor_id=user.id,
+                    changes={"action": "created"},
+                )
+            )
+            if body.save_template:
+                self.db.add(
+                    AssessmentTemplate(
+                        owner_id=user.id,
+                        name=body.name,
+                        version_ids=[str(choice.version_id) for choice in choices],
+                        is_active=True,
+                    )
+                )
+            await self.db.commit()
+        except IntegrityError:
+            await self.db.rollback()
+            old = await self.db.scalar(
+                select(Assessment).where(
+                    Assessment.owner_id == actor_id,
+                    Assessment.request_id == body.request_id,
+                )
+            )
+            if old and old.specification == spec:
+                await self.db.refresh(user)
+                return await self.detail(old.id, user)
+            raise HTTPException(
+                409,
+                "Активна спроба однієї з редакцій уже існує. Нових призначень не створено.",
+            ) from None
+        return await self.detail(record.id, user)
+
+    async def get(self, id, user):
+        row = await self.db.get(Assessment, id)
+        if not row:
+            raise HTTPException(404, "Обстеження не знайдено")
+        # Access requires visibility of every member, never only the first test.
+        ids = (
+            await self.db.scalars(
+                select(AssessmentItem.attempt_id).where(
+                    AssessmentItem.assessment_id == id
+                )
+            )
+        ).all()
+        visible = await self.db.scalar(
+            select(func.count())
+            .select_from(Attempt)
+            .where(Attempt.id.in_(ids), visibility(user))
+        )
+        if not ids or visible != len(ids):
+            raise HTTPException(404, "Обстеження не знайдено або доступ закрито")
+        return row
+
+    async def detail(self, id, user):
+        row = await self.get(id, user)
+        attempts = (
+            await self.db.scalars(
+                select(Attempt)
+                .join(AssessmentItem, AssessmentItem.attempt_id == Attempt.id)
+                .where(AssessmentItem.assessment_id == id)
+                .order_by(AssessmentItem.position)
+            )
+        ).all()
+        items = [await self.q.serialize(a, user) for a in attempts]
+        completed = sum(a.status == "scored" for a in attempts)
+        cancelled = any(a.status == "cancelled" for a in attempts)
+        return {
+            "id": row.id,
+            "name": row.name,
+            "respondent_id": row.respondent_id,
+            "respondent_name": items[0]["respondent_name"],
+            "created_at": row.created_at,
+            "event_id": row.event_id,
+            "activity_type": row.activity_type,
+            "completed": completed,
+            "total": len(items),
+            "status": "completed"
+            if completed == len(items)
+            else "interrupted"
+            if cancelled
+            else "in_progress"
+            if any(a.started_at for a in attempts)
+            else "assigned",
+            "next_attempt_id": next(
+                (a.id for a in attempts if a.status in ("assigned", "in_progress")),
+                None,
+            ),
+            "items": items,
+            "materials": row.materials,
+            "conclusion": row.conclusion,
+            "revision": row.revision,
+        }
+
+    async def for_person(self, respondent_id, user):
+        # The overview needs summaries, not N full questionnaire DTOs per examination.
+        total = func.count(Attempt.id)
+        scored = func.sum(case((Attempt.status == "scored", 1), else_=0))
+        cancelled = func.sum(case((Attempt.status == "cancelled", 1), else_=0))
+        started = func.sum(case((Attempt.started_at.is_not(None), 1), else_=0))
+        rows = (
+            await self.db.execute(
+                select(Assessment, total, scored, cancelled, started)
+                .join(AssessmentItem, AssessmentItem.assessment_id == Assessment.id)
+                .join(Attempt, AssessmentItem.attempt_id == Attempt.id)
+                .where(Assessment.respondent_id == respondent_id)
+                .group_by(Assessment.id)
+                .having(func.sum(case((visibility(user), 1), else_=0)) == total)
+                .order_by(Assessment.created_at.desc())
+                .limit(100)
+            )
+        ).all()
+        return [
+            {
+                "id": row.id,
+                "name": row.name,
+                "created_at": row.created_at,
+                "activity_type": row.activity_type,
+                "total": count,
+                "completed": done,
+                "status": "completed"
+                if done == count
+                else "interrupted"
+                if stopped
+                else "in_progress"
+                if begun
+                else "assigned",
+            }
+            for row, count, done, stopped, begun in rows
+        ]
+
+    async def for_attempt(self, attempt_id, user):
+        await self.q.get(attempt_id, user)
+        item = await self.db.scalar(
+            select(AssessmentItem).where(AssessmentItem.attempt_id == attempt_id)
+        )
+        return await self.detail(item.assessment_id, user) if item else None
+
+    async def update(self, id, body, user):
+        row = await self.get(id, user)
+        for kind, material_id in body.materials.items():
+            model = {
+                "interview": InterviewProtocol,
+                "certificate": PpvCertificate,
+                "protocol": PpvProtocol,
+            }[kind]
+            material = await self.db.get(model, material_id)
+            if not material or material.respondent_id != row.respondent_id:
+                raise HTTPException(400, "Матеріал має належати цьому респонденту")
+        if body.materials.get("protocol") and body.materials.get("certificate"):
+            protocol = await self.db.get(PpvProtocol, body.materials["protocol"])
+            if (
+                protocol.certificate_id
+                and protocol.certificate_id != body.materials["certificate"]
+            ):
+                raise HTTPException(400, "Обраний протокол пов’язаний з іншою довідкою")
+        values = {
+            "materials": {k: str(v) for k, v in body.materials.items()},
+            "conclusion": body.conclusion or None,
+            "revision": row.revision + 1,
+        }
+        old = {"materials": row.materials, "conclusion": row.conclusion}
+        changed = await self.db.execute(
+            update(Assessment)
+            .where(Assessment.id == id, Assessment.revision == body.revision)
+            .values(**values)
+            .execution_options(synchronize_session=False)
+        )
+        if changed.rowcount != 1:
+            await self.db.rollback()
+            raise HTTPException(409, "Обстеження змінено. Оновіть сторінку")
+        self.db.add(
+            AssessmentHistory(
+                assessment_id=id,
+                actor_id=user.id,
+                changes={"before": old, "after": values},
+            )
+        )
+        await self.db.commit()
+        await self.db.refresh(row)
+        return await self.detail(id, user)
+
+    async def public_progress(self, attempt_id):
+        item = await self.db.scalar(
+            select(AssessmentItem).where(AssessmentItem.attempt_id == attempt_id)
+        )
+        if not item:
+            return None
+        items = (
+            await self.db.execute(
+                select(AssessmentItem.position, Attempt.id, Attempt.status)
+                .join(Attempt, AssessmentItem.attempt_id == Attempt.id)
+                .where(AssessmentItem.assessment_id == item.assessment_id)
+                .order_by(AssessmentItem.position)
+            )
+        ).all()
+        # No clinical result, identity, other responses or arbitrary target IDs are exposed.
+        return {
+            "position": item.position + 1,
+            "total": len(items),
+            "completed": sum(status == "scored" for _, _, status in items),
+            "has_next": any(
+                pos == item.position + 1 and status in ("assigned", "in_progress")
+                for pos, _, status in items
+            ),
+        }

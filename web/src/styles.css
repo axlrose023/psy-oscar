@@ -1,5 +1,8 @@
 /* АРМ психолога — austere command-deck aesthetic */
 :root {
+  --icon-calendar: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237C8494' stroke-width='2' stroke-linecap='round'%3E%3Crect x='3' y='5' width='18' height='16' rx='2'/%3E%3Cpath d='M3 10h18M8 3v4M16 3v4'/%3E%3C/svg%3E");
+  --icon-search: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237C8494' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='M20 20l-4-4'/%3E%3C/svg%3E");
+  --icon-clock: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237C8494' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='9'/%3E%3Cpath d='M12 7v5l3 2'/%3E%3C/svg%3E");
   /* Military administrative — sand base, army-green sidebar */
   --bg-deep: #F4F1E8;       /* warm off-white field tan */
   --bg-sidebar: #2C3E2D;    /* dark army green */
@@ -405,6 +408,218 @@ input, textarea, select { font-family: inherit; font-size: inherit; color: inher
   background: var(--bg-input-focus);
 }
 .textarea { resize: vertical; min-height: 60px; }
+
+/* ── Дата і час ──
+   Нативні поля виглядають по-різному в кожному браузері: різна іконка, різний
+   відступ, у Safari взагалі інша розкладка. Приводимо до вигляду решти полів. */
+.input[type="date"],
+.input[type="time"],
+.input[type="datetime-local"] {
+  position: relative;
+  padding-right: 34px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  letter-spacing: .02em;
+  color: var(--text-bright);
+  min-height: 34px;
+  appearance: none;
+  -webkit-appearance: none;
+}
+/* прибираємо системну іконку і малюємо свою — однакову скрізь */
+.input[type="date"]::-webkit-calendar-picker-indicator,
+.input[type="time"]::-webkit-calendar-picker-indicator,
+.input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 32px;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.input[type="date"] { background-image: var(--icon-calendar); }
+.input[type="datetime-local"] { background-image: var(--icon-calendar); }
+.input[type="time"] { background-image: var(--icon-clock); }
+.input[type="date"],
+.input[type="time"],
+.input[type="datetime-local"] {
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  background-size: 15px 15px;
+}
+.input[type="date"]:hover,
+.input[type="time"]:hover,
+.input[type="datetime-local"]:hover { border-color: var(--line-strong, #B8B4AC); }
+/* порожнє поле — сірим, як плейсхолдер у решти полів */
+.input[type="date"]:not(:focus):in-range::-webkit-datetime-edit-year-field,
+.input[type="date"]:invalid::-webkit-datetime-edit { color: var(--text-faint); }
+.input[type="date"]::-webkit-datetime-edit,
+.input[type="time"]::-webkit-datetime-edit,
+.input[type="datetime-local"]::-webkit-datetime-edit { padding: 0; }
+
+/* ── Поле дати з власним календарем ── */
+.datefield { position: relative; }
+.datefield-input { padding-right: 34px; font-family: var(--mono); font-size: 12.5px; letter-spacing: .03em; }
+.datefield-btn {
+  position: absolute;
+  right: 1px; top: 1px; bottom: 1px;
+  width: 32px;
+  border: 0;
+  background: var(--icon-calendar) no-repeat center / 15px 15px;
+  cursor: pointer;
+  opacity: .8;
+}
+.datefield-btn:hover { opacity: 1; }
+.datefield-btn:disabled { cursor: default; opacity: .35; }
+
+.datefield-pop {
+  position: absolute;
+  z-index: 70;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 252px;
+  padding: 10px;
+  background: var(--bg-input, #fff);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .16);
+}
+.dfp-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.dfp-title { font-size: 13px; font-weight: 600; color: var(--text-bright); text-transform: capitalize; }
+.dfp-nav {
+  width: 24px; height: 24px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.dfp-nav:hover { border-color: var(--accent); color: var(--accent); }
+.dfp-week, .dfp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dfp-week span {
+  text-align: center;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: .06em;
+  color: var(--text-faint);
+  padding-bottom: 4px;
+}
+.dfp-day {
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-bright);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.dfp-day:hover:not(:disabled) { background: var(--bg-hover, #F2F2EE); }
+.dfp-day.outside { color: var(--text-faint); opacity: .5; }
+.dfp-day.weekend { color: #C0392B; }
+.dfp-day.today { border-color: var(--accent); font-weight: 700; }
+.dfp-day.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.dfp-day:disabled { opacity: .25; cursor: default; }
+.dfp-foot { display: flex; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-soft, var(--line)); }
+
+/* ── Пошук людини ──
+   Поле має читатись як пошук, а не як звичайний інпут. */
+.picker { position: relative; }
+.picker-input-wrap { position: relative; }
+.picker-icon {
+  position: absolute;
+  left: 10px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  pointer-events: none;
+  background: var(--icon-search) no-repeat center / contain;
+  opacity: .75;
+}
+.picker-input { padding-left: 31px; }
+
+.picker-list {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  margin: 2px 0 0;
+  padding: 4px;
+  list-style: none;
+  max-height: 230px;
+  overflow-y: auto;
+  background: var(--bg-input, #fff);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .12);
+}
+.picker-item {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.picker-item.on { background: var(--bg-hover, #F2F2EE); }
+.picker-item-name { font-size: 13px; font-weight: 600; color: var(--text-bright); }
+.picker-item-meta { font-size: 11px; color: var(--text-faint); }
+.picker-empty { padding: 10px; font-size: 12.5px; color: var(--text-faint); }
+
+.picker-chosen {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 8px 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg-input);
+}
+.picker-avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.picker-chosen-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.picker-chosen-name { font-size: 13px; font-weight: 600; color: var(--text-bright); }
+.picker-chosen-meta { font-size: 11px; color: var(--text-faint); }
+
+/* ── Чекбокс у формах ── */
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-input);
+}
+.check-row:hover { border-color: var(--line-strong, #B8B4AC); }
+.check-row input[type="checkbox"] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+.check-row-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.check-row-title { font-size: 13px; font-weight: 600; color: var(--text-bright); }
+.check-row-sub { font-size: 11.5px; line-height: 1.45; color: var(--text-faint); }
 .password-field {
   position: relative;
 }
@@ -1130,7 +1345,34 @@ tr:hover .row-actions { opacity: 1; }
 .ef-head-right { display: flex; align-items: center; gap: 10px; }
 
 .ef-loading { padding: 32px; text-align: center; color: var(--text-faint); font-size: 12px; }
-.ef-error { margin-bottom: 12px; padding: 8px 14px; background: #FDECEA; color: #C0392B; font-size: 12.5px; }
+/* Помилка збереження: має читатись з першого погляду, а не зливатись із формою */
+.ef-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 14px;
+  padding: 11px 14px;
+  background: #FDECEA;
+  border: 1px solid #E9B4AE;
+  border-left: 4px solid #C0392B;
+  border-radius: 4px;
+  color: #922B21;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.ef-error::before {
+  content: "!";
+  flex: none;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #C0392B;
+  color: #fff;
+  font-weight: 700;
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
 .ef-readonly-notice { margin-bottom: 12px; padding: 8px 14px; background: rgba(184,133,40,0.12); color: var(--text-dim); font-size: 12px; border-left: 3px solid var(--warn); }
 
 /* blocks replace numbered sections */
@@ -1761,6 +2003,20 @@ tr:hover .row-actions { opacity: 1; }
   cursor: pointer;
 }
 
+/* Tab bar */
+.tabbar {
+  display: flex; gap: 4px;
+  padding: 0 24px; background: var(--bg-head);
+  border-bottom: 1px solid var(--line);
+}
+.tabbar .tab {
+  border: 0; background: transparent; cursor: pointer;
+  padding: 10px 14px; font-size: 12px; font-weight: 500;
+  color: var(--text-dim); border-bottom: 2px solid transparent;
+}
+.tabbar .tab:hover { color: var(--text-bright); }
+.tabbar .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
 /* Filter bar */
 .filterbar {
   display: flex; align-items: flex-end; gap: 14px;
@@ -1894,16 +2150,35 @@ tr:hover .row-actions { opacity: 1; }
 /* Today list */
 .today-list { border: 1px solid var(--line); background: var(--bg-head); margin-top: 10px; }
 .today-row {
-  display: grid; grid-template-columns: 78px 44px 1fr 70px 100px;
+  display: grid; grid-template-columns: 78px 44px minmax(0, 1fr) 70px 100px;
   align-items: center; gap: 12px; padding: 8px 12px;
+  width: 100%; color: inherit; background: transparent; text-align: left;
+  border: 0;
   border-bottom: 1px solid var(--line); cursor: pointer;
 }
+.today-row.today-task { grid-template-columns: 4px minmax(0, 1fr) auto; }
 .today-row:last-child { border-bottom: none; }
 .today-row:hover { background: var(--bg-hover); }
+.today-row:focus-visible { outline-offset: -2px; }
 .today-row .t-time { font-family: var(--mono); font-size: 11px; color: var(--text-bright); }
-.today-row .t-main .ttl { font-size: 12.5px; color: var(--text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.today-row .t-main .meta { font-family: var(--mono); font-size: 10px; color: var(--text-faint); margin-top: 1px; }
+.today-row .t-main .ttl { display: block; font-size: 12.5px; color: var(--text-bright); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.today-row .t-main .meta { display: block; font-family: var(--mono); font-size: 10px; color: var(--text-faint); margin-top: 1px; }
 .today-row .t-cnt { font-family: var(--mono); font-size: 10.5px; color: var(--text-dim); text-align: right; }
+@media (max-width: 640px) {
+  .dash-main .section-head { flex-wrap: wrap; gap: 6px 12px; }
+  .dash-main .section-head h2 { flex-basis: 100%; }
+  .today-row.today-event {
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    gap: 6px 8px;
+  }
+  .today-event .t-main { grid-column: 1 / -1; grid-row: 1; }
+  .today-event .t-time { white-space: nowrap; }
+}
+@media (max-width: 360px) {
+  .today-row.today-event { grid-template-columns: minmax(0, 1fr) auto; }
+  .today-event .t-cnt { text-align: left; }
+  .today-event .act-chip, .today-event .badge { justify-self: end; }
+}
 
 /* Dashboard week strip */
 .dash-week-strip { display: grid; grid-template-columns: repeat(7, 1fr); border: 1px solid var(--line); background: var(--bg-head); }

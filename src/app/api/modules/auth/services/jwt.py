@@ -1,11 +1,12 @@
 from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 from fastapi import HTTPException, status
 from jwt import ExpiredSignatureError, InvalidTokenError
 
 from app.api.modules.auth.schema import TokenPairResponse
+from app.api.modules.auth.services.sessions import require_live_session
 from app.api.modules.users.models import User
 from app.database.uow import UnitOfWork
 from app.settings import Config
@@ -21,9 +22,12 @@ class JwtService:
             minutes=config.jwt.refresh_expires_in_minutes
         )
 
-    def create_token_pair(self, user: User) -> TokenPairResponse:
-        access_token, access_expires = self._create_access_token(user)
-        refresh_token, refresh_expires = self._create_refresh_token(user)
+    def create_token_pair(
+        self, user: User, session_id: UUID | None = None
+    ) -> TokenPairResponse:
+        sid = session_id or uuid4()
+        access_token, access_expires = self._create_access_token(user, sid)
+        refresh_token, refresh_expires = self._create_refresh_token(user, sid)
         return TokenPairResponse(
             access_token=access_token,
             refresh_token=refresh_token,
@@ -72,16 +76,29 @@ class JwtService:
                 status_code=status.HTTP_403_FORBIDDEN, detail="User is not allowed"
             )
 
-        return self.create_token_pair(user)
+        sid = await require_live_session(payload, uow, user)
+        return self.create_token_pair(user, sid)
 
-    def _create_access_token(self, user: User) -> tuple[str, int]:
+    def _create_access_token(self, user: User, session_id: UUID) -> tuple[str, int]:
         return self._create_token(
-            {"sub": str(user.id), "type": "access"}, self._access_expires_delta
+            {
+                "sub": str(user.id),
+                "type": "access",
+                "sid": str(session_id),
+                "ver": user.session_version or 0,
+            },
+            self._access_expires_delta,
         )
 
-    def _create_refresh_token(self, user: User) -> tuple[str, int]:
+    def _create_refresh_token(self, user: User, session_id: UUID) -> tuple[str, int]:
         return self._create_token(
-            {"sub": str(user.id), "type": "refresh"}, self._refresh_expires_delta
+            {
+                "sub": str(user.id),
+                "type": "refresh",
+                "sid": str(session_id),
+                "ver": user.session_version or 0,
+            },
+            self._refresh_expires_delta,
         )
 
     def _create_token(self, payload: dict, expires_delta: timedelta) -> tuple[str, int]:

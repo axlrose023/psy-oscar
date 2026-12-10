@@ -2,20 +2,23 @@ import datetime
 import uuid
 
 from sqlalchemy import (
+    JSON,
     UUID,
     Boolean,
     Date,
     DateTime,
     Enum,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     Time,
     func,
+    select,
     text,
 )
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, column_property, mapped_column, relationship
 
 from app.api.modules.events.enums import ActivityType, EventStatus, PersonnelCategory
 from app.database.base import Base, DateTimeMixin, UUID7IDMixin
@@ -25,12 +28,38 @@ class EventAssignee(Base):
     __tablename__ = "event_assignees"
 
     event_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("events.id", ondelete="CASCADE"), primary_key=True
+        UUID(as_uuid=True),
+        ForeignKey("events.id", ondelete="CASCADE"),
+        primary_key=True,
     )
     user_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
     )
     assigned_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.current_timestamp()
+    )
+
+    user: Mapped["User"] = relationship("User", lazy="joined")  # noqa: F821
+
+
+class EventParticipant(Base):
+    """Особовий склад, що брав участь у заході.
+
+    Інструкція вимагає фіксувати «участь в них особового складу» для групових
+    заходів (ППсП: тренінги, заняття) — лічильника плану/факту для цього замало.
+    """
+
+    __tablename__ = "event_participants"
+
+    event_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("events.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    added_at: Mapped[datetime.datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.current_timestamp()
     )
 
@@ -58,6 +87,8 @@ class Event(Base, UUID7IDMixin, DateTimeMixin):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     respondent_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # колонка 9 реєстраційного журналу — кадровик, якому надається довідка з результатами ППВ
+    hr_officer_name: Mapped[str | None] = mapped_column(String(100), nullable=True)
     personnel_category: Mapped[PersonnelCategory | None] = mapped_column(
         Enum(
             PersonnelCategory,
@@ -120,9 +151,17 @@ class Event(Base, UUID7IDMixin, DateTimeMixin):
     assignees: Mapped[list["EventAssignee"]] = relationship(
         cascade="all, delete-orphan", lazy="joined"
     )
+    participants: Mapped[list["EventParticipant"]] = relationship(
+        cascade="all, delete-orphan", lazy="joined"
+    )
     history: Mapped[list["EventHistory"]] = relationship(
         back_populates="event", cascade="all, delete-orphan"
     )
+
+    def includes_respondent(self, user_id: uuid.UUID) -> bool:
+        return self.respondent_id == user_id or any(
+            participant.user_id == user_id for participant in self.participants
+        )
 
     def is_assigned_to(self, user_id: uuid.UUID) -> bool:
         return any(a.user_id == user_id for a in self.assignees)
@@ -146,3 +185,26 @@ class EventHistory(Base):
 
     event: Mapped["Event"] = relationship(back_populates="history")
     changed_by: Mapped["User"] = relationship("User", foreign_keys=[changed_by_id])  # noqa: F821
+
+
+class ScheduleChange(Base):
+    __tablename__ = "event_schedule_changes"
+    __table_args__ = (Index("ix_schedule_command", "command_id"),)
+    history_id: Mapped[int] = mapped_column(
+        ForeignKey("event_history.id", ondelete="CASCADE"), primary_key=True
+    )
+    author_id: Mapped[uuid.UUID]
+    command_id: Mapped[uuid.UUID | None]
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
+    details: Mapped[dict] = mapped_column(JSON)
+
+
+Event.schedule_revision = column_property(
+    select(func.coalesce(func.max(EventHistory.id), 0))
+    .where(EventHistory.event_id == Event.id)
+    .correlate_except(EventHistory)
+    .scalar_subquery()
+)
+EventHistory.schedule_change = relationship(
+    ScheduleChange, uselist=False, lazy="joined", passive_deletes=True
+)

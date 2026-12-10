@@ -1,0 +1,108 @@
+import { useState } from "react";
+import { training } from "../api/index.js";
+import AdaptiveDrawer from "./AdaptiveDrawer.jsx";
+
+export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
+  const [values, setValues] = useState(
+      initial || {
+        year,
+        unit: "",
+        topic: "",
+        planned_units: "",
+        unit_minutes: "",
+      },
+    ),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const change = (key, value) => setValues((v) => ({ ...v, [key]: value }));
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    const body = {
+      year: Number(values.year),
+      unit: values.unit,
+      topic: values.topic,
+      planned_units: Number(values.planned_units),
+      unit_minutes: values.unit_minutes ? Number(values.unit_minutes) : null,
+    };
+    try {
+      if (initial)
+        await training.updatePlan(initial.id, {
+          ...body,
+          revision: initial.revision,
+        });
+      else await training.createPlan(body);
+      onSaved();
+      onClose();
+    } catch (e) {
+      setError(e.message);
+      setBusy(false);
+    }
+  }
+  return (
+    <AdaptiveDrawer
+      title={initial ? "Змінити річний план" : "Додати тему до річного плану"}
+      onClose={onClose}
+      busy={busy}
+    >
+      <form className="drawer-body" onSubmit={save}>
+        {error && (
+          <p className="ef-error" role="alert">
+            {error}
+          </p>
+        )}
+        <p className="hint">
+          Внесіть підрозділ, тему та обсяг із програми підготовки.
+        </p>
+        {[
+          ["year", "Рік", "number", 4],
+          ["unit", "Підрозділ", "text", 200],
+          ["topic", "Тема заняття", "text", 300],
+          ["planned_units", "План на рік, навч. год", "number", 8],
+          [
+            "unit_minutes",
+            "Хвилин у навчальній годині за програмою",
+            "number",
+            4,
+          ],
+        ].map(([key, label, type, max]) => (
+          <label className="field" key={key}>
+            <span className="field-label">{label}</span>
+            <input
+              className="input"
+              type={type}
+              required={key !== "unit_minutes"}
+              maxLength={type === "text" ? max : undefined}
+              min={key === "year" ? 2000 : key === "unit_minutes" ? 1 : "0.01"}
+              max={
+                key === "year" ? 2200 : key === "unit_minutes" ? 1440 : 100000
+              }
+              step={key === "planned_units" ? "0.01" : "1"}
+              disabled={busy}
+              value={values[key] ?? ""}
+              onChange={(e) => change(key, e.target.value)}
+            />
+          </label>
+        ))}
+        <p className="hint">
+          Якщо за темою вже внесені заняття, змінюється лише плановий обсяг.
+          Попередні значення залишаються в історії.
+        </p>
+        <div className="workspace-form-footer">
+          <button
+            type="button"
+            className="btn ghost"
+            disabled={busy}
+            onClick={onClose}
+          >
+            Скасувати
+          </button>
+          <button className="btn primary" disabled={busy}>
+            {busy ? "Зберігаємо…" : "Зберегти план"}
+          </button>
+        </div>
+      </form>
+    </AdaptiveDrawer>
+  );
+}
