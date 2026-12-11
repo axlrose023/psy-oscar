@@ -317,7 +317,7 @@ class WorkflowService:
             )
         ).all()
         limited = any(a.mandate_id and a.assigned_by_id == user.id for a in attempts)
-        items = [await self.q.serialize(a, user) for a in attempts]
+        items = await self.q.summaries(attempts, user)
         completed = sum(a.status == "scored" for a in attempts)
         cancelled = any(a.status == "cancelled" for a in attempts)
         return {

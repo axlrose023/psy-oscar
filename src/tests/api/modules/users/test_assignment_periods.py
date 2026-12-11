@@ -25,7 +25,7 @@ async def test_partial_future_transfer_cancel_and_legacy_read(
             headers=head,
             json={
                 "username": "scope-" + uuid4().hex[:8],
-                "password": "synthetic-password",
+                "password": "Synthetic-password",
             },
         )
     ).json()["id"]

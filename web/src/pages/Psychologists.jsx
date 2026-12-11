@@ -1,3 +1,4 @@
+import { passwordHint, validNewPassword } from "../lib/passwords.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import { useState, useEffect } from "react";
 import { users } from "../api/index.js";
@@ -86,8 +87,9 @@ function PsychologistForm({ user, onClose, onSaved }) {
       setError("Логін обов'язковий");
       return;
     }
-    if (isNew && !form.password) {
-      setError("Пароль обов'язковий");
+    if (isNew && !createdId && !validNewPassword(form.password)) {
+      setError(passwordHint);
+      e.currentTarget.elements.namedItem("new_password")?.focus();
       return;
     }
     setSaving(true);
@@ -147,7 +149,7 @@ function PsychologistForm({ user, onClose, onSaved }) {
           </button>
         </div>
         <form className="drawer-body" onSubmit={submit}>
-          {error && (
+          {error && error !== passwordHint && (
             <div
               role="alert"
               style={{
@@ -207,14 +209,18 @@ function PsychologistForm({ user, onClose, onSaved }) {
                     className="input"
                     type="password"
                     required
-                    minLength={6}
-                    maxLength={20}
                     disabled={!!createdId || saving}
                     autoComplete="new-password"
+                    name="new_password"
+                    aria-invalid={error === passwordHint || undefined}
                     value={form.password}
-                    onChange={(e) => set("password", e.target.value)}
-                    placeholder="мін. 6 символів"
+                    onChange={(e) => {
+                      set("password", e.target.value);
+                      if (error === passwordHint) setError(null);
+                    }}
+                    aria-describedby="new-staff-password-hint"
                   />
+                  <small id="new-staff-password-hint" className="hint" role={error === passwordHint ? "alert" : undefined}>{passwordHint}</small>
                 </label>
               )}
               <label className="field">

@@ -503,13 +503,13 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
             )}
             {birthdays?.slice(0, 5).map((b) => {
               const today = b.days_until === 0;
-              const bd = new Date(b.birth_date);
+              const bd = b.birth_date.split("-");
               const dayStr = today
                 ? "Сьогодні"
                 : b.days_until === 1
                   ? "Завтра"
-                  : `${String(bd.getDate()).padStart(2, "0")}.${String(bd.getMonth() + 1).padStart(2, "0")}`;
-              const age = calendar.currentYear - bd.getFullYear();
+                  : `${bd[2]}.${bd[1]}`;
+              const age = b.birthday_on ? Number(b.birthday_on.slice(0, 4)) - Number(bd[0]) : null;
               return (
                 <div key={b.id} className={"bday" + (today ? " today" : "")}>
                   <div className="bday-when">{dayStr}</div>
@@ -519,7 +519,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
                       <div className="bday-meta">{b.military_rank}</div>
                     )}
                   </div>
-                  <div className="bday-age">{age} р.</div>
+                  {age !== null && <div className="bday-age">{age} р.</div>}
                 </div>
               );
             })}

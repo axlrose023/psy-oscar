@@ -27,6 +27,9 @@ body[data-theme="pryzma"] .datefield .datefield-input {
 .planning-filters {
   margin: 0 clamp(14px, 3vw, 36px);
 }
+.calendar-planning { --planning-inset: clamp(14px, 3vw, 36px); }
+.calendar-planning .list-toolbar { padding-inline: var(--planning-inset); }
+.calendar-planning :is(.calendar-load-status, .ready-calendar) { margin-inline: var(--planning-inset); }
 .planning-primary-filters,
 .planning-extra-fields {
   display: flex;
@@ -49,13 +52,43 @@ body[data-theme="pryzma"] .datefield .datefield-input {
 .planning-extra-filters {
   margin: .75rem 0 .25rem;
 }
-.planning-extra-filters summary {
+.planning-filter-tools, .planning-empty {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem .7rem;
+}
+.planning-filter-tool {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .4rem;
+  min-height: 36px;
+  padding: .3rem .65rem;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: transparent;
   color: var(--text-dim);
-  width: fit-content;
-  padding-block: .4rem;
+  font: inherit;
+  font-size: .85rem;
   cursor: pointer;
+}
+.planning-filter-tool:hover, .planning-filter-tool[aria-pressed=true] {
+  color: #38482e;
+  background: #e9eddf;
+  border-color: #798664;
+}
+.planning-filter-tool[aria-expanded] svg { transform: rotate(90deg); }
+.planning-filter-tool[aria-expanded=true] svg { transform: rotate(-90deg); }
+.planning-status-trigger { display: none; }
+.planning-empty {
+  padding: .7rem .85rem;
+  border-radius: 5px;
+  background: var(--bg-head);
   font-size: .9rem;
-  font-weight: 600;
+}
+.planning-empty .text-btn {
+  font-size: inherit;
 }
 .planning-extra-fields {
   padding: .5rem 0 .75rem;
@@ -114,9 +147,15 @@ body[data-theme="pryzma"] .badge.postponed {
 @media (max-width: 700px) {
   .planning-extra-fields > * { flex: 1 1 14rem; }
   .planning-primary-filters { align-items: end; gap: .55rem; }
-  .planning-primary-filters .grow { flex-basis: 12rem; }
+  .planning-primary-filters > .planning-activity-filter, .planning-primary-filters > .filter-date-range { flex-basis: 100%; }
+  .planning-primary-filters .grow { flex-basis: 11rem; }
   .planning-filters .statusbar-pills { gap: .35rem; }
   .planning-filters .statusbar-pills .lbl { width: 100%; }
+  .planning-filter-tools { gap: .35rem; }
+  .planning-filter-tool { padding-inline: .5rem; }
+  .planning-status-trigger { display: inline-flex; margin-block: .2rem .4rem; }
+  .planning-status-trigger[aria-expanded=false] + .statusbar-pills { display: none; }
+  .planning-statuses .statusbar-pills .lbl { display: none; }
   .training-filters .catalog-actions { justify-content: flex-start; }
 }
 .deadline-fields {

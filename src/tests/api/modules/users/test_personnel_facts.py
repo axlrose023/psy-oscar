@@ -21,7 +21,7 @@ async def test_category_change_is_atomic_and_replayable(
         headers=headers,
         json={
             "username": "family-" + uuid4().hex[:8],
-            "password": "synthetic-password",
+            "password": "Synthetic-password",
         },
     )
     path = "/users/" + created.json()["id"]

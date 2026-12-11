@@ -11,7 +11,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("opens the selected stage from a filtered deadline queue and restores that queue", async () => {
+it.each([
+  ["/", "До робочого столу"],
+  ["/adaptation", "До адаптації"],
+])("restores the filtered deadline queue opened from %s", async (path, backLabel) => {
   const item = { id: "s1", period_id: "p1", person: "Навчальний приклад", stage: 1, status: "due" };
   vi.spyOn(adaptation, "queue").mockResolvedValue({ items: [item] });
   vi.spyOn(adaptation, "getPeriod").mockResolvedValue({
@@ -25,16 +28,16 @@ it("opens the selected stage from a filtered deadline queue and restores that qu
     notes: { verdict: "добре", first_day: "2025-04-01", last_day: "2025-04-30", interview: "Погоджено наступну зустріч." },
   });
   const router = createMemoryRouter([
-    { path: "/", element: <AdaptationQueue /> },
+    { path, element: <AdaptationQueue /> },
     { path: "/adaptation/periods/:id", element: <AdaptationPeriodPage /> },
-  ], { initialEntries: [{ pathname: "/", state: { adaptationQueue: { view: "due", offset: 0 } } }] });
+  ], { initialEntries: [{ pathname: path, state: { adaptationQueue: { view: "due", offset: 0 } } }] });
   render(<RouterProvider router={router} />);
   fireEvent.click(await screen.findByRole("button", { name: /Навчальний приклад/ }));
   expect(router.state.location.pathname + router.state.location.search).toBe("/adaptation/periods/p1?stage=s1");
   expect(await screen.findByText("Погоджено наступну зустріч.")).toBeTruthy();
   expect(screen.getByText("Навчальний приклад")).toBeTruthy();
   expect(screen.queryByRole("textbox")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "До робочого столу" }));
+  fireEvent.click(screen.getByRole("button", { name: backLabel }));
   await screen.findByRole("button", { name: /Навчальний приклад/ });
   expect(screen.getByRole("combobox").value).toBe("due");
 });

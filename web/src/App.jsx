@@ -115,6 +115,7 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
       {mobile && mobileOpen && <button className="navigation-backdrop" tabIndex={-1} aria-label="Закрити меню" onClick={closeMenu} />}
       <Sidebar
         currentUser={currentUser}
+        mobile={mobile}
         canManageStaff={currentUser?.can_manage_staff}
         role={role}
         expanded={expanded}
@@ -122,7 +123,9 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
         onDismiss={mobile && mobileOpen ? closeMenu : undefined}
       />
       <main ref={mainRef} id="main-content" className="content" tabIndex={-1} inert={mobile && mobileOpen}>
-        {children}
+        <Suspense fallback={<div className="app-loading" role="status">Завантаження сторінки…</div>}>
+          {children}
+        </Suspense>
       </main>
       <StatusBar />
     </div>

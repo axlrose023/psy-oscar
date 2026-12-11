@@ -380,7 +380,32 @@ it("keeps a saved event reachable with an unrelated search and restores its list
   render(ui({ pathname: "/planning", state }));
   expect(screen.getByLabelText("Пошук").value).toBe("інша зустріч");
   expect(screen.getByLabelText("Від").value).toBe("10.01.2027");
-  expect(screen.getByRole("button", { name: /Чернетка/ }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByRole("button", { name: /^Чернетка/, pressed: true })).toBeTruthy();
+});
+
+it("filters group studies in place and widens an empty search without losing unit or dates", async () => {
+  const user = userEvent.setup();
+  events.list.mockResolvedValue({ items: [], total: 0 });
+  const entry = {
+    pathname: "/planning",
+    search: "?activity=recovery&unit=Демо",
+    state: { planningView: { period: { from: "2027-01-05", to: "2027-01-08" } } },
+  };
+  render(wrap(<MemoryRouter initialEntries={[entry]}>
+    <PlanningPage onOpenEvent={vi.fn()} onNewEvent={vi.fn()} />
+  </MemoryRouter>, { availability: { components: false, calendar: false } }));
+  const preset = screen.getByRole("button", { name: "Дослідження підрозділів" });
+  await user.click(preset);
+  const sharedFilters = { date__gte: "2027-01-05", date__lte: "2027-01-08", unit: "Демо", object_kind: "group", activity_types: ["screening", "spd"] };
+  await waitFor(() => expect(events.list).toHaveBeenLastCalledWith(expect.objectContaining({ ...sharedFilters, statuses: ["planned"] })));
+  await user.click(await screen.findByRole("button", { name: "Показати всі статуси" }));
+  await waitFor(() => expect(events.list).toHaveBeenLastCalledWith(expect.objectContaining({ ...sharedFilters, statuses: [] })));
+  await user.click(preset);
+  await waitFor(() => {
+    const [query] = events.list.mock.lastCall;
+    expect(query).toMatchObject({ unit: "Демо", statuses: [], object_kind: undefined });
+    expect(query).not.toHaveProperty("activity_types");
+  });
 });
 
 it("asks to reload if calendar pages overlap or no longer describe the same period", async () => {

@@ -405,11 +405,11 @@ async def test_ownership_retirement_cancel_and_validation(
     await client.post(
         "/users",
         headers=admin,
-        json={"username": login, "password": "test12345", "role": "respondent"},
+        json={"username": login, "password": "Test12345", "role": "respondent"},
     )
     token = (
         await client.post(
-            "/auth/login", json={"username": login, "password": "test12345"}
+            "/auth/login", json={"username": login, "password": "Test12345"}
         )
     ).json()
     other = headers(token)

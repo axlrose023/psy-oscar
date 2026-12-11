@@ -12,6 +12,10 @@ export default function AssessmentAssign({
   versions,
   respondentId,
   initialName,
+  initialDirection,
+  initialNormVersion,
+  initialNormGroup,
+  returnState,
   eventId,
   eventDirection,
   onClose,
@@ -19,19 +23,27 @@ export default function AssessmentAssign({
 }) {
   const navigate = useNavigate();
   const [items, setItems] = useState(
-      versions.map((v) => ({ version: v, norm_group: "" })),
+      () => versions.map((version) => ({
+        version,
+        norm_group: version.id === initialNormVersion &&
+          Object.hasOwn(version.norm_groups || {}, initialNormGroup) ? initialNormGroup : "",
+      })),
     ),
     [person, setPerson] = useState(respondentId || ""),
     [name, setName] = useState(initialName || "Обстеження"),
-    [direction, setDirection] = useState("ppv");
+    [direction, setDirection] = useState(initialDirection || "ppv");
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [destination, setDestination] = useState(null),
     [saveTemplate, setSaveTemplate] = useState(false),
     [requestId, setRequestId] = useState(() => crypto.randomUUID());
   useEffect(() => {
-    if (destination) navigate(`/assessments/${destination}`);
-  }, [destination, navigate]);
+    if (!destination) return;
+    const state = returnState?.returnTo
+      ? { returnTo: returnState.returnTo, returnState: returnState.returnState }
+      : undefined;
+    navigate(`/assessments/${destination}`, { state });
+  }, [destination, navigate, returnState]);
   function change(fn) {
     fn();
     setRequestId(crypto.randomUUID());
@@ -90,15 +102,21 @@ export default function AssessmentAssign({
         )}
         <RespondentPicker
           activeOnly
+          focusOnMount={!respondentId}
           value={person}
           disabled={!!respondentId || busy}
-          onChange={(v) => change(() => setPerson(v))}
+          onChange={(value) => change(() => {
+            if (person && value !== person)
+              setItems((current) => current.map((item) => ({ ...item, norm_group: "" })));
+            setPerson(value);
+          })}
         />
         <label className="field">
           <span className="field-label">Назва обстеження</span>
           <input
             className="input"
             required
+            data-autofocus={respondentId ? true : undefined}
             maxLength={200}
             value={name}
             disabled={busy}

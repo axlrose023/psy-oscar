@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import {
@@ -21,6 +22,7 @@ import {
 } from "../src/lib/clinical-workflow.jsx";
 import { ClinicalWorkflowProvider } from "../src/components/ClinicalWorkflowProvider.jsx";
 import MethodicLibrary from "../src/components/MethodicLibrary.jsx";
+import QuestionnairesPage from "../src/pages/Questionnaires.jsx";
 import MethodicPreview from "../src/components/MethodicPreview.jsx";
 import WorkQueue from "../src/components/WorkQueue.jsx";
 import AssessmentAssign from "../src/components/AssessmentAssign.jsx";
@@ -47,8 +49,8 @@ vi.mock("../src/api/index.js", () => ({
     assign: vi.fn(),
     personAssessments: vi.fn(),
   },
-  questionnaires: { assign: vi.fn() },
-  testing: { dossier: vi.fn() },
+  questionnaires: { assign: vi.fn(), catalog: vi.fn() },
+  testing: { dossier: vi.fn(), listMethodics: vi.fn() },
   users: { get: vi.fn() },
   supervised: { current: vi.fn(), next: vi.fn() },
   training: { detail: vi.fn(), plans: vi.fn(), save: vi.fn() },
@@ -173,7 +175,41 @@ it("distinguishes electronic and manual methods, filters favorites, and preserve
   await user.click(
     screen.getByRole("button", { name: "Призначити", exact: true }),
   );
-  expect(assign).toHaveBeenCalledWith(version);
+  expect(assign).toHaveBeenCalledWith(version, {});
+});
+
+it("switches from a single assignment already in the catalogue to the set with its original choices", async () => {
+  const user = userEvent.setup();
+  questionnaires.catalog.mockResolvedValue([version]);
+  testing.listMethodics.mockResolvedValue([methodic]);
+  page(<QuestionnairesPage currentUser={{ role: "psychologist" }} initialTab="catalog" respondentId="person" />);
+  await user.click(await screen.findByRole("button", { name: "Призначити", exact: true }));
+  await user.selectOptions(screen.getByLabelText("Напрям роботи"), "screening");
+  await user.selectOptions(screen.getByLabelText("Таблиця норм за методикою"), "men");
+  await user.click(screen.getByRole("button", { name: "Обрати набір методик" }));
+  expect(screen.queryByRole("button", { name: "Обрати набір методик" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "До набору" }).checked).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Призначити набір" }));
+  expect(screen.getByLabelText("Напрям роботи").value).toBe("screening");
+  expect(screen.getByLabelText("Таблиця норм", { exact: true }).value).toBe("men");
+  expect(workflow.assign).not.toHaveBeenCalled();
+});
+
+it("keeps other saved sets usable when an edition has been archived", async () => {
+  const user = userEvent.setup();
+  workflow.templates.mockResolvedValue([
+    { id: "old", name: "Архівний набір", version_ids: ["retired"] },
+    { id: "active", name: "Чинний набір", version_ids: [version.id] },
+  ]);
+  page(<MethodicLibrary catalog={[version]} methodics={[methodic]} />);
+  await user.click(screen.getByRole("button", { name: "Мої набори" }));
+  const archived = (await screen.findByText("Архівний набір")).closest(".workspace-template-row");
+  const active = screen.getByText("Чинний набір").closest(".workspace-template-row");
+  expect(within(archived).getByRole("button", { name: "Призначити" }).disabled).toBe(true);
+  await user.click(within(active).getByRole("button", { name: "Призначити" }));
+  expect(screen.getByLabelText("Назва обстеження").value).toBe("Чинний набір");
+  expect(screen.getByLabelText("Таблиця норм").value).toBe("");
+  expect(workflow.assign).not.toHaveBeenCalled();
 });
 
 it("previews source instructions and answer labels without creating an attempt", async () => {

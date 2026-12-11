@@ -347,12 +347,17 @@ export default function QuestionnairesPage({
       active = false;
     };
   }, [eventId]);
-  function changeTab(value, selectedPerson) {
+  function changeTab(value, bundle) {
     const next = new URLSearchParams(searchParams);
     next.set("tab", value);
     next.delete("new");
-    if (selectedPerson) next.set("respondent", selectedPerson);
-    setSearchParams(next, { replace: true });
+    if (bundle) {
+      if (person) next.set("respondent", person);
+      next.set("library_mode", "electronic");
+      for (const key of ["library_q", "library_category", "library_view"]) next.delete(key);
+    }
+    setAssigning(false);
+    setSearchParams(next, { replace: true, state: { ...originState, bundle } });
   }
 
   const [catalog, setCatalog] = useState([]),
@@ -361,7 +366,8 @@ export default function QuestionnairesPage({
     [personName, setPersonName] = useState("");
   const [versionId, setVersionId] = useState(""),
     [group, setGroup] = useState(""),
-    [direction, setDirection] = useState("ppv");
+    [direction, setDirection] = useState(originState?.bundle?.direction || "ppv"),
+    [previousChoices, setPreviousChoices] = useState({});
   const [tab] = useState(initialTab === "catalog" ? "catalog" : "attempts"),
     [refresh, setRefresh] = useState(0),
     [loading, setLoading] = useState(true);
@@ -433,6 +439,15 @@ export default function QuestionnairesPage({
   function closeAssignment() {
     if (autoNew && origin) navigate(origin, { replace: true, state: originState.returnState });
     else setAssigning(false);
+  }
+  function chooseBundle() {
+    setEditionNotice(null);
+    const choices = { ...previousChoices };
+    if (selected && (selected.methodic_id in choices || Object.keys(choices).length < 20))
+      choices[selected.methodic_id] = selected.id;
+    changeTab("catalog", {
+      key: crypto.randomUUID(), choices, direction, normVersion: versionId, normGroup: group,
+    });
   }
   async function assign(e) {
     e.preventDefault();
@@ -661,6 +676,8 @@ export default function QuestionnairesPage({
       )}
       {tab === "catalog" && workspaceEnabled && (
         <MethodicLibrary
+          key={originState?.bundle?.key || "library"}
+          bundle={originState?.bundle}
           catalog={catalog}
           methodics={methodics}
           loading={loading}
@@ -671,7 +688,8 @@ export default function QuestionnairesPage({
           clearEditionNotice={() => setEditionNotice(null)}
           eventId={eventId}
           eventDirection={eventDirection}
-          onAssign={(v) => {
+          onAssign={(v, choices = {}) => {
+            setPreviousChoices(choices);
             setVersionId(v.id);
             setGroup("");
             setRequestId(crypto.randomUUID());
@@ -921,7 +939,7 @@ export default function QuestionnairesPage({
                 className="btn ghost"
                 style={{ alignSelf: "flex-start" }}
                 disabled={busy}
-                onClick={() => changeTab("catalog", person)}
+                onClick={chooseBundle}
               >
                 <Icon name="book" size={16} /> Обрати набір методик
               </button>

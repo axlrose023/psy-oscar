@@ -265,7 +265,7 @@ async def test_records_cannot_be_linked_to_another_respondent(
     other_response = await client.post(
         "/users",
         headers=headers,
-        json={"username": f"link-qa-{uuid4().hex}", "password": "test", "role": "respondent"},
+        json={"username": f"link-qa-{uuid4().hex}", "password": "Test-user", "role": "respondent"},
     )
     assert other_response.status_code == 201
     second = other_response.json()["id"]

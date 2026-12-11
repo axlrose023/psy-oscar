@@ -14,7 +14,7 @@ import {
 import { users, testing, questionnaires } from "../src/api/index.js";
 vi.mock("../src/api/index.js", () => ({
   reporting: { personOptions: async () => ({ can_view_summary: true }) },
-  users: { get: vi.fn() },
+  users: { get: vi.fn(), me: vi.fn() },
   testing: { listResults: vi.fn() },
   questionnaires: { detail: vi.fn() },
 }));
@@ -88,6 +88,7 @@ function mount(element, url = "/") {
   return router;
 }
 beforeEach(() => {
+  sessionStorage.clear();
   vi.clearAllMocks();
   users.get.mockResolvedValue(person);
   testing.listResults.mockResolvedValue({
@@ -134,7 +135,7 @@ it("closes navigation disclosures on Escape or when focus leaves", async () => {
   mount(
     <>
       <TopBar currentUser={{ username: "Психолог" }} expanded />
-      <Sidebar role="psychologist" expanded />
+      <Sidebar role="psychologist" expanded={false} />
     </>,
   );
   const account = screen.getByRole("button", { name: /Психолог/ });
@@ -162,6 +163,46 @@ it("closes navigation disclosures on Escape or when focus leaves", async () => {
     await user.tab();
     expect(trigger.getAttribute("aria-expanded")).toBe("false");
   }
+});
+
+it("keeps an expanded sidebar section open after navigation and remount", async () => {
+  const user = userEvent.setup();
+  const router = mount(<Sidebar role="psychologist" expanded />);
+  const testing = screen.getByRole("button", { name: "Тестування" });
+  await user.click(testing);
+  await user.click(screen.getByRole("link", { name: "Результати тестування" }));
+  expect(router.state.location.pathname).toBe("/testing");
+  expect(testing.getAttribute("aria-expanded")).toBe("true");
+  expect(screen.getByRole("link", { name: "Результати тестування" }).getAttribute("aria-current")).toBe("page");
+  cleanup();
+  mount(<Sidebar role="psychologist" expanded />, "/testing?tab=results");
+  const restored = screen.getByRole("button", { name: "Тестування" });
+  expect(restored.getAttribute("aria-expanded")).toBe("true");
+  await user.click(restored);
+  expect(restored.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("keeps process links in place during profile checks and applies a revoked rollout", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  const profile = { id: "psychologist", workspace_processes: true };
+  let finishCheck;
+  users.me.mockResolvedValueOnce(profile).mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }));
+  const router = mount(<Sidebar currentUser={profile} role="psychologist" expanded />);
+  const directions = screen.getByRole("button", { name: "Напрями роботи" });
+  await user.click(directions);
+  expect(Array.from(document.querySelectorAll(".nav-flyout a"), (item) => item.textContent))
+    .toEqual(["Справи ППВ", "Облік ППсП", "Адаптація"]);
+  const planning = screen.getByRole("link", { name: "Планування" });
+  await user.click(planning);
+  expect(router.state.location.pathname).toBe("/planning");
+  expect(screen.getByRole("button", { name: "Напрями роботи" })).toBe(directions);
+  expect(directions.getAttribute("aria-expanded")).toBe("true");
+  expect(planning.getAttribute("aria-current")).toBe("page");
+  await waitFor(() => expect(finishCheck).toBeTypeOf("function"));
+  finishCheck({ ...profile, workspace_processes: false });
+  await screen.findByRole("button", { name: "Планування" });
+  expect(screen.queryByRole("button", { name: "Напрями роботи" })).toBeNull();
 });
 
 it("loads every results page and preserves archived manual methods", async () => {

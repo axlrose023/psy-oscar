@@ -242,6 +242,7 @@ export default function RespondentPicker({
           id={`${id}-input`}
           ref={inputRef}
           autoFocus={focusOnMount}
+          data-autofocus={focusOnMount || undefined}
           className="input picker-input"
           role="combobox"
           aria-autocomplete="list"

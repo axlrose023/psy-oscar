@@ -81,3 +81,30 @@ async def test_login_rechecks_credentials_after_password_verification(
     )
     assert response.status_code == 401
     assert "access_token" not in response.json()
+
+
+async def test_three_failed_checks_pause_only_login_and_reset_after_success(client, session, uow):
+    from datetime import UTC, datetime, timedelta
+
+    from app.api.modules.users.enums import UserRole
+    from tests.fixtures.users.admin import _create_user
+
+    user = await _create_user(uow, "retry-limit-check", "Working123", UserRole.psychologist)
+
+    async def login(password):
+        return await client.post("/auth/login", json={"username": user.username, "password": password})
+
+    for wrong in ("first", "second"):
+        assert (await login(wrong)).status_code == 401
+    assert (await login("Working123")).status_code == 200
+    for wrong in ("first", "second", "third"):
+        assert (await login(wrong)).status_code == 401
+    denied = await login("Working123")
+    assert denied.status_code == 401 and "access_token" not in denied.json()
+    await session.refresh(user)
+    assert user.is_active and user.login_blocked_until
+    user.login_blocked_until = datetime.now(UTC) - timedelta(seconds=1)
+    await session.commit()
+    assert (await login("Working123")).status_code == 200
+    await session.refresh(user)
+    assert user.login_failures == 0 and user.login_blocked_until is None

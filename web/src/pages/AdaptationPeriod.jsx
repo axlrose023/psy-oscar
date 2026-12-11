@@ -9,7 +9,10 @@ export default function AdaptationPeriodPage({ onOpenEvent }) {
   const origin = safeReturn(location.state?.returnTo, "/");
   const eventId = location.state?.eventId;
   const card = origin.startsWith("/respondents/");
-  const label = eventId ? "До заходу" : card ? "До картки" : "До робочого столу";
+  const label = eventId ? "До заходу"
+    : card ? "До картки"
+    : origin.split("?")[0] === "/adaptation" ? "До адаптації"
+    : "До робочого столу";
   return (
     <section className="page care-page care-stack">
       <button

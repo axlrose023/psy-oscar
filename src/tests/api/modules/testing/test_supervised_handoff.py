@@ -6,6 +6,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app.api.modules.testing.interactive.models import QuestionnaireHandoff
+from app.api.modules.users.models import User
 from tests.api.modules.testing.test_questionnaires import assign, headers, version
 
 
@@ -142,7 +143,7 @@ async def test_handoff_requires_owner_cookie_and_rate_limits_return(
         assert (
             await device.post(f"/testing/attempts/{aid}/handoff", headers=admin)
         ).status_code == 200
-        for _ in range(5):
+        for _ in range(3):
             assert (
                 await device.post("/testing/handoff/return", json={"password": "wrong"})
             ).status_code == 401
@@ -154,7 +155,8 @@ async def test_handoff_requires_owner_cookie_and_rate_limits_return(
                 QuestionnaireHandoff.attempt_id == UUID(aid)
             )
         )
-        h.blocked_until = datetime.now(UTC) - timedelta(seconds=1)
+        owner = await session.get(User, h.owner_id)
+        owner.login_blocked_until = datetime.now(UTC) - timedelta(seconds=1)
         h.expires_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.commit()
         assert (await device.get("/testing/handoff/current")).status_code == 401

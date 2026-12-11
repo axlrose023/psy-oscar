@@ -56,6 +56,9 @@ class User(Base, UUID7IDMixin, DateTimeMixin):
         Integer, server_default=text("0"), default=0
     )
 
+    login_failures: Mapped[int] = mapped_column(Integer, server_default=text("0"), default=0)
+    login_blocked_until: Mapped[datetime.datetime | None] = mapped_column(DateTime(timezone=True))
+
     # --- Profile fields ---
     tax_number: Mapped[str | None] = mapped_column(
         String(10), unique=True, nullable=True

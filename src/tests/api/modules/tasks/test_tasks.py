@@ -44,7 +44,7 @@ class TestCreateTask:
         # create second psychologist
         resp = await client.post(
             "/users",
-            json={"username": "psych_multi", "password": "pass123", "role": "psychologist"},
+            json={"username": "psych_multi", "password": "Pass123", "role": "psychologist"},
             headers=headers,
         )
         psych2_id = resp.json()["id"]
@@ -128,7 +128,7 @@ class TestTaskAssignment:
         # create second admin
         resp = await client.post(
             "/users",
-            json={"username": "admin2", "password": "admin2pass", "role": "admin"},
+            json={"username": "admin2", "password": "Admin2pass", "role": "admin"},
             headers=headers,
         )
         admin2_id = resp.json()["id"]
@@ -521,7 +521,7 @@ class TestDelegation:
         # Create second admin
         resp = await client.post(
             "/users",
-            json={"username": "head_admin", "password": "head123", "role": "admin"},
+            json={"username": "head_admin", "password": "Head123", "role": "admin"},
             headers=admin_h,
         )
         admin2_id = resp.json()["id"]

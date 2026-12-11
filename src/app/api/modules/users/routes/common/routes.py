@@ -62,7 +62,7 @@ async def get_birthdays(
     current_user: User = Depends(AuthenticatePsychologist()),
     days: int = Query(30, ge=1, le=365),  # type: ignore[assignment]
 ) -> list[BirthdayEntry]:
-    return await service.get_birthdays(days=days)
+    return await service.get_birthdays(current_user, days=days)
 
 
 @router.get("", response_model=UsersPaginationResponse)

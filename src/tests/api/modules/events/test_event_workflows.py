@@ -21,7 +21,7 @@ class TestEventWorkflows:
             "/users",
             json={
                 "username": other_username,
-                "password": "psych123",
+                "password": "Psych123",
                 "role": "psychologist",
             },
             headers=admin_headers,
@@ -31,7 +31,7 @@ class TestEventWorkflows:
 
         other_login = await client.post(
             "/auth/login",
-            json={"username": other_username, "password": "psych123"},
+            json={"username": other_username, "password": "Psych123"},
         )
         assert other_login.status_code == 200
         other_headers = {"Authorization": f"Bearer {other_login.json()['access_token']}"}
@@ -106,7 +106,7 @@ class TestEventWorkflows:
             "/users",
             json={
                 "username": other_username,
-                "password": "psych123",
+                "password": "Psych123",
                 "role": "psychologist",
             },
             headers=admin_headers,

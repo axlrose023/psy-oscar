@@ -273,7 +273,7 @@ class UpdateUserProfileRequest(BaseModel):
 
 class ChangePasswordRequest(BaseModel):
     old_password: str = Field(..., min_length=1)
-    new_password: str = Field(..., min_length=6, max_length=20)
+    new_password: str
 
     model_config = ConfigDict(extra="forbid")
 
@@ -290,6 +290,7 @@ class BirthdayEntry(BaseModel):
     patronymic: str | None = None
     military_rank: str | None = None
     birth_date: datetime.date
+    birthday_on: datetime.date
     days_until: int
 
 

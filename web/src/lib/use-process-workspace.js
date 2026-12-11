@@ -16,12 +16,19 @@ export function preferProcessWorkspace(enabled) {
   window.dispatchEvent(new Event("oscar:process-preference"));
 }
 
-export function useProcessWorkspace(currentUser) {
+export function useProcessWorkspace(currentUser, options) {
   const { key } = useLocation();
-  return useProcessCapability(currentUser, key);
+  return useProcessCapability(currentUser, key, options);
 }
 
-export function useProcessCapability(currentUser, key, ignorePreference = false) {
+function processesEnabled(profile, ignorePreference) {
+  if (!profile.workspace_processes) return false;
+  if (ignorePreference) return true;
+  try { return localStorage.getItem(accountKey("processes")) !== "off"; }
+  catch { return false; }
+}
+
+export function useProcessCapability(currentUser, key, { ignorePreference = false, retainNavigation = false } = {}) {
   const { enabled } = useClinicalWorkflow();
   const [verified, setVerified] = useState(null);
   const id = currentUser?.id;
@@ -34,7 +41,7 @@ export function useProcessCapability(currentUser, key, ignorePreference = false)
       try {
         const profile = await readCurrentProfile(id);
         if (active && current === order) setVerified({
-          key, id, allowed: profile.id === id && profile.workspace_processes && (ignorePreference || localStorage.getItem(accountKey("processes")) !== "off"),
+          key, id, allowed: profile.id === id && processesEnabled(profile, ignorePreference),
         });
       } catch {
         if (active && current === order) setVerified({key, id, allowed:false});
@@ -46,5 +53,7 @@ export function useProcessCapability(currentUser, key, ignorePreference = false)
     return () => { active = false; window.removeEventListener("focus", check); window.removeEventListener("oscar:process-preference", check); };
   }, [enabled, id, key, ignorePreference]);
   if (!enabled || !id) return false;
-  return verified?.id === id && verified?.key === key ? !!verified.allowed : currentUser.workspace_processes ? null : false;
+  if (verified?.id === id && (verified.key === key || retainNavigation)) return verified.allowed;
+  if (retainNavigation) return processesEnabled(currentUser, ignorePreference);
+  return currentUser.workspace_processes ? null : false;
 }

@@ -270,37 +270,57 @@ class UserService:
 
     # --- Birthdays ---
 
-    async def get_birthdays(self, days: int = 30) -> list:
+    async def get_birthdays(self, current_user: User, days: int = 30) -> list:
         today = kyiv_day()
-        results = []
-        stmt = select(User).where(
-            User.birth_date.isnot(None),
-            User.role == UserRole.psychologist,
-            User.is_archived.is_(False),
-            User.is_active.is_(True),
+        upcoming = {}
+        for offset in range(days + 1):
+            day = today + datetime.timedelta(days=offset)
+            upcoming.setdefault(day.month * 100 + day.day, day)
+
+        birthday_key = func.extract("month", User.birth_date) * 100 + func.extract(
+            "day", User.birth_date
         )
-        rows = (await self.uow.session.execute(stmt)).scalars().all()
-        for u in rows:
-            bd: datetime.date = u.birth_date  # type: ignore[assignment]
-            this_year = bd.replace(year=today.year)
-            if this_year < today:
-                this_year = bd.replace(year=today.year + 1)
-            diff = (this_year - today).days
-            if diff <= days:
-                results.append(
-                    {
-                        "id": u.id,
-                        "username": u.username,
-                        "last_name": u.last_name,
-                        "first_name": u.first_name,
-                        "patronymic": u.patronymic,
-                        "military_rank": u.military_rank,
-                        "birth_date": u.birth_date,
-                        "days_until": diff,
-                    }
-                )
-        results.sort(key=lambda x: x["days_until"])
-        return results
+        query = select(
+            User.id,
+            User.username,
+            User.last_name,
+            User.first_name,
+            User.patronymic,
+            User.military_rank,
+            User.birth_date,
+        ).where(
+            User.role == UserRole.respondent,
+            User.is_active.is_(True),
+            User.is_archived.is_(False),
+            birthday_key.in_(upcoming),
+        )
+        staff = await subordinate_ids(self.uow.session, current_user, today)
+        if staff is not None:
+            roster = select(RespondentAssignment.respondent_id).where(
+                RespondentAssignment.psychologist_id.in_(staff | {current_user.id}),
+                *current_assignment(today),
+            )
+            query = query.where(User.id.in_(roster))
+        result = []
+        for row in (await self.uow.session.execute(query)).mappings():
+            birth = row["birth_date"]
+            anniversary = upcoming[birth.month * 100 + birth.day]
+            result.append(
+                {
+                    **row,
+                    "birthday_on": anniversary,
+                    "days_until": (anniversary - today).days,
+                }
+            )
+        return sorted(
+            result,
+            key=lambda row: (
+                row["days_until"],
+                row["last_name"] or "",
+                row["first_name"] or "",
+                row["username"],
+            ),
+        )
 
     # --- Profile ---
 
@@ -353,7 +373,7 @@ class UserService:
         if not await password_matches(request.old_password, old_digest):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Old password is incorrect",
+                detail="Неправильний поточний пароль.",
             )
         hashed = await asyncio.to_thread(
             self.auth_service.hash_password, request.new_password
@@ -361,7 +381,7 @@ class UserService:
         saved = await self.uow.session.scalar(
             update(User)
             .where(User.id == user.id, User.password == old_digest)
-            .values(password=hashed)
+            .values(password=hashed, login_failures=0, login_blocked_until=None)
             .returning(User.id)
         )
         if saved is None:

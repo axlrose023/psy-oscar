@@ -1,5 +1,6 @@
+import { passwordHint, validNewPassword } from "../lib/passwords.js";
 import DateField from "../components/DateField.jsx";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { users } from "../api/index.js";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 
@@ -607,6 +608,9 @@ function ProfileSection({ title, number, children }) {
 
 function TextField({
   label,
+  hint,
+  name,
+  invalid,
   value,
   onChange,
   type = "text",
@@ -615,6 +619,7 @@ function TextField({
   required,
   readOnly = false,
 }) {
+  const hintId = useId();
   return (
     <label className="field profile-field">
       <span className="field-label">
@@ -637,6 +642,10 @@ function TextField({
         <input
           className="input"
           type={type}
+          name={name}
+          aria-label={hint ? label : undefined}
+          aria-describedby={hint ? hintId : undefined}
+          aria-invalid={invalid || undefined}
           value={value ?? ""}
           maxLength={maxLength}
           required={required}
@@ -644,6 +653,7 @@ function TextField({
           onChange={(e) => onChange(e.target.value)}
         />
       )}
+      {hint && <small id={hintId} className="hint" role={invalid ? "alert" : undefined}>{hint}</small>}
     </label>
   );
 }
@@ -711,8 +721,9 @@ function PasswordPanel() {
       setError("Вкажіть поточний пароль");
       return;
     }
-    if (newPassword.length < 6 || newPassword.length > 20) {
-      setError("Новий пароль має бути від 6 до 20 символів");
+    if (!validNewPassword(newPassword)) {
+      setError(passwordHint);
+      event.currentTarget.elements.namedItem("new_password")?.focus();
       return;
     }
     if (newPassword !== confirm) {
@@ -744,7 +755,7 @@ function PasswordPanel() {
   return (
     <section className="profile-card">
       <div className="profile-card-head">Безпека</div>
-      {(error || message) && (
+      {((error && error !== passwordHint) || message) && (
         <div className={`profile-mini-alert ${error ? "danger" : "ok"}`}>
           {error || message}
         </div>
@@ -759,16 +770,20 @@ function PasswordPanel() {
         <TextField
           label="Новий пароль"
           type="password"
+          name="new_password"
+          invalid={error === passwordHint}
           value={newPassword}
-          onChange={setNewPassword}
-          maxLength={20}
+          onChange={(value) => {
+            setNewPassword(value);
+            if (error === passwordHint) setError(null);
+          }}
+          hint={passwordHint}
         />
         <TextField
           label="Підтвердити пароль"
           type="password"
           value={confirm}
           onChange={setConfirm}
-          maxLength={20}
         />
         <button className="btn primary" type="submit" disabled={saving}>
           {saving ? "Оновлення…" : "Змінити пароль"}

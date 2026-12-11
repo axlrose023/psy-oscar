@@ -22,7 +22,7 @@ async def test_departments_and_current_psychologists_intersect_before_pagination
             headers=admin,
             json={
                 "username": f"{prefix}-{index}",
-                "password": "synthetic-password",
+                "password": "Synthetic-password",
             },
         )
         assert created.status_code == 201
@@ -110,7 +110,7 @@ async def test_directory_filters_and_stable_pagination(client, authenticated_use
             headers=headers,
             json={
                 "username": f"{prefix}-{index}",
-                "password": "synthetic-test-password",
+                "password": "Synthetic-test-pass",
                 "role": "respondent",
             },
         )
@@ -178,7 +178,7 @@ async def test_psychologist_directory_returns_existing_position_email_and_direct
         headers=headers,
         json={
             "username": username,
-            "password": "synthetic-password",
+            "password": "Synthetic-password",
             "role": "psychologist",
         },
     )

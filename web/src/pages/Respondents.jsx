@@ -1,3 +1,4 @@
+import { respondentPassword } from "../lib/passwords.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
@@ -75,10 +76,10 @@ export function RespondentForm({
 }) {
   const isNew = !user;
   const unitsId = useId();
-  const [form, setForm] = useState({
+  const [form, setForm] = useState(() => ({
     username:
       user?.username || `respondent_${crypto.randomUUID().replaceAll("-", "")}`,
-    password: crypto.randomUUID() + crypto.randomUUID(),
+    password: isNew ? respondentPassword() : "",
     last_name: user?.last_name || "",
     first_name: user?.first_name || "",
     patronymic: user?.patronymic || "",
@@ -93,7 +94,7 @@ export function RespondentForm({
     first_contract: false,
     effective: todayLocal(),
     basis: "",
-  });
+  }));
   const [requestId] = useState(() => crypto.randomUUID());
   const categoryChanged =
     form.personnel_category !== (user?.personnel_category || "") ||

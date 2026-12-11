@@ -39,6 +39,10 @@ from app.api.modules.users.services.professional_access import (
 from app.database.uow import UnitOfWork
 
 
+def question_count():
+    return func.json_array_length(Version.content["questions"]).label("total")
+
+
 def as_utc(value):
     return (
         value.astimezone(datetime.UTC)
@@ -194,11 +198,13 @@ class QuestionnaireService:
     async def serialize(self, a, user, detail=False, *, references=None):
         if references is None:
             v = await self.version(a.version_id)
+            total = len(v.content["questions"])
             respondent = await self.db.get(User, a.respondent_id)
             author = await self.db.get(User, a.assigned_by_id)
         else:
             versions, people = references
             v = versions[a.version_id]
+            total = v.total
             respondent = people[a.respondent_id]
             author = people[a.assigned_by_id]
 
@@ -221,7 +227,7 @@ class QuestionnaireService:
             "revision": a.revision,
             "deadline_at": as_utc(a.deadline_at) if a.deadline_at else None,
             "answered": len(a.answers),
-            "total": len(v.content["questions"]),
+            "total": total,
             "created_at": a.created_at,
             "submitted_at": a.submitted_at,
             "norm_group": a.norm_group,
@@ -437,43 +443,53 @@ class QuestionnaireService:
                 .offset((page - 1) * page_size)
             )
         ).all()
-        # Fetch references once per page, rather than three lookups per attempt.
-        versions, people = {}, {}
-        if rows:
-            versions = {
-                v.id: v
-                for v in (
-                    await self.db.scalars(
-                        select(Version).where(
-                            Version.id.in_({a.version_id for a in rows})
-                        )
-                    )
-                ).all()
-            }
-            person_ids = {a.respondent_id for a in rows} | {
-                a.assigned_by_id for a in rows
-            }
-            people = {
-                person.id: person
-                for person in (
-                    await self.db.scalars(select(User).where(User.id.in_(person_ids)))
-                ).all()
-            }
         return {
-            "items": [
-                await self.serialize(a, user, references=(versions, people))
-                for a in rows
-            ],
+            "items": await self.summaries(rows, user),
             "total": count,
             "page": page,
             "page_size": page_size,
         }
 
+    async def summaries(self, attempts, user):
+        if not attempts:
+            return []
+        versions = await self.db.execute(
+            select(Version.id, Version.title, Version.version, question_count()).where(
+                Version.id.in_({item.version_id for item in attempts})
+            )
+        )
+        person_ids = {item.respondent_id for item in attempts} | {
+            item.assigned_by_id for item in attempts
+        }
+        people = await self.db.execute(
+            select(
+                User.id, User.username, User.last_name, User.first_name, User.patronymic
+            ).where(User.id.in_(person_ids))
+        )
+        references = ({v.id: v for v in versions}, {p.id: p for p in people})
+        return [
+            await self.serialize(item, user, references=references) for item in attempts
+        ]
+
     async def catalog(self, user):
-        query = select(Version).order_by(Version.title, Version.created_at.desc())
+        query = select(
+            Version.id,
+            Version.methodic_id,
+            Version.code,
+            Version.version,
+            Version.title,
+            Version.status,
+            Version.warnings,
+            Version.source,
+            Version.checksum,
+            Version.content["norm_groups"].label("norm_groups"),
+            question_count(),
+        ).order_by(Version.title, Version.created_at.desc())
         if user.role != UserRole.admin:
             query = query.where(Version.status == "published")
-        rows = (await self.db.scalars(query)).all()
+        else:
+            query = query.add_columns(Version.authoring)
+        rows = await self.db.execute(query)
         return [
             {
                 "id": v.id,
@@ -482,8 +498,8 @@ class QuestionnaireService:
                 "version": v.version,
                 "title": v.title,
                 "status": v.status,
-                "total": len(v.content["questions"]),
-                "norm_groups": v.content.get("norm_groups", {}),
+                "total": v.total,
+                "norm_groups": v.norm_groups or {},
                 "warnings": v.warnings,
                 "packaged": bool(packaged(v)),
                 "publication_hold": publication_hold(v),

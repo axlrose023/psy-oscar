@@ -2416,3 +2416,6 @@ tr:hover .row-actions { opacity: 1; }
   .day-filters { display:grid; grid-template-columns:minmax(0,1fr); }
   .day-filters .field { width:100%; margin:0; }
 }
+.field .input[aria-invalid="true"] + .hint[role="alert"] {
+  color: var(--danger);
+}

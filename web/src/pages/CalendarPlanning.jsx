@@ -1,5 +1,4 @@
-import RespondentPicker from "../components/RespondentPicker.jsx";
-import PlanningFilters from "../components/PlanningFilters.jsx";
+import { PlanningEmpty, PlanningStatuses } from "../components/PlanningFilters.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
@@ -15,7 +14,6 @@ import { events as eventsApi } from "../api/index.js";
 import { ACTIVITY_TYPES } from "../data.js";
 import {
   calendarEvent,
-  EVENT_STATUSES,
   inclusiveRangeEnd,
   loadCalendarEvents,
 } from "../lib/planning-calendar.js";
@@ -32,7 +30,6 @@ const mobileViews = {
   timeGridWeek: { dayHeaderFormat: { day: "numeric", weekday: "short" } },
 };
 export default function CalendarPlanning({
-  title = "Планування заходів",
   mobile,
   calendar,
   calendarView,
@@ -45,7 +42,6 @@ export default function CalendarPlanning({
   search,
   setSearch,
   psychologist,
-  setPsychologist,
   onOpenEvent,
   onNewEvent,
   onUseLegacy,
@@ -54,9 +50,9 @@ export default function CalendarPlanning({
   objectKind,
   unit,
   calendarScope,
-  subjectFilters,
+  secondaryFilters,
   activityFilter,
-  onActivityChange,
+  onResetFilters,
 }) {
   const [range, setRange] = useState(null);
   const [typedDate, setTypedDate] = useState(null);
@@ -174,7 +170,7 @@ export default function CalendarPlanning({
     <div className="list-page calendar-planning">
       <div className="list-toolbar">
         <div>
-          <h1 className="list-h1">{title}</h1>
+          <h1 className="list-h1">Календар заходів</h1>
           <p className="hint">
             Час заходів — за Києвом. Події без часу показані як заходи на весь
             день.
@@ -191,6 +187,7 @@ export default function CalendarPlanning({
       </div>
       <section className="planning-filters" aria-label="Фільтри заходів">
         <div className="planning-primary-filters">
+          {activityFilter}
           <div className="field">
             <label className="field-label" htmlFor="planning-jump">
               Перейти до дати
@@ -223,56 +220,24 @@ export default function CalendarPlanning({
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <button
-            className="btn ghost"
-            onClick={() => {
-              setSearch("");
-              onActivityChange("all", true);
-              setPsychologist("all");
-              setStatuses(["planned"]);
-            }}
-          >
+          <button className="btn ghost" onClick={onResetFilters}>
             Скинути
           </button>
         </div>
-        <PlanningFilters activeCount={[activity !== "all", isAdmin && psychologist !== "all", objectKind, unit, calendarScope].filter(Boolean).length}>
-          {activityFilter}
-          {isAdmin && (
-            <RespondentPicker personRole="psychologist" label="Психолог" placeholder="Усі психологи"
-              required={false} hint="" value={psychologist === "all" ? "" : psychologist}
-              onChange={(id) => setPsychologist(id || "all")} />
-          )}
-          {subjectFilters}
-        </PlanningFilters>
-        <div className="statusbar-pills">
-          <span className="lbl">Статус</span>
-          {EVENT_STATUSES.map((s) => (
-            <button
-              key={s.value}
-              className={`pill ${statuses.includes(s.value) ? "on" : ""}`}
-              aria-pressed={statuses.includes(s.value)}
-              onClick={() =>
-                setStatuses((old) =>
-                  old.includes(s.value)
-                    ? old.filter((v) => v !== s.value)
-                    : [...old, s.value],
-                )
-              }
-            >
-              <span className="dot" style={{ background: s.color }} />
-              {s.label}
-              <span className="cnt">{loaded?.counts?.[s.value] ?? 0}</span>
-            </button>
-          ))}
-        </div>
+        {secondaryFilters}
+        <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={loaded?.key === queryKey ? loaded.counts : null} />
       </section>
-      <div className="calendar-load-status" role="status">
+      {!busy && !error && loaded?.key === queryKey && !filtered.length ? (
+        <div className="calendar-load-status">
+          <PlanningEmpty statuses={statuses} onShowAll={() => setStatuses([])} />
+        </div>
+      ) : <div className="calendar-load-status" role="status">
         {busy || (!error && loaded?.key !== queryKey)
           ? "Завантаження всіх заходів видимого періоду…"
           : error
             ? "Період не завантажено"
             : `Заходів за вибраними умовами · ${filtered.length}`}
-      </div>
+      </div>}
       {error && (
         <p className="ef-error" role="alert">
           {error}{" "}

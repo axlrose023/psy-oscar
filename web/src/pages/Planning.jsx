@@ -1,6 +1,6 @@
 import RespondentPicker from "../components/RespondentPicker.jsx";
 import { additionalLabel } from "../lib/additional-work.js";
-import PlanningFilters from "../components/PlanningFilters.jsx";
+import PlanningFilters, { PlanningEmpty, PlanningStatuses } from "../components/PlanningFilters.jsx";
 import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { useRef, useState, useMemo, useEffect, useCallback } from "react";
 import { events as eventsApi } from "../api/index.js";
@@ -18,6 +18,7 @@ import { useUiFeatures } from "../lib/ui-features.js";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 const CalendarPlanning = lazy(() => import("./CalendarPlanning.jsx"));
+const GROUP_STUDY_TYPES = ["spd", "screening"];
 
 function dateInPeriod(cursor, { from, to }) {
   if (from && cursor < from) return from;
@@ -130,12 +131,14 @@ export default function PlanningPage({ onNewEvent, ...props }) {
   );
   const activity = activities.join(",") || "all";
   const objectKind = params.get("object") || "";
+  const groupStudy = objectKind === "group" && activities.length === GROUP_STUDY_TYPES.length
+    && GROUP_STUDY_TYPES.every((type) => activities.includes(type));
   const unit = params.get("unit") || "";
   const initialActivityType =
     activities.length === 1
       ? activities[0]
       : objectKind === "group"
-        ? ["spd", "screening"].find(
+        ? GROUP_STUDY_TYPES.find(
             (type) => !activities.length || activities.includes(type),
           )
         : undefined;
@@ -149,19 +152,21 @@ export default function PlanningPage({ onNewEvent, ...props }) {
         next.delete("new");
         return next;
       },
-      { replace: true },
+      { replace: true, state: location.state },
     );
-  }, [autoNew, initialActivityType, onNewEvent, setParams, unit]);
+  }, [autoNew, initialActivityType, onNewEvent, setParams, unit, location.state]);
   const calendarScope = params.get("area") || "";
-  function field(key, value) {
+  function updateFilters(changes) {
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
-        if (value) next.set(key, value);
-        else next.delete(key);
+        for (const [key, value] of Object.entries(changes)) {
+          if (value) next.set(key, value);
+          else next.delete(key);
+        }
         return next;
       },
-      { replace: true, preventScrollReset: true },
+      { replace: true, preventScrollReset: true, state: location.state },
     );
   }
   function openEvent(id, tab) {
@@ -185,9 +190,6 @@ export default function PlanningPage({ onNewEvent, ...props }) {
     props.onOpenEvent(id, tab);
   }
   const planning = {
-    title: activities.length === 1
-      ? `Планування заходів · ${ACTIVITY_TYPES.find(type => type.value === activities[0]).label}`
-      : "Планування заходів",
     mobile,
     pagination,
     savePage,
@@ -203,7 +205,6 @@ export default function PlanningPage({ onNewEvent, ...props }) {
     search,
     setSearch,
     psychologist,
-    setPsychologist,
     revision,
     statuses: archived ? archiveStatuses : activeStatuses,
     setStatuses: archived ? setArchiveStatuses : setActiveStatuses,
@@ -213,23 +214,35 @@ export default function PlanningPage({ onNewEvent, ...props }) {
     activityFilter: (
       <FilterMultiSelect
         className="planning-activity-filter"
-        label="Вид заходу"
-        placeholder={activities.length ? undefined : "Усі види"}
+        label="Напрям роботи"
+        placeholder={activities.length ? undefined : "Усі напрями"}
         data={ACTIVITY_TYPES.map((a) => ({ value: a.value, label: a.label }))}
         value={activities}
-        onChange={(values) => field("activity", values.join(","))}
-        clearLabel="Очистити види заходів"
+        onChange={(values) => updateFilters({ activity: values.join(","), object: groupStudy ? "" : objectKind })}
+        clearLabel="Очистити напрями роботи"
       />
     ),
-    subjectFilters: (
-      <>
+    secondaryFilters: (
+      <PlanningFilters
+        activeCount={[props.isAdmin && psychologist !== "all", objectKind && !groupStudy, unit, calendarScope].filter(Boolean).length}
+        groupStudy={groupStudy}
+        onToggleGroupStudy={() => updateFilters({
+          activity: groupStudy ? "" : GROUP_STUDY_TYPES.join(","),
+          object: groupStudy ? "" : "group",
+        })}
+      >
+        {props.isAdmin && (
+          <RespondentPicker personRole="psychologist" label="Психолог" placeholder="Усі психологи"
+            required={false} hint="" value={psychologist === "all" ? "" : psychologist}
+            onChange={(id) => setPsychologist(id || "all")} />
+        )}
         <label className="field">
           <span className="field-label">Календар</span>
           <select
             className="select"
             aria-label="Календар"
             value={calendarScope}
-            onChange={(e) => field("area", e.target.value)}
+            onChange={(e) => updateFilters({ area: e.target.value })}
           >
             <option value="">
               {props.isAdmin ? "У межах доступу" : "Мої заходи"}
@@ -243,7 +256,7 @@ export default function PlanningPage({ onNewEvent, ...props }) {
             className="select"
             aria-label="Об’єкт"
             value={objectKind}
-            onChange={(e) => field("object", e.target.value)}
+            onChange={(e) => updateFilters({ object: e.target.value })}
           >
             <option value="">Усі</option>
             <option value="group">Групове дослідження</option>
@@ -258,31 +271,22 @@ export default function PlanningPage({ onNewEvent, ...props }) {
             aria-label="Підрозділ"
             value={unit}
             placeholder="Назва підрозділу"
-            onChange={(e) => field("unit", e.target.value)}
+            onChange={(e) => updateFilters({ unit: e.target.value })}
           />
         </label>
-      </>
+      </PlanningFilters>
     ),
 
     ...props,
     onOpenEvent: openEvent,
     activity,
-    onActivityChange(value, reset = false) {
-      setParams(
-        (previous) => {
-          const next = new URLSearchParams(previous);
-          if (value === "all") {
-            next.delete("activity");
-            if (reset) {
-              next.delete("object");
-              next.delete("unit");
-              next.delete("area");
-            }
-          } else next.set("activity", value);
-          return next;
-        },
-        { replace: true, preventScrollReset: true },
-      );
+    onResetFilters() {
+      updateFilters({ activity: "", object: "", unit: "", area: "" });
+      setPsychologist("all");
+      setSearch("");
+      if (archived) setArchiveStatuses([]);
+      else setActiveStatuses(["planned"]);
+      savePage({ key: "", page: 1 });
     },
     onNewEvent: (date, time) =>
       onNewEvent(date, time, initialActivityType, unit),
@@ -311,7 +315,7 @@ export default function PlanningPage({ onNewEvent, ...props }) {
   );
   return (
     <>
-      {workspaceEnabled && (
+      {workspaceEnabled && location.state?.trainingSearch != null && (
         <div className="planning-workspace-link">
           <Link to={{ pathname: "/planning/ppsp", search: location.state?.trainingSearch || "" }}>
             <Icon name="book" size={16} />
@@ -406,7 +410,6 @@ function ActivityChip({ value }) {
 }
 
 function LegacyPlanningPage({
-  title,
   pagination,
   savePage,
   period,
@@ -420,7 +423,6 @@ function LegacyPlanningPage({
   search,
   setSearch,
   psychologist: psyFilter,
-  setPsychologist: setPsyFilter,
   onOpenEvent,
   onNewEvent,
   isAdmin,
@@ -428,9 +430,9 @@ function LegacyPlanningPage({
   objectKind,
   unit,
   calendarScope,
-  subjectFilters,
+  secondaryFilters,
   activityFilter,
-  onActivityChange,
+  onResetFilters,
 }) {
   const { from, to } = period;
   const validRange = !from || !to || from <= to;
@@ -526,20 +528,17 @@ function LegacyPlanningPage({
   const filtered = result?.data?.items || [];
   const total = result?.data?.total ?? filtered.length;
   const statusCounts = result?.data?.status_counts || {};
-  function toggleStatus(s) {
+  function changeStatuses(value) {
     setPage(1);
-    setStatuses((prev) =>
-      prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s],
-    );
+    setStatuses(value);
   }
-
   const todayIso = kyivCalendarDay();
 
   return (
     <div className="page planning-period">
       <div className="page-head">
         <div className="page-title-row">
-          <h1 className="page-title">{title}</h1>
+          <h1 className="page-title">Перелік заходів за період</h1>
           <div className="page-counter">
             показано <b>{filtered.length}</b> · діапазон{" "}
             <b>{formatPlanningDate(from)}</b> — <b>{formatPlanningDate(to)}</b>
@@ -570,6 +569,7 @@ function LegacyPlanningPage({
 
       <section className="planning-filters" aria-label="Фільтри заходів">
         <div className="planning-primary-filters">
+          {activityFilter}
           <div className="filter-date-range" role="group" aria-label="Період">
             <div className="field">
               <label className="field-label" htmlFor="planning-from">
@@ -611,54 +611,11 @@ function LegacyPlanningPage({
               }}
             />
           </label>
-          <div className="right">
-            <button
-              className="btn ghost"
-              onClick={() => {
-                setStatuses(archived ? [] : ["planned"]);
-                onActivityChange("all", true);
-                setPsyFilter("all");
-                setSearch("");
-                setPage(1);
-              }}
-            >
-              Скинути
-            </button>
-          </div>
+          <button className="btn ghost" onClick={onResetFilters}>Скинути</button>
         </div>
 
-        <PlanningFilters activeCount={[activity !== "all", isAdmin && psyFilter !== "all", objectKind, unit, calendarScope].filter(Boolean).length}>
-          {activityFilter}
-          {isAdmin && (
-            <RespondentPicker personRole="psychologist" label="Психолог" placeholder="Усі психологи"
-              required={false} hint="" value={psyFilter === "all" ? "" : psyFilter}
-              onChange={(id) => setPsyFilter(id || "all")} />
-          )}
-          {subjectFilters}
-        </PlanningFilters>
-        <div className="statusbar-pills">
-          <span className="lbl">Статус</span>
-          {EVENT_STATUSES.map((s) => {
-            const on = statuses.includes(s.value);
-            return (
-              <button
-                key={s.value}
-                className={"pill" + (on ? " on" : "")}
-                aria-pressed={on}
-                onClick={() => toggleStatus(s.value)}
-              >
-                <span
-                  className="dot"
-                  style={{ background: s.color }}
-                />
-                {s.label}
-                <span className="cnt">
-                  {statusCounts[s.value] || 0}
-                </span>
-              </button>
-            );
-          })}
-        </div>
+        {secondaryFilters}
+        <PlanningStatuses statuses={statuses} setStatuses={changeStatuses} counts={statusCounts} />
       </section>
 
       <div className="page-body">
@@ -675,6 +632,8 @@ function LegacyPlanningPage({
           </p>
         ) : !result ? (
           <p role="status">Завантаження заходів…</p>
+        ) : filtered.length === 0 ? (
+          <PlanningEmpty statuses={statuses} onShowAll={() => changeStatuses([])} />
         ) : (
           <AgendaView
             events={filtered}
@@ -724,29 +683,6 @@ function AgendaView({ events, onOpenEvent, todayIso, isAdmin }) {
     );
     return Array.from(map.entries()).sort(([a], [b]) => a.localeCompare(b));
   }, [events]);
-
-  if (byDate.length === 0)
-    return (
-      <div
-        style={{
-          marginTop: 24,
-          padding: 32,
-          textAlign: "center",
-          border: "1px solid var(--line)",
-          background: "var(--bg-head)",
-        }}
-      >
-        <div
-          style={{
-            fontFamily: "var(--mono)",
-            fontSize: 11,
-            color: "var(--text-faint)",
-          }}
-        >
-          — записів за обраними фільтрами не знайдено —
-        </div>
-      </div>
-    );
 
   return (
     <div className="agenda">

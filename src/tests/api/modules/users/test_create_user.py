@@ -15,7 +15,7 @@ class TestCreateUser:
         headers = {"Authorization": f"Bearer {access_token}"}
         payload = {
             "username": "testuser",
-            "password": "testpass123",
+            "password": "Testpass123",
             "role": "psychologist",
         }
 
@@ -36,7 +36,7 @@ class TestCreateUser:
         headers = {"Authorization": f"Bearer {access_token}"}
         payload = {
             "username": "testuser_default",
-            "password": "testpass123",
+            "password": "Testpass123",
         }
 
         resp = await client.post(self.endpoint, json=payload, headers=headers)
@@ -51,7 +51,7 @@ class TestCreateUser:
     ):
         payload = {
             "username": "testuser2",
-            "password": "testpass123",
+            "password": "Testpass123",
         }
 
         resp = await client.post(self.endpoint, json=payload)
@@ -73,7 +73,7 @@ class TestCreateUser:
             headers=headers,
             json={
                 "username": f"testuser3_{requested_role}",
-                "password": "testpass123",
+                "password": "Testpass123",
                 "role": requested_role,
             },
         )
@@ -89,7 +89,7 @@ class TestCreateUser:
         headers = {"Authorization": f"Bearer {access_token}"}
         payload = {
             "username": "testuser4",
-            "password": "testpass123",
+            "password": "Testpass123",
         }
 
         resp = await client.post(self.endpoint, json=payload, headers=headers)
@@ -105,7 +105,7 @@ class TestCreateUser:
         headers = {"Authorization": f"Bearer {access_token}"}
         payload = {
             "username": "",
-            "password": "testpass123",
+            "password": "Testpass123",
         }
 
         resp = await client.post(self.endpoint, json=payload, headers=headers)
@@ -127,3 +127,30 @@ class TestCreateUser:
         resp = await client.post(self.endpoint, json=payload, headers=headers)
 
         assert resp.status_code == 422
+
+
+@pytest.mark.parametrize("value", ["абвГ", "тількималі", "ТІЛЬКИВЕЛИКІ", "Аа" * 11])
+async def test_password_policy_applies_to_creation_and_profile(client, authenticated_user, value):
+    headers = {"Authorization": "Bearer " + authenticated_user["access_token"]}
+    for path, method, data in [
+        ("/users", client.post, {"username": "password-rules", "password": value}),
+        ("/users/me/password", client.put, {"old_password": "admin123", "new_password": value}),
+    ]:
+        response = await method(path, headers=headers, json=data)
+        assert response.status_code == 422
+        assert "велику й одну малу" in response.json()["detail"]
+        assert value not in response.text
+
+
+async def test_long_unicode_password_can_be_used_and_changed(client, authenticated_user):
+    value = "Аа" + "🧩" * 18
+    name = "unicode-password-test"
+    admin = {"Authorization": "Bearer " + authenticated_user["access_token"]}
+    created = await client.post("/users", headers=admin, json={"username": name, "password": value})
+    assert created.status_code == 201
+    login = await client.post("/auth/login", json={"username": name, "password": value})
+    assert login.status_code == 200
+    own = {"Authorization": "Bearer " + login.json()["access_token"]}
+    changed = await client.put("/users/me/password", headers=own, json={"old_password": value, "new_password": "Пароль"})
+    assert changed.status_code == 204
+    assert (await client.post("/auth/login", json={"username": name, "password": "Пароль"})).status_code == 200

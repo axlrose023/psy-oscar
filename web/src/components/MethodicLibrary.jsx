@@ -1,6 +1,6 @@
 import { editionLabel } from "../lib/test-labels.js";
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { METHODIC_CATEGORIES } from "../data.js";
 import useListView from "../hooks/useListView.js";
 import { accountKey, readIds } from "../lib/clinical-workflow.jsx";
@@ -26,6 +26,7 @@ const paperNotes = {
 export default function MethodicLibrary({
   catalog,
   methodics,
+  bundle,
   loading,
   respondentId,
   eventId,
@@ -41,6 +42,7 @@ export default function MethodicLibrary({
   onStatus,
 }) {
   const navigate = useNavigate();
+  const { state: originState } = useLocation();
   const [filters, updateFilters] = useListView("library", {
     q: "",
     category: "",
@@ -54,8 +56,8 @@ export default function MethodicLibrary({
   const [favorites, setFavorites] = useState(() => readIds("favorites")),
     [storageError, setStorageError] = useState(""),
     [preview, setPreview] = useState(null),
-    [checked, setChecked] = useState([]),
-    [choices, setChoices] = useState({}),
+    [checked, setChecked] = useState(() => Object.keys(bundle?.choices || {})),
+    [choices, setChoices] = useState(bundle?.choices || {}),
     [assignment, setAssignment] = useState(null),
     [templates, setTemplates] = useState(null),
     [templateError, setTemplateError] = useState(""),
@@ -135,18 +137,14 @@ export default function MethodicLibrary({
       record.versions[0]
     );
   }
-  function openTemplate(template) {
-    const versions = template.version_ids.map((id) =>
-      catalog.find((v) => v.id === id && v.status === "published"),
-    );
-    if (versions.some((v) => !v)) {
-      setTemplateError(
-        "Одна з редакцій набору вже недоступна. Створіть новий набір з активних редакцій.",
-      );
-      return;
-    }
-    setAssignment({ versions, name: template.name });
-  }
+  const publishedById = useMemo(
+    () => new Map(catalog.filter((v) => v.status === "published").map((v) => [v.id, v])),
+    [catalog],
+  );
+  const selectedVersions = checked
+    .map((id) => publishedById.get(choices[id]))
+    .filter(Boolean);
+  const selectedIds = selectedVersions.map((v) => v.methodic_id);
   return (
     <div className="methodic-library">
       <div className="library-settings-link">
@@ -196,7 +194,7 @@ export default function MethodicLibrary({
                 Оновити
               </button>
             </p>
-          ) : !templates ? (
+          ) : !templates || loading ? (
             <p role="status">Завантаження…</p>
           ) : !templates.length ? (
             <p className="hint">
@@ -204,34 +202,43 @@ export default function MethodicLibrary({
               їх як набір.
             </p>
           ) : (
-            templates.map((t) => (
-              <div className="workspace-template-row" key={t.id}>
-                <span>
-                  <strong>{t.name}</strong>
-                  <small>{t.version_ids.length} методик</small>
-                </span>
-                <button
-                  className="btn ghost small"
-                  onClick={() => openTemplate(t)}
-                >
-                  Призначити
-                </button>
-                <button
-                  className="text-btn"
-                  aria-label={`Приховати набір ${t.name}`}
-                  onClick={async () => {
-                    try {
-                      await workflow.archiveTemplate(t.id);
-                      setTemplateRetry((n) => n + 1);
-                    } catch (e) {
-                      setTemplateError(e.message);
-                    }
-                  }}
-                >
-                  Приховати
-                </button>
-              </div>
-            ))
+            templates.map((t) => {
+              const versions = t.version_ids.map((id) => publishedById.get(id));
+              const unavailable = versions.some((v) => !v);
+              return (
+                <div className="workspace-template-row" key={t.id}>
+                  <span>
+                    <strong>{t.name}</strong>
+                    <small>
+                      {unavailable
+                        ? "Є неактивна редакція. Оберіть чинні редакції в каталозі, щоб створити новий набір."
+                        : `Методик: ${versions.length}`}
+                    </small>
+                  </span>
+                  <button
+                    className="btn ghost small"
+                    disabled={unavailable}
+                    onClick={() => setAssignment({ versions, name: t.name })}
+                  >
+                    Призначити
+                  </button>
+                  <button
+                    className="text-btn"
+                    aria-label={`Приховати набір ${t.name}`}
+                    onClick={async () => {
+                      try {
+                        await workflow.archiveTemplate(t.id);
+                        setTemplateRetry((n) => n + 1);
+                      } catch (e) {
+                        setTemplateError(e.message);
+                      }
+                    }}
+                  >
+                    Приховати
+                  </button>
+                </div>
+              );
+            })
           )}
         </section>
       )}
@@ -282,6 +289,7 @@ export default function MethodicLibrary({
           {storageError}
         </p>
       )}
+      {bundle && <p className="hint">Позначте потрібні методики «До набору», потім натисніть «Призначити набір».</p>}
       {loading ? (
         <p role="status">Завантаження каталогу…</p>
       ) : !filtered.length ? (
@@ -316,7 +324,7 @@ export default function MethodicLibrary({
                     v && !manualDraft ? () => setPreview(v) : undefined,
                     `Переглянути методику: ${m.name}`,
                   )}
-                  className={`methodic-card ${v && !manualDraft ? "has-preview" : ""} ${checked.includes(m.id) ? "is-selected" : ""} ${v?.id && v.id === editionNotice ? "edition-updated" : ""}`}
+                  className={`methodic-card ${v && !manualDraft ? "has-preview" : ""} ${selectedIds.includes(m.id) ? "is-selected" : ""} ${v?.id && v.id === editionNotice ? "edition-updated" : ""}`}
                   key={m.id}
                 >
                   <div className="methodic-card-top">
@@ -404,23 +412,21 @@ export default function MethodicLibrary({
                         <label className="methodic-select">
                           <input
                             type="checkbox"
-                            checked={checked.includes(m.id)}
+                            checked={selectedIds.includes(m.id)}
                             disabled={
-                              !checked.includes(m.id) && checked.length >= 20
+                              !selectedIds.includes(m.id) && selectedIds.length >= 20
                             }
-                            onChange={(e) =>
-                              setChecked((old) =>
-                                e.target.checked
-                                  ? [...old, m.id]
-                                  : old.filter((id) => id !== m.id),
-                              )
-                            }
+                            onChange={(e) => {
+                              const add = e.target.checked;
+                              if (add) setChoices((old) => ({ ...old, [m.id]: v.id }));
+                              setChecked(add ? [...selectedIds, m.id] : selectedIds.filter((id) => id !== m.id));
+                            }}
                           />
                           <span>До набору</span>
                         </label>
                         <button
                           className="btn primary small"
-                          onClick={() => onAssign(v)}
+                          onClick={() => onAssign(v, Object.fromEntries(selectedVersions.map((item) => [item.methodic_id, item.id])))}
                         >
                           Призначити
                         </button>
@@ -539,10 +545,10 @@ export default function MethodicLibrary({
           </div>
         </>
       )}
-      {checked.length > 0 && (
+      {selectedVersions.length > 0 && (
         <div className="methodic-selection-bar" role="status">
           <span>
-            Обрано <strong>{checked.length}</strong> методик
+            Обрано <strong>{selectedVersions.length}</strong> методик
           </span>
           <button className="text-btn" onClick={() => setChecked([])}>
             Очистити
@@ -551,9 +557,7 @@ export default function MethodicLibrary({
             className="btn primary"
             onClick={() =>
               setAssignment({
-                versions: checked.map((id) =>
-                  selectedVersion(records.find((m) => m.id === id)),
-                ),
+                versions: selectedVersions,
               })
             }
           >
@@ -571,6 +575,10 @@ export default function MethodicLibrary({
       {assignment && (
         <AssessmentAssign
           versions={assignment.versions}
+          initialDirection={bundle?.direction}
+          initialNormVersion={assignment.name ? undefined : bundle?.normVersion}
+          initialNormGroup={bundle?.normGroup}
+          returnState={originState}
           eventId={eventId}
           eventDirection={eventDirection}
           initialName={assignment.name}

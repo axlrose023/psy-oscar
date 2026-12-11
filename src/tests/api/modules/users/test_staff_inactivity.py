@@ -14,7 +14,7 @@ async def test_staff_expiry_warning_restore_and_session_revocation(
 ):
     admin = {"Authorization": f"Bearer {authenticated_user['access_token']}"}
     respondent = {"Authorization": f"Bearer {authenticated_respondent['access_token']}"}
-    account = {"username": f"expiry-{uuid4().hex}", "password": "synthetic-password"}
+    account = {"username": f"expiry-{uuid4().hex}", "password": "Synthetic-password"}
     created = await client.post(
         "/users", headers=admin, json={**account, "role": "psychologist"}
     )

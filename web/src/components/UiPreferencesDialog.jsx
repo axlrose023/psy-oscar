@@ -12,7 +12,7 @@ export default function UiPreferencesDialog({ onClose, currentUser }) {
   const [pilot, setPilot] = useState(
     () => localStorage.getItem(accountKey("processes")) !== "off",
   );
-  const eligible = useProcessCapability(currentUser, "preferences", true);
+  const eligible = useProcessCapability(currentUser, "preferences", { ignorePreference: true });
   const workspace = useClinicalWorkflow();
   const { features, availability, setFeature, setAll, storageError } =
     useUiFeatures();
