@@ -14,9 +14,17 @@ from app.api.modules.care.routes import private_response, staff
 from app.api.modules.events.models import Event
 from app.api.modules.reports.export import render
 from app.api.modules.reports.models import ReportCopy
-from app.api.modules.reports.schema import Issue, ReportFilter
-from app.api.modules.reports.service import DIRECTIONS, digest, now, snapshot
+from app.api.modules.reports.schema import Issue, ReportFilter, SummaryPrint
+from app.api.modules.reports.service import (
+    DIRECTIONS,
+    digest,
+    now,
+    personal_sections,
+    snapshot,
+)
+from app.api.modules.reports.workload import workload_value
 from app.api.modules.selection.routes import leader
+from app.api.modules.testing.services.report_access import person_scopes, report_access
 from app.api.modules.testing.training.service import label
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
@@ -28,18 +36,26 @@ router = APIRouter(route_class=DishkaRoute, dependencies=[Depends(private_respon
 
 @router.get("/options")
 async def options(uow: FromDishka[UnitOfWork], user: User = staff):
+    from app.api.common.dates import kyiv_day
+    from app.api.modules.users.services.professional_access import subordinate_ids
+
     head = leader(user)
-    if not head and user.role != UserRole.psychologist:
+    area = await subordinate_ids(uow.session, user, kyiv_day())
+    manage = area is None or bool(area - {user.id})
+    if not head and not manage and user.role != UserRole.psychologist:
         raise HTTPException(403, "Потрібен клінічний доступ")
     people = (
         (
             await uow.session.scalars(
                 select(User)
-                .where(User.role.in_([UserRole.admin, UserRole.psychologist]))
+                .where(
+                    User.role.in_([UserRole.admin, UserRole.psychologist]),
+                    True if area is None or head else User.id.in_(area | {user.id}),
+                )
                 .order_by(User.last_name, User.username)
             )
         ).all()
-        if head
+        if head or manage
         else [user]
     )
     units = (
@@ -56,9 +72,56 @@ async def options(uow: FromDishka[UnitOfWork], user: User = staff):
     )
     return {
         "head": head,
+        "can_select_staff": head or manage,
         "can_issue": head and get_config().report_writes_enabled,
         "psychologists": [{"id": p.id, "name": label(p)} for p in people],
         "units": units,
+    }
+
+
+@router.get("/people/{person_id}/options")
+async def personal_options(
+    person_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff
+):
+    db = uow.session
+    person = await db.get(User, person_id)
+    if not person or person.role != UserRole.respondent:
+        raise HTTPException(404, "Картку не знайдено")
+    scopes = await person_scopes(db, user, person_id)
+    access = await report_access(db, user, person_id, scopes)
+    allowed = (
+        await personal_sections(db, user, person_id, leader(user), scopes)
+        if access["can_view_summary"]
+        else []
+    )
+    return {**access, "sections": sorted(allowed)}
+
+
+@router.post("/personal-print/{fmt}")
+async def personal_print(
+    fmt: Literal["doc", "pdf"],
+    body: SummaryPrint,
+    uow: FromDishka[UnitOfWork],
+    user: User = staff,
+):
+    if body.filters.scope != "person":
+        raise HTTPException(422, "Для друку КПС оберіть людину")
+    db = uow.session
+    data = await snapshot(db, user, body.filters)
+    if digest(data) != body.version:
+        raise HTTPException(409, "Дані змінилися. Оновіть звіт.")
+    draft = {
+        **data,
+        "author": label(user),
+        "direction_label": DIRECTIONS.get(body.filters.direction, ""),
+    }
+    files = await asyncio.to_thread(render, draft, (fmt,))
+    if digest(await snapshot(db, user, body.filters)) != body.version:
+        raise HTTPException(409, "Дані змінилися під час друку. Оновіть звіт.")
+    return {
+        "filename": f"КПС-{body.filters.person}.{fmt}",
+        "mime": "application/pdf" if fmt == "pdf" else "application/msword",
+        "data": base64.b64encode(files[fmt]).decode(),
     }
 
 
@@ -72,6 +135,9 @@ async def preview(
 ):
     data = await snapshot(uow.session, user, filters)
     version = digest(data)
+    if workload := data.get("workload"):
+        for line in workload["lines"]:
+            line["formatted_amount"] = workload_value(line["amount"], line["unit"])
     rows = data.pop("rows")
     if section and section not in rows:
         raise HTTPException(403, "Розділ недоступний для обраної області")
@@ -119,7 +185,8 @@ async def copies(
     issue_access(user)
     # Scope selection is matched against the stored filter, including the historical unit.
     newer = aliased(ReportCopy)
-    q = select(ReportCopy, exists().where(newer.previous_id == ReportCopy.id)).where(
+    replaced = exists().where(newer.previous_id == ReportCopy.id)
+    q = select(ReportCopy, replaced).where(
         ReportCopy.snapshot["filters"]["scope"].as_string() == filters.scope
     )
     for k in ("person", "psychologist", "unit"):
@@ -135,7 +202,9 @@ async def copies(
     return [
         meta(c, superseded)
         for c, superseded in await uow.session.execute(
-            q.order_by(ReportCopy.created_at.desc(), ReportCopy.id.desc())
+            q.order_by(
+                ReportCopy.created_at.desc(), replaced.asc(), ReportCopy.id.desc()
+            )
             .offset(offset)
             .limit(51)
         )

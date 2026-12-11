@@ -3,12 +3,13 @@ import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useState, useCallback, useEffect, useId, useRef } from "react";
-import { MultiSelect } from "@mantine/core";
+import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { users } from "../api/index.js";
 import { PERSONNEL_CATEGORIES, MILITARY_RANKS } from "../data.js";
+import { todayLocal } from "../lib/people.js";
 import DateField from "../components/DateField.jsx";
 import Icon from "../components/Icon.jsx";
-import ConfirmDialog from "../components/ConfirmDialog.jsx";
+import ArchiveDialog from "../components/ArchiveDialog.jsx";
 
 function fullName(u) {
   return [u.last_name, u.first_name, u.patronymic].filter(Boolean).join(" ");
@@ -61,7 +62,13 @@ const filterSelectClasses = {
   pillsList: "directory-filter-pills",
 };
 
-function RespondentForm({ user, departments, onClose, onSaved }) {
+export function RespondentForm({
+  user,
+  currentUser,
+  departments = [],
+  onClose,
+  onSaved,
+}) {
   const isNew = !user;
   const unitsId = useId();
   const [form, setForm] = useState({
@@ -77,7 +84,17 @@ function RespondentForm({ user, departments, onClose, onSaved }) {
     military_rank: user?.military_rank || "",
     personnel_category: user?.personnel_category || "",
     department: user?.department || "",
+    family_relation: user?.family_relation || "",
+    first_contract: false,
+    effective: todayLocal(),
+    basis: "",
   });
+  const [requestId] = useState(() => crypto.randomUUID());
+  const categoryChanged =
+    form.personnel_category !== (user?.personnel_category || "") ||
+    (form.personnel_category === "family" &&
+      form.family_relation !== (user?.family_relation || "")) ||
+    (form.personnel_category === "contract" && form.first_contract);
   const [saving, setSaving] = useState(false);
   const [createdId, setCreatedId] = useState(null);
   const [error, setError] = useState(null);
@@ -130,6 +147,20 @@ function RespondentForm({ user, departments, onClose, onSaved }) {
       profileFields.forEach((k) => {
         body[k] = form[k] || null;
       });
+      if (categoryChanged) {
+        body.family_relation =
+          form.personnel_category === "family"
+            ? form.family_relation.trim()
+            : null;
+        body.category_fact = {
+          request_id: requestId,
+          revision: user?.category_revision || 0,
+          effective: form.effective,
+          basis: form.basis.trim(),
+          first_contract:
+            form.personnel_category === "contract" && form.first_contract,
+        };
+      }
       await users.update(saved.id || user.id, body);
       onSaved(saved.id || user.id);
     } catch (err) {
@@ -253,13 +284,65 @@ function RespondentForm({ user, departments, onClose, onSaved }) {
                 style={{ maxWidth: 240 }}
               >
                 <option value="">— Не вказано —</option>
-                {PERSONNEL_CATEGORIES.map((c) => (
+                {PERSONNEL_CATEGORIES.filter(
+                  (c) =>
+                    !c.extended ||
+                    currentUser?.extended_categories_enabled ||
+                    form.personnel_category === c.value,
+                ).map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
                   </option>
                 ))}
               </select>
             </label>
+            {form.personnel_category === "family" && (
+              <label className="field">
+                Родинний зв’язок
+                <input
+                  className="input"
+                  value={form.family_relation}
+                  required={categoryChanged}
+                  maxLength={200}
+                  onChange={(e) => set("family_relation", e.target.value)}
+                />
+              </label>
+            )}
+            {form.personnel_category === "contract" && (
+              <label className="care-check">
+                <input
+                  type="checkbox"
+                  checked={form.first_contract}
+                  onChange={(e) => set("first_contract", e.target.checked)}
+                />
+                Зареєструвати перший контракт
+              </label>
+            )}
+            {categoryChanged && (
+              <div className="care-fields">
+                <label>
+                  Дата кадрового факту
+                  <input
+                    className="input"
+                    type="date"
+                    required
+                    value={form.effective}
+                    max={todayLocal()}
+                    onChange={(e) => set("effective", e.target.value)}
+                  />
+                </label>
+                <label>
+                  Підстава зміни
+                  <input
+                    className="input"
+                    required
+                    maxLength={300}
+                    value={form.basis}
+                    onChange={(e) => set("basis", e.target.value)}
+                  />
+                </label>
+              </div>
+            )}
             <label className="field">
               <span className="field-label">Військове звання</span>
               <input
@@ -529,20 +612,12 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
           className="directory-extra-filters"
           hidden={!filtersVisible}
         >
-          <MultiSelect
+          <FilterMultiSelect
             label="Підрозділ"
             placeholder={departments.length ? "" : "Усі підрозділи"}
             searchable
-            clearable
-            clearButtonProps={{ "aria-label": "Очистити підрозділи" }}
+            clearLabel="Очистити підрозділи"
             classNames={filterSelectClasses}
-            rightSection={
-              <Icon
-                name="chevron"
-                size={14}
-                className="directory-select-chevron"
-              />
-            }
             maxValues={30}
             nothingFoundMessage="Підрозділів не знайдено"
             data={filterOptions(options?.departments || [], departments)}
@@ -554,20 +629,12 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
               })
             }
           />
-          <MultiSelect
+          <FilterMultiSelect
             label="Закріплений психолог"
             placeholder={psychologists.length ? "" : "Усі психологи"}
             searchable
-            clearable
-            clearButtonProps={{ "aria-label": "Очистити психологів" }}
+            clearLabel="Очистити психологів"
             classNames={filterSelectClasses}
-            rightSection={
-              <Icon
-                name="chevron"
-                size={14}
-                className="directory-select-chevron"
-              />
-            }
             maxValues={30}
             nothingFoundMessage="Психологів не знайдено"
             data={filterOptions(
@@ -756,6 +823,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
       {editUser !== undefined && (
         <RespondentForm
           user={editUser}
+          currentUser={currentUser}
           departments={options?.departments || []}
           onClose={() => setEditUser(undefined)}
           onSaved={(id) => {
@@ -767,7 +835,8 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
         />
       )}
       {archiveTarget && (
-        <ConfirmDialog
+        <ArchiveDialog
+          user={archiveTarget}
           title="Архівувати респондента?"
           message={`${fullName(archiveTarget) || archiveTarget.username}. Доступ буде заблоковано, історія обстежень збережеться.`}
           confirmText="Архівувати"

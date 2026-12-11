@@ -14,6 +14,7 @@ from app.api.modules.users.models import User
 
 @pytest.mark.asyncio
 async def test_signed_file_case_and_access(
+    assignment_head,
     client,
     uow,
     user,
@@ -47,7 +48,7 @@ async def test_signed_file_case_and_access(
     assert (await client.put(base, headers=p, json=body)).status_code == 403
     assignment = await client.post(
         "/assignments",
-        headers=h,
+        headers=assignment_head,
         json={
             "respondent_id": pid,
             "psychologist_id": str(psychologist_user.id),
@@ -202,10 +203,61 @@ async def test_signed_file_case_and_access(
     def command(revision, **values):
         return {"revision": revision, "request_id": str(uuid4()), **values}
 
+    async def approve_repeat(path):
+        snapshot = (await client.get(path, headers=p)).json()
+        assert snapshot["annual"]["blocked"]
+        evidence = await client.post(
+            path + "/files",
+            headers=p,
+            json=command(
+                snapshot["revision"],
+                **{**file, "kind": "protocol", "title": "Підстава повтору"},
+            ),
+        )
+        assert evidence.status_code == 200, evidence.text
+        check = evidence.json()
+        review = command(
+            check["revision"],
+            action="annual_review",
+            occurred=day,
+            review_outcome="allow",
+            review_note="Перевірено",
+            checked_version=check["annual"]["version"],
+        )
+        assert (
+            await client.post(path + "/actions", headers=p, json=review)
+        ).status_code == 403
+        ok = await client.post(path + "/actions", headers=h, json=review)
+        assert ok.status_code == 200, ok.text
+        assert (await client.post(path + "/actions", headers=h, json=review)).json()[
+            "revision"
+        ] == ok.json()["revision"]
+        exceptional = await client.post(
+            path + "/actions",
+            headers=h,
+            json=command(
+                ok.json()["revision"],
+                action="repeat_basis",
+                occurred=day,
+                basis="Рішення комісії",
+                document_id=evidence.json()["files"][-1]["id"],
+            ),
+        )
+        assert not exceptional.json()["annual"]["blocked"], exceptional.text
+        return exceptional.json()["revision"]
+
+    assert (
+        await client.post(
+            other + "/materials",
+            headers=p,
+            json=command(1, kind="interview", material_id=iid),
+        )
+    ).status_code == 409
+    repeat_rev = await approve_repeat(other)
     current = await client.post(
         other + "/materials",
         headers=p,
-        json=command(1, kind="interview", material_id=iid),
+        json=command(repeat_rev, kind="interview", material_id=iid),
     )
     assert current.status_code == 200, current.text
     linked = await client.get("/selection-cases/for/interview/" + iid, headers=p)
@@ -220,17 +272,21 @@ async def test_signed_file_case_and_access(
     ).status_code == 409
     another = "/selection-cases/" + str(uuid4())
     assert (await client.put(another, headers=p, json=body)).status_code == 200
+    target_rev = await approve_repeat(another)
     assert (
         await client.post(
             another + "/materials",
             headers=p,
-            json=command(1, kind="interview", material_id=iid),
+            json=command(target_rev, kind="interview", material_id=iid),
         )
     ).status_code == 409
     packet = await client.post(
         other + "/files",
         headers=p,
-        json=command(2, **{**file, "kind": "protocol", "title": "Підписаний протокол"}),
+        json=command(
+            repeat_rev + 1,
+            **{**file, "kind": "protocol", "title": "Підписаний протокол"},
+        ),
     )
     assert packet.status_code == 200, packet.text
     fid = packet.json()["files"][0]["id"]
@@ -243,19 +299,22 @@ async def test_signed_file_case_and_access(
         "signatories": ["Особа А", "Особа Б", "Особа В"],
     }
     assert (
-        await client.post(other + "/actions", headers=p, json=command(3, **minutes))
+        await client.post(
+            other + "/actions", headers=p, json=command(repeat_rev + 2, **minutes)
+        )
     ).status_code == 403
     assert (
         await client.post(
             other + "/actions",
             headers=h,
             json=command(
-                3, **{**minutes, "signatories": ["Особа А", "Особа А", "Особа Б"]}
+                repeat_rev + 2,
+                **{**minutes, "signatories": ["Особа А", "Особа А", "Особа Б"]},
             ),
         )
     ).status_code == 422
     accepted = await client.post(
-        other + "/actions", headers=h, json=command(3, **minutes)
+        other + "/actions", headers=h, json=command(repeat_rev + 2, **minutes)
     )
     assert accepted.status_code == 200, accepted.text
     assert accepted.json()["history"][-1]["signatories"] == minutes["signatories"]
@@ -264,7 +323,7 @@ async def test_signed_file_case_and_access(
         kind="interview",
         material_id=iid,
         target_id=another.rsplit("/", 1)[-1],
-        target_revision=1,
+        target_revision=target_rev,
         basis="Виправлення помилкової прив’язки",
     )
     assert (
@@ -290,7 +349,9 @@ async def test_signed_file_case_and_access(
         await client.put("/selection-cases/" + str(uuid4()), headers=p, json=body)
     ).status_code == 409
     await client.patch(
-        "/assignments/" + assignment.json()["id"], headers=h, json={"scopes": ["pss"]}
+        "/assignments/" + assignment.json()["id"],
+        headers=assignment_head,
+        json={"scopes": ["pss"]},
     )
     assert (await client.get(base + "/files/" + consent, headers=p)).status_code == 404
     assert not (

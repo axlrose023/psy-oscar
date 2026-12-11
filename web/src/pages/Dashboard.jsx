@@ -1,3 +1,5 @@
+import { useProcessWorkspace } from "../lib/use-process-workspace.js";
+import ProcessDay from "./ProcessDay.jsx";
 import {
   AdaptationQueue,
   AdaptationRegister,
@@ -10,6 +12,7 @@ import { StatusBadge } from "../components/StatusBadge.jsx";
 import BrowserNotes from "../components/BrowserNotes.jsx";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 import WorkQueue from "../components/WorkQueue.jsx";
+import { CareRegistrationQueue } from "../components/CareCertificates.jsx";
 
 const DAY_MS = 86400000;
 
@@ -60,7 +63,17 @@ function taskDeadlineShort(iso) {
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
 }
 
-export default function Dashboard({ onOpenEvent, onOpenTask, currentUser }) {
+export default function Dashboard(props) {
+  const pilot = useProcessWorkspace(props.currentUser);
+  if (pilot === null)
+    return (
+      <p className="app-loading" role="status">
+        Завантаження робочого столу…
+      </p>
+    );
+  return pilot ? <ProcessDay {...props} /> : <LegacyDashboard {...props} />;
+}
+function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const navigate = useNavigate();
   const [calendar] = useState(() => {
@@ -325,6 +338,7 @@ export default function Dashboard({ onOpenEvent, onOpenTask, currentUser }) {
               <WorkQueue compact />
               <AdaptationQueue />
               <AdaptationRegister />
+              <CareRegistrationQueue />
             </>
           )}
           {/* Заходи сьогодні */}

@@ -32,7 +32,8 @@ async def create_event(
     service: FromDishka[EventService],
     current_user: User = Depends(AuthenticatePsychologist()),
 ) -> EventResponse:
-    return await service.create_event(request, current_user)
+    event = await service.create_event(request, current_user)
+    return (await service.calendar_responses([event], current_user))[0]
 
 
 @router.get("", response_model=EventsPaginationResponse)
@@ -42,6 +43,17 @@ async def get_events(
     params: EventsPaginationParams = Query(),
 ) -> EventsPaginationResponse:
     return await service.get_events(params, current_user)
+
+
+@router.get("/scheduling-staff")
+async def scheduling_staff(
+    service: FromDishka[EventService],
+    current_user: User = Depends(AuthenticatePsychologist()),
+    recipients: bool = False,
+):
+    from app.api.modules.events.calendar_access import schedulable
+
+    return await schedulable(service.uow.session, current_user, recipients=recipients)
 
 
 @router.get("/hr-officers", response_model=list[str])
@@ -71,7 +83,7 @@ async def get_event(
     current_user: User = Depends(AuthenticatePsychologist()),
     event_id: UUID = Path(...),
 ) -> EventResponse:
-    event = await service.get_event(event_id, current_user)
+    event = await service.get_event(event_id, current_user, calendar=True)
     return (await service.calendar_responses([event], current_user))[0]
 
 

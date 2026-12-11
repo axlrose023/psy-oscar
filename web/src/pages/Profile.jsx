@@ -107,7 +107,7 @@ const RELATED = {
       meta: [
         item.institution,
         item.completion_date,
-        item.ect_hours ? `${item.ect_hours} год.` : null,
+        item.ect_hours != null ? `${item.ect_hours} год.` : null,
       ]
         .filter(Boolean)
         .join(" · "),
@@ -211,6 +211,7 @@ export default function ProfilePage({ onProfileSaved }) {
   const [confirmProfileSave, setConfirmProfileSave] = useState(false);
 
   const loadProfile = useCallback(async () => {
+    setLoading(true);
     setError(null);
     try {
       const me = await users.me();
@@ -265,9 +266,21 @@ export default function ProfilePage({ onProfileSaved }) {
     setError(null);
     setMessage(null);
     try {
-      const updated = await users.updateMe(profilePayload(form));
+      const payload = profilePayload(form);
+      const previous = profilePayload(profileToForm(profile));
+      for (const key of PROFILE_FIELDS) {
+        if (payload[key] === previous[key]) delete payload[key];
+      }
+      if (!profile.can_edit_rating) delete payload.rating;
+      const updated = await users.updateMe(payload);
       setProfile(updated);
-      setForm(profileToForm(updated));
+      setForm(current => {
+        const next = profileToForm(updated);
+        for (const key of PROFILE_FIELDS) {
+          if (current[key] !== form[key]) next[key] = current[key];
+        }
+        return next;
+      });
       onProfileSaved?.(updated);
       setMessage("Профіль оновлено");
     } catch (err) {
@@ -283,14 +296,19 @@ export default function ProfilePage({ onProfileSaved }) {
     setError(null);
     setMessage(null);
     try {
-      if (action === "delete") {
-        await config.delete(item.id);
-      } else if (action === "update") {
-        await config.update(item.id, body);
-      } else {
-        await config.add(body);
-      }
-      await loadProfile();
+      let saved;
+      if (action === "delete") await config.delete(item.id);
+      else if (action === "update") saved = await config.update(item.id, body);
+      else saved = await config.add(body);
+      setProfile(current => {
+        const items = current[config.source] || [];
+        const next = action === "delete"
+          ? items.filter(existing => existing.id !== item.id)
+          : action === "update"
+            ? items.map(existing => existing.id === saved.id ? saved : existing)
+            : [...items, saved];
+        return { ...current, [config.source]: next };
+      });
       setMessage("Дані оновлено");
     } catch (err) {
       setError(err.message);
@@ -304,6 +322,16 @@ export default function ProfilePage({ onProfileSaved }) {
     return (
       <div className="profile-page">
         <div className="profile-loading">Завантаження профілю…</div>
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return (
+      <div className="profile-page">
+        <h1>Мій профіль</h1>
+        <p role="alert">{error || "Не вдалося завантажити профіль."}</p>
+        <button className="btn ghost" onClick={loadProfile}>Повторити</button>
       </div>
     );
   }
@@ -334,9 +362,9 @@ export default function ProfilePage({ onProfileSaved }) {
       </header>
 
       {(error || message) && (
-        <div className={`profile-alert ${error ? "danger" : "ok"}`}>
+        <div className={`profile-alert ${error ? "danger" : "ok"}`} role={error ? "alert" : "status"}>
           {error || message}
-          <button
+          <button aria-label="Закрити повідомлення"
             onClick={() => {
               setError(null);
               setMessage(null);
@@ -433,6 +461,7 @@ export default function ProfilePage({ onProfileSaved }) {
           <button
             className="profile-additional-toggle"
             type="button"
+            aria-expanded={showAdditional}
             onClick={() => setShowAdditional((value) => !value)}
           >
             <span>
@@ -468,6 +497,7 @@ export default function ProfilePage({ onProfileSaved }) {
                 <TextField
                   label="Рейтинг"
                   value={form.rating}
+                  readOnly={!profile.can_edit_rating}
                   onChange={(v) => setField("rating", v)}
                   maxLength={5}
                 />
@@ -524,7 +554,7 @@ export default function ProfilePage({ onProfileSaved }) {
                     id={key}
                     config={config}
                     items={profile?.[config.source] || []}
-                    busy={busySection === key}
+                    busy={saving || Boolean(busySection)}
                     onMutate={mutateRelated}
                   />
                 ))}
@@ -543,7 +573,7 @@ export default function ProfilePage({ onProfileSaved }) {
           className="btn primary"
           type="submit"
           form="profile-form"
-          disabled={saving}
+          disabled={saving || Boolean(busySection)}
         >
           {saving ? "Збереження…" : "Зберегти профіль"}
         </button>
@@ -582,6 +612,7 @@ function TextField({
   maxLength,
   multiline,
   required,
+  readOnly = false,
 }) {
   return (
     <label className="field profile-field">
@@ -593,18 +624,20 @@ function TextField({
         <textarea
           className="textarea"
           rows={3}
-          value={value || ""}
+          value={value ?? ""}
           maxLength={maxLength}
           required={required}
+          readOnly={readOnly}
           onChange={(e) => onChange(e.target.value)}
         />
       ) : (
         <input
           className="input"
           type={type}
-          value={value || ""}
+          value={value ?? ""}
           maxLength={maxLength}
           required={required}
+          readOnly={readOnly}
           onChange={(e) => onChange(e.target.value)}
         />
       )}

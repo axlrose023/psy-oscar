@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
-import { users, testing, questionnaires } from "../api/index.js";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { users, testing, questionnaires, reporting } from "../api/index.js";
+import { safeReturn } from "../lib/clinical-workflow.jsx";
 import { ACTIVITY_TYPES } from "../data.js";
 import { personLabel, fmtDate } from "../lib/people.js";
 import {
@@ -12,6 +13,7 @@ import {
   reportRecords,
 } from "../lib/respondent-report.js";
 import useListView from "../hooks/useListView.js";
+import useReportSource from "../hooks/useReportSource.js";
 import DateField from "../components/DateField.jsx";
 import Icon from "../components/Icon.jsx";
 
@@ -34,7 +36,25 @@ const validity = {
   not_evaluated: "Достовірність не оцінено автоматично",
 };
 
-export function ReportRecord({ record, detail, onOpenResult, returnTo }) {
+function sourceLabel(record, attempt) {
+  if (!record.attempt_id)
+    return record.scan_type
+      ? "Паперовий бланк · готові показники"
+      : "Ручне внесення";
+  const mode = record.source_mode || attempt?.source_mode;
+  if (!attempt && !mode) return "";
+  return mode === "paper"
+    ? "Паперовий бланк · перенесено відповіді"
+    : "Електронне тестування";
+}
+
+export function ReportRecord({
+  record,
+  detail,
+  onOpenResult,
+  returnTo,
+  returnState,
+}) {
   const automatic = !!record.attempt_id;
   const mbdo = detail?.report?.kind === "mbdo";
   const warnings = detail ? reportWarnings(detail) : [];
@@ -55,9 +75,10 @@ export function ReportRecord({ record, detail, onOpenResult, returnTo }) {
         </div>
         {automatic ? (
           <Link
+            id={"report-source-" + record.id}
             className="text-btn qt-no-print"
             to={`/questionnaires/${record.attempt_id}`}
-            state={{ returnTo }}
+            state={{ fromReport: true, returnTo, returnState }}
           >
             Відкрити результат <Icon name="chevron" size={14} />
           </Link>
@@ -73,6 +94,7 @@ export function ReportRecord({ record, detail, onOpenResult, returnTo }) {
       {automatic ? (
         <>
           <p className="report-record-meta">
+            {sourceLabel(record, detail)} ·{" "}
             {detail.norm_group_label || "Без нормативного перетворення"} ·
             Редакція {detail.version} · Відповідей {detail.answered} /{" "}
             {detail.total}
@@ -186,7 +208,7 @@ export function ReportRecord({ record, detail, onOpenResult, returnTo }) {
       ) : (
         <>
           <p className="report-record-meta">
-            Ручне внесення ·{" "}
+            {sourceLabel(record)} ·{" "}
             {record.is_valid === false
               ? "Позначено як недостовірний"
               : "Без позначки недостовірності"}
@@ -229,95 +251,224 @@ export function ReportRecord({ record, detail, onOpenResult, returnTo }) {
     </article>
   );
 }
-export default function RespondentReportPage({ onOpenResult }) {
+async function loadAttempts(rows, personId, active, onProgress) {
+  const electronic = rows.filter((r) => r.attempt_id);
+  const items = {};
+  for (let i = 0; i < electronic.length; i += 4) {
+    if (!active()) return items;
+    const batch = await Promise.all(
+      electronic.slice(i, i + 4).map(async (r) => {
+        const result = await questionnaires.detail(r.attempt_id);
+        if (
+          result.respondent_id !== personId ||
+          result.status !== "scored" ||
+          !result.report?.scales
+        )
+          throw new Error("Один із результатів недоступний. Оновіть звіт.");
+        return [r.attempt_id, result];
+      }),
+    );
+    Object.assign(items, Object.fromEntries(batch));
+    if (active()) onProgress?.(Math.min(i + 4, electronic.length));
+  }
+  return items;
+}
+
+export default function RespondentReportPage({
+  onOpenResult,
+  sourceRevision = 0,
+}) {
   const { id } = useParams();
+  return (
+    <ReportForPerson
+      key={id}
+      id={id}
+      onOpenResult={onOpenResult}
+      sourceRevision={sourceRevision}
+    />
+  );
+}
+function ReportForPerson({ id, onOpenResult, sourceRevision }) {
   const location = useLocation();
+  const navigate = useNavigate();
   const [view, setView] = useListView("report", {
     from: "",
     to: "",
     activity: "",
   });
   const [records, setRecords] = useState(null),
+    [loadedRevision, setLoadedRevision] = useState(null),
     [person, setPerson] = useState(null),
+    [summary, setSummary] = useState(false),
     [details, setDetails] = useState(null),
     [error, setError] = useState(""),
     [detailError, setDetailError] = useState(""),
     [retry, setRetry] = useState(0),
-    [showScales, setShowScales] = useState(false),
     [progress, setProgress] = useState(0),
     [generatedAt, setGeneratedAt] = useState(null),
-    [printError, setPrintError] = useState("");
+    [printError, setPrintError] = useState(""),
+    [checkingPrint, setCheckingPrint] = useState(false);
   useEffect(() => {
     let active = true;
     Promise.all([
       users.get(id),
-      loadRespondentResults(testing.listResults, id, () => active),
+      loadRespondentResults(
+        (params) => testing.listResults({ ...params, for_report: true }),
+        id,
+        () => active,
+      ),
+      reporting.personOptions(id),
     ])
-      .then(([p, results]) => {
+      .then(([p, results, access]) => {
         if (active) {
+          setSummary(access.can_view_summary);
           setPerson(p);
+          setLoadedRevision(sourceRevision);
+          setDetails(null);
           setRecords(results);
           setError("");
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) {
+          setSummary(false);
+          setRecords(null);
+          setDetails(null);
+          setPerson(null);
+          setError(e.message);
+        }
       });
     return () => {
       active = false;
     };
-  }, [id, retry]);
-  const selected = reportRecords(records || [], view);
+  }, [id, retry, sourceRevision]);
+  const printView =
+    location.state?.reportPrint?.person === id
+      ? location.state.reportPrint
+      : {};
+  const choosing = !!printView.choosing;
+  const picked = printView.picked || [];
+  const showScales = !!printView.showScales;
+  const available = reportRecords(records || [], view);
+  const selected = choosing
+    ? available.filter((r) => picked.includes(r.id))
+    : available;
   const selectionKey = JSON.stringify(selected.map((r) => r.id));
   const invalidPeriod = !!view.from && !!view.to && view.from > view.to;
+  const selectionHeading = useRef(null);
+  const focusPicker = useRef(false);
+  useEffect(() => {
+    if (choosing && focusPicker.current && selectionHeading.current) {
+      selectionHeading.current.focus();
+      focusPicker.current = false;
+    }
+  }, [choosing, records]);
+  const printGeneration = useRef(0);
+  const printPage = useRef(null);
+  const printAction = useRef(null);
+  useEffect(() => {
+    const page = printPage.current;
+    const finish = () => {
+      page.dataset.printable = "false";
+    };
+    const shortcut = (event) => {
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "p" &&
+        !document.querySelector('[aria-modal="true"]')
+      ) {
+        event.preventDefault();
+        printAction.current?.click();
+      }
+    };
+    window.addEventListener("afterprint", finish);
+    window.addEventListener("keydown", shortcut);
+    return () => {
+      window.removeEventListener("afterprint", finish);
+      window.removeEventListener("keydown", shortcut);
+    };
+  }, []);
+
+  function printState(changes) {
+    return {
+      ...location.state,
+      reportPrint: { ...printView, person: id, ...changes },
+    };
+  }
+  function updatePrintView(changes) {
+    setPrintError("");
+    navigate(location.pathname + location.search, {
+      replace: true,
+      preventScrollReset: true,
+      state: printState(changes),
+    });
+  }
+  function changeFilters(change) {
+    setPrintError("");
+    const next = { ...view, ...change };
+    if (!records || (next.from && next.to && next.from > next.to)) {
+      setView(change);
+      return;
+    }
+    const visible = new Set(reportRecords(records, next).map((r) => r.id));
+    setView(
+      change,
+      printState({ picked: picked.filter((key) => visible.has(key)) }),
+    );
+  }
+  useEffect(() => {
+    const page = printPage.current;
+    return () => {
+      printGeneration.current += 1;
+      if (page) page.dataset.printable = "false";
+    };
+  }, [
+    selectionKey,
+    sourceRevision,
+    retry,
+    choosing,
+    view.from,
+    view.to,
+    view.activity,
+  ]);
   useEffect(() => {
     let active = true;
-    async function load() {
+    if (records && !error && !invalidPeriod) {
       const chosen = new Set(JSON.parse(selectionKey));
-      const automatic = (records || []).filter(
-        (r) => chosen.has(r.id) && r.attempt_id,
-      );
-      const result = {};
-      try {
-        for (let i = 0; i < automatic.length; i += 4) {
+      loadAttempts(
+        records.filter((r) => chosen.has(r.id)),
+        id,
+        () => active,
+        setProgress,
+      ).then(
+        (items) => {
           if (!active) return;
-          const batch = await Promise.all(
-            automatic.slice(i, i + 4).map(async (r) => {
-              const d = await questionnaires.detail(r.attempt_id);
-              if (
-                d.respondent_id !== id ||
-                d.status !== "scored" ||
-                !d.report?.scales
-              )
-                throw new Error(
-                  "Один із результатів недоступний. Оновіть звіт.",
-                );
-              return [r.attempt_id, d];
-            }),
-          );
-          for (const [key, d] of batch) result[key] = d;
-          if (active) setProgress(Math.min(i + 4, automatic.length));
-        }
-        if (active) {
-          setDetails({ key: selectionKey, items: result });
+          setDetails((old) => ({
+            key: selectionKey,
+            items: { ...old?.items, ...items },
+          }));
           setDetailError("");
           setGeneratedAt(new Date().toISOString());
-        }
-      } catch (e) {
-        if (active) setDetailError(e.message);
-      }
+        },
+        (err) => {
+          if (active) setDetailError(err.message);
+        },
+      );
     }
-    if (records && !error && !invalidPeriod) load();
     return () => {
       active = false;
     };
-  }, [records, selectionKey, retry, id, error, invalidPeriod]);
+  }, [records, selectionKey, id, error, invalidPeriod]);
   const ready =
     records &&
+    loadedRevision === sourceRevision &&
     details?.key === selectionKey &&
     !error &&
     !detailError &&
     !invalidPeriod;
+  const returnToSource = useReportSource(!!ready);
   function refresh() {
     setRecords(null);
     setDetails(null);
@@ -326,38 +477,113 @@ export default function RespondentReportPage({ onOpenResult }) {
     setProgress(0);
     setRetry((n) => n + 1);
   }
-  function print() {
+  async function print() {
+    if (!choosing || !ready || !selected.length || checkingPrint) return;
+    const generation = printGeneration.current;
+    const active = () => printGeneration.current === generation;
     setPrintError("");
+    setCheckingPrint(true);
     try {
+      const fresh = await loadRespondentResults(
+        (params) => testing.listResults({ ...params, for_report: true }),
+        id,
+        active,
+      );
+      if (!active()) return;
+      const ids = new Set(selected.map((r) => r.id));
+      const rows = fresh.filter((r) => ids.has(r.id));
+      const items = await loadAttempts(rows, id, active);
+      if (!active()) return;
+      if (
+        JSON.stringify(rows) !== JSON.stringify(selected) ||
+        Object.keys(items).some(
+          (key) =>
+            JSON.stringify(items[key]) !== JSON.stringify(details.items[key]),
+        )
+      ) {
+        setPrintError(
+          "Дані змінилися. Перевірте оновлений склад звіту перед друком.",
+        );
+        refresh();
+        return;
+      }
+    } catch (err) {
+      if (active()) {
+        setPrintError(err.message);
+        refresh();
+      }
+      return;
+    } finally {
+      setCheckingPrint(false);
+    }
+    try {
+      printPage.current.dataset.printable = "true";
       window.print();
     } catch {
+      if (printPage.current) printPage.current.dataset.printable = "false";
       setPrintError("Не вдалося відкрити друк. Спробуйте ще раз.");
     }
   }
+  function chooseForPrint() {
+    focusPicker.current = true;
+    updatePrintView({ choosing: true });
+  }
   return (
     <div
-      className={`page respondent-report ${showScales ? "with-scales" : ""}`}
+      className={`page respondent-report ${showScales || choosing ? "with-scales" : ""}`}
+      ref={printPage}
+      data-printable="false"
     >
       <div className="respondent-report-toolbar qt-no-print">
-        <Link className="btn ghost" to={`/respondents/${id}`}>
+        <Link
+          className="btn ghost"
+          to={safeReturn(location.state?.returnTo, `/respondents/${id}`)}
+          state={location.state?.returnState}
+        >
           <Icon name="arrow" size={15} />
           До досьє
         </Link>
-        <Link className="btn ghost" to={`/respondents/${id}/report/summary`}>
-          Зведений звіт респондента
-        </Link>
+        {summary && (
+          <Link
+            className="btn ghost"
+            to={`/respondents/${id}/report/summary`}
+            state={{
+              returnTo: location.pathname + location.search,
+              returnState: location.state,
+            }}
+          >
+            Зведений звіт респондента
+          </Link>
+        )}
+        {choosing && (
+          <button
+            className="btn ghost"
+            onClick={() => updatePrintView({ choosing: false })}
+          >
+            До перегляду
+          </button>
+        )}
         <button
           className="btn primary"
-          disabled={!ready || !selected.length}
-          onClick={print}
+          disabled={
+            choosing
+              ? !ready || !selected.length || checkingPrint
+              : !available.length || invalidPeriod
+          }
+          ref={printAction}
+          onClick={choosing ? print : chooseForPrint}
         >
           <Icon name="print" size={16} />
-          Друк / PDF
+          {choosing
+            ? checkingPrint
+              ? "Перевіряємо…"
+              : "Друк / PDF"
+            : "Підготувати до друку"}
         </button>
       </div>
       <header className="respondent-report-heading">
         <h1>Звіт за тестуванням</h1>
-        <h2>{person ? personLabel(person) : "Завантаження…"}</h2>
+        {person && <h2>{personLabel(person)}</h2>}
         {generatedAt && (
           <p className="report-print-meta">
             Сформовано {dateTime(generatedAt)}. Результати в межах доступу
@@ -373,20 +599,32 @@ export default function RespondentReportPage({ onOpenResult }) {
         </p>
       </header>
       <div className="filterbar respondent-report-filters qt-no-print">
-        <label className="field">
-          <span className="field-label">Від</span>
-          <DateField value={view.from} onChange={(from) => setView({ from })} />
-        </label>
-        <label className="field">
-          <span className="field-label">До</span>
-          <DateField value={view.to} onChange={(to) => setView({ to })} />
-        </label>
+        <div className="field">
+          <label className="field-label" htmlFor="test-report-from">
+            Від
+          </label>
+          <DateField
+            id="test-report-from"
+            value={view.from}
+            onChange={(from) => changeFilters({ from })}
+          />
+        </div>
+        <div className="field">
+          <label className="field-label" htmlFor="test-report-to">
+            До
+          </label>
+          <DateField
+            id="test-report-to"
+            value={view.to}
+            onChange={(to) => changeFilters({ to })}
+          />
+        </div>
         <label className="field">
           <span className="field-label">Напрям роботи</span>
           <select
             className="select"
             value={view.activity}
-            onChange={(e) => setView({ activity: e.target.value })}
+            onChange={(e) => changeFilters({ activity: e.target.value })}
           >
             <option value="">Усі напрями</option>
             {ACTIVITY_TYPES.map((a) => (
@@ -396,18 +634,93 @@ export default function RespondentReportPage({ onOpenResult }) {
             ))}
           </select>
         </label>
-        <label className="report-show-scales">
-          <input
-            type="checkbox"
-            checked={showScales}
-            onChange={(e) => setShowScales(e.target.checked)}
-          />
-          Показати шкали
-        </label>
+        {!choosing && (
+          <label className="report-show-scales">
+            <input
+              type="checkbox"
+              checked={showScales}
+              onChange={(e) =>
+                updatePrintView({ showScales: e.target.checked })
+              }
+            />
+            Показати шкали
+          </label>
+        )}
         <button className="btn ghost small" onClick={refresh}>
           Оновити
         </button>
       </div>
+      {choosing && records && !invalidPeriod && (
+        <section
+          className="qt-no-print report-pick"
+          aria-labelledby="report-pick-heading"
+        >
+          <div className="workspace-section-head">
+            <h2 id="report-pick-heading" ref={selectionHeading} tabIndex={-1}>
+              Результати для друку · {selected.length} із {available.length}
+            </h2>
+            {available.length > 1 && (
+              <button
+                className="btn ghost small"
+                onClick={() =>
+                  updatePrintView({
+                    picked:
+                      selected.length === available.length
+                        ? []
+                        : available.map((r) => r.id),
+                  })
+                }
+              >
+                {selected.length === available.length
+                  ? "Зняти всі"
+                  : "Вибрати всі"}
+              </button>
+            )}
+          </div>
+          <div className="report-choice-list">
+            {available.map((r, index) => {
+              const attempt = details?.items[r.attempt_id];
+              const source = sourceLabel(r, attempt);
+              const edition = r.questionnaire_version || attempt?.version;
+              const direction = ACTIVITY_TYPES.find(
+                (a) => a.value === r.activity_type,
+              )?.label;
+              return (
+                <label className="report-print-choice" key={r.id}>
+                  <input
+                    type="checkbox"
+                    checked={picked.includes(r.id)}
+                    onChange={(e) =>
+                      updatePrintView({
+                        picked: e.target.checked
+                          ? [...picked, r.id]
+                          : picked.filter((key) => key !== r.id),
+                      })
+                    }
+                  />
+                  <span>
+                    {r.methodic?.name || "Методика"}
+                    <small className="sub">
+                      {[
+                        fmtDate(r.test_date),
+                        direction,
+                        source,
+                        edition && "Редакція " + edition,
+                        "Запис " + (index + 1),
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </small>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        </section>
+      )}
+      <p className="report-print-instruction">
+        Щоб надрукувати звіт, оберіть результати у формі «Підготувати до друку».
+      </p>
       {invalidPeriod && (
         <p role="alert" className="ef-error">
           Початок періоду має передувати завершенню.
@@ -434,15 +747,19 @@ export default function RespondentReportPage({ onOpenResult }) {
       )}
       {ready && (
         <>
-          <p className="report-scope-note">
-            {selected.length} результатів ·{" "}
-            {new Set(selected.map((r) => r.methodic?.id)).size} методик.
-            Наведено окремі збережені результати за обраний період. Загальний
-            висновок ППВ оформлюється психологом у довідці.
-          </p>
+          {selected.length > 0 && (
+            <p className="report-scope-note">
+              Результатів у звіті — {selected.length}. Методик —{" "}
+              {new Set(selected.map((r) => r.methodic?.id)).size}. Наведено
+              окремі збережені результати за обраний період. Загальний висновок
+              ППВ оформлюється психологом у довідці.
+            </p>
+          )}
           {!selected.length && (
             <p role="status" className="workspace-empty">
-              За обраний період результатів немає.
+              {available.length
+                ? "Оберіть результати, які потрібно включити до звіту."
+                : "За обраний період результатів немає."}
             </p>
           )}
           {selected.map((r) => (
@@ -452,6 +769,7 @@ export default function RespondentReportPage({ onOpenResult }) {
               detail={details.items[r.attempt_id]}
               onOpenResult={onOpenResult}
               returnTo={location.pathname + location.search}
+              returnState={returnToSource(r.id)}
             />
           ))}
           <footer className="respondent-report-footer qt-no-print">

@@ -1,4 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { DraftStatus } from "../components/ProfessionalDraft.jsx";
+import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import {
   Link,
   useLocation,
@@ -39,6 +42,8 @@ const actions = {
   close: "Справу завершено",
   transfer: "Змінено відповідального",
   minutes: "Зареєстровано рішення комісії",
+  annual_review: "Перевірено попередній висновок",
+  outgoing_referral: "Оформлено направлення на позачерговий огляд",
   repeat_basis: "Зареєстровано підставу повторного звернення",
 };
 const decisions = {
@@ -51,6 +56,8 @@ const decisions = {
   close: "Завершити справу",
   transfer: "Передати чинному психологу",
   minutes: "Зареєструвати підписаний протокол комісії",
+  annual_review: "Перевірити попередній висновок",
+  outgoing_referral: "Оформити направлення на позачерговий огляд",
   repeat_basis: "Записати підставу повторної процедури",
 };
 const materials = {
@@ -72,6 +79,7 @@ const fileKinds = {
   questionnaire: "Анкета",
   examination: "Матеріали обстеження",
   interview: "Матеріали бесіди",
+  external_conclusion: "Попередній висновок іншого підрозділу",
   signed_final: "Підсумкова довідка Г.II",
   signed_stage: "Довідка другого етапу Г.III",
   protocol: "Підписаний протокол",
@@ -178,6 +186,7 @@ function CaseRegistrations() {
   const [items, load] = useState([]),
     [chosen, choose] = useState(null),
     [key, newKey] = useState(""),
+    [registeredNumber, setRegisteredNumber] = useState(""),
     [err, error] = useState(""),
     [busy, working] = useState(false);
   useEffect(() => {
@@ -194,17 +203,22 @@ function CaseRegistrations() {
       live = false;
     };
   }, []);
-  if (!items.length && !err) return null;
+  if (!items.length && !err && !registeredNumber) return null;
   return (
     <section className="care-card care-stack">
       <h2>Довідки до реєстрації</h2>
+      {registeredNumber && (
+        <p role="status">Довідку зареєстровано за № {registeredNumber}.</p>
+      )}
       {items.map((r) => (
         <button
           className="care-row"
           key={r.id}
+          disabled={busy}
           onClick={() => {
             choose(r);
             newKey(crypto.randomUUID());
+            setRegisteredNumber("");
             error("");
           }}
         >
@@ -218,14 +232,17 @@ function CaseRegistrations() {
           className="care-stack"
           onSubmit={async (e) => {
             e.preventDefault();
+            const fields = getValues(e.currentTarget);
             working(true);
+            error("");
             try {
               await selection.register(chosen.id, {
-                ...getValues(e.currentTarget),
+                ...fields,
                 request_id: key,
               });
               load((old) => old.filter((r) => r.id !== chosen.id));
               choose(null);
+              setRegisteredNumber(fields.number.trim());
             } catch (x) {
               error(x.message);
             } finally {
@@ -679,9 +696,62 @@ export function CaseDetail({ actions: openMaterial }) {
       live = false;
     };
   }, [id]);
+  const formRef = useRef(null);
+  const [draftFields, setDraftFields] = useState({});
+  const draftMode = mode === "referral" || mode === "action";
+  const personalDraft = useProfessionalDraft(
+    mode === "referral"
+      ? "case-referral"
+      : data?.review_only
+        ? "case-review"
+        : "case-action",
+    id,
+    data?.revision,
+    draftFields,
+    dirty && Object.keys(draftFields).length > 0,
+    draftMode && !!data?.can_write,
+  );
+  function captureDraft(form) {
+    mark(true);
+    if (!draftMode) return;
+    if (mode === "referral") setDraftFields(referral(form));
+    else {
+      const values = getValues(form);
+      const fields = Object.fromEntries(
+        [
+          "action",
+          "occurred",
+          "basis",
+          "recipient",
+          "review_note",
+          "signatories",
+        ]
+          .filter((name) => typeof values[name] === "string")
+          .map((name) => [name, values[name]]),
+      );
+      setDraftFields(fields);
+    }
+  }
+  function restoreDraft(fields) {
+    if (mode === "action") {
+      if (!allowed.includes(fields.action)) {
+        error("Дія у чернетці більше недоступна для цієї справи.");
+        return false;
+      }
+      flushSync(() => setAct(fields.action));
+    }
+    for (const [name, value] of Object.entries(fields)) {
+      const input = formRef.current?.elements.namedItem(name);
+      if (!input || name === "action") continue;
+      if (input.type === "checkbox") input.checked = !!value;
+      else input.value = value ?? "";
+    }
+    captureDraft(formRef.current);
+  }
   const journal = location.state?.journal;
   function edit(m) {
     setMode(m);
+    setDraftFields({});
     setConflict(null);
     setKey(crypto.randomUUID());
     setAct("");
@@ -729,6 +799,14 @@ export function CaseDetail({ actions: openMaterial }) {
           issued: d.issued,
           recipient: d.recipient || "",
           registrar_id: d.registrar_id || null,
+          ...(fk === "external_conclusion" && {
+            origin_unit: d.origin_unit,
+            issued_by: d.issued_by,
+            examined_activity: d.examined_activity,
+          }),
+          ...(d.source_certificate_id && {
+            source_certificate_id: d.source_certificate_id,
+          }),
           scan: await encodeScan(d.scan),
         });
       else
@@ -736,7 +814,18 @@ export function CaseDetail({ actions: openMaterial }) {
           ...cmd,
           action: act,
           occurred: d.occurred,
-          basis: d.basis,
+          basis: d.basis || "",
+          ...(act === "annual_review" && {
+            review_note: d.review_note,
+            review_outcome: d.review_outcome,
+            checked_version: data.annual.version,
+          }),
+          ...(act === "stage" &&
+            data.stage === 1 && {
+              documents_checked: !!d.documents_checked,
+              activity_checked: !!d.activity_checked,
+            }),
+          ...(act === "outgoing_referral" && { recipient: d.recipient }),
           signatories:
             act === "minutes"
               ? d.signatories
@@ -756,7 +845,11 @@ export function CaseDetail({ actions: openMaterial }) {
       if (x.status === 409) {
         try {
           const current = await selection.read(id);
-          if (current.revision !== data.revision) setConflict(current);
+          if (
+            current.revision !== data.revision ||
+            current.annual?.version !== data.annual?.version
+          )
+            setConflict(current);
         } catch (readError) {
           error(readError.message);
         }
@@ -780,19 +873,43 @@ export function CaseDetail({ actions: openMaterial }) {
       </div>
     );
   const editable = data.can_write && ["open", "paused"].includes(data.state);
-  const allowed =
+  const endParticipation =
+    data.consent.decision === "consent" ? "withdraw" : "refuse";
+  let allowed =
     data.state === "paused"
-      ? ["resume", "withdraw"]
+      ? ["resume", endParticipation]
       : [
           "consent",
-          data.consent.decision === "consent" ? "withdraw" : "refuse",
+          endParticipation,
           "pause",
+          "outgoing_referral",
           data.stage < 5 ? "stage" : "close",
         ];
   if (data.can_transfer) {
     allowed.push("transfer", "minutes");
-    if (data.previous_id) allowed.push("repeat_basis");
   }
+  if (data.can_review || data.can_transfer) {
+    if (data.annual?.has_current) allowed.push("annual_review");
+    if (data.previous_id || data.annual?.review_outcome === "allow")
+      allowed.push("repeat_basis");
+  }
+  if (data.annual?.blocked)
+    allowed = allowed.filter(
+      (key) =>
+        [
+          "refuse",
+          "withdraw",
+          "pause",
+          "transfer",
+          "annual_review",
+          "repeat_basis",
+        ].includes(key) &&
+        (key !== "repeat_basis" || data.annual.review_outcome === "allow"),
+    );
+  if (data.review_only)
+    allowed = allowed.filter((key) =>
+      ["annual_review", "repeat_basis"].includes(key),
+    );
   const docKinds = {
     minutes: ["protocol", "other"],
     repeat_basis: ["protocol", "other"],
@@ -805,9 +922,18 @@ export function CaseDetail({ actions: openMaterial }) {
   const book = journal?.startsWith("/selection?")
     ? journal
     : "/selection?respondent=" + data.respondent_id;
-  const reportOrigin = location.state?.fromReport
-    ? safeReturn(location.state.returnTo, null)
-    : null;
+  const origin = safeReturn(location.state?.returnTo, null);
+  const caseOrigin = {
+    returnTo: location.pathname + location.search,
+    returnState: location.state,
+  };
+  function backLabel() {
+    if (!origin) return "До журналу справ";
+    if (location.state?.fromReport) return "До звіту";
+    if (origin.startsWith("/respondents/")) return "До картки респондента";
+    if (origin.startsWith("/selection/")) return "До справи";
+    return "Повернутися";
+  }
   const typed = {
     interview: openMaterial?.onOpenInterview,
     result: openMaterial?.onOpenResult,
@@ -817,8 +943,13 @@ export function CaseDetail({ actions: openMaterial }) {
   };
   return (
     <div className="page selection-page selection-detail">
-      <Link className="selection-back" to={reportOrigin || book}>
-        <Icon name="chevron" size={15} /> {reportOrigin ? "До звіту" : "До журналу справ"}
+      <Link
+        className="selection-back"
+        to={origin || book}
+        state={origin ? location.state?.returnState : undefined}
+      >
+        <Icon name="chevron" size={15} />{" "}
+        {backLabel()}
       </Link>
       <Header title={"Справа " + number(data)}>
         <Link
@@ -851,26 +982,48 @@ export function CaseDetail({ actions: openMaterial }) {
             {data.referral.source && <dd>{data.referral.source}</dd>}
             {data.referral.description && <dd>{data.referral.description}</dd>}
           </div>
-          <div>
-            <dt>Участь</dt>
-            <dd>
-              {data.consent.decision
-                ? actions[data.consent.decision]
-                : "Волевиявлення ще не зареєстровано"}
-            </dd>
-          </div>
+          {!data.review_only && (
+            <div>
+              <dt>Участь</dt>
+              <dd>
+                {data.consent.decision
+                  ? actions[data.consent.decision]
+                  : "Волевиявлення ще не зареєстровано"}
+              </dd>
+            </div>
+          )}
         </dl>
-        {data.previous_id && (
-          <Link to={"/selection/" + data.previous_id}>Попередня справа</Link>
+        {data.annual?.has_current && (
+          <div className="feedback info" role="status">
+            <strong>
+              Попередній висновок ППВ від {fmtDate(data.annual.latest)}
+            </strong>
+            <p>
+              {data.annual.blocked
+                ? data.annual.review_outcome === "allow"
+                  ? "Долучіть підписану підставу повторної процедури."
+                  : data.annual.review_outcome === "stop"
+                    ? "За рішенням керівника повторну процедуру зупинено."
+                    : "Перед продовженням потрібна перевірка уповноваженого керівника."
+                : "Підставу повторної процедури зареєстровано."}
+            </p>
+          </div>
         )}
-        {editable && !mode && (
+        {data.previous_id && (
+          <Link to={"/selection/" + data.previous_id} state={caseOrigin}>
+            Попередня справа
+          </Link>
+        )}
+        {editable && !mode && allowed.length > 0 && (
           <div className="care-actions">
             <button className="btn primary" onClick={() => edit("action")}>
               Внести запис
             </button>
-            <button className="btn ghost" onClick={() => edit("referral")}>
-              Уточнити направлення
-            </button>
+            {!data.review_only && (
+              <button className="btn ghost" onClick={() => edit("referral")}>
+                Уточнити направлення
+              </button>
+            )}
           </div>
         )}
       </section>
@@ -878,7 +1031,8 @@ export function CaseDetail({ actions: openMaterial }) {
         <form
           className="care-card care-stack"
           onSubmit={submit}
-          onChange={() => mark(true)}
+          ref={formRef}
+          onChange={(e) => captureDraft(e.currentTarget)}
         >
           <h2>
             {
@@ -891,6 +1045,9 @@ export function CaseDetail({ actions: openMaterial }) {
               }[mode]
             }
           </h2>
+          {draftMode && (
+            <DraftStatus draft={personalDraft} restore={restoreDraft} />
+          )}
           {mode === "referral" && <ReferralFields data={data.referral} />}
           {mode === "action" && (
             <>
@@ -898,6 +1055,7 @@ export function CaseDetail({ actions: openMaterial }) {
                 Дія
                 <select
                   aria-label="Дія"
+                  name="action"
                   className="select"
                   required
                   value={act}
@@ -924,6 +1082,57 @@ export function CaseDetail({ actions: openMaterial }) {
                   defaultValue={todayLocal()}
                 />
               </label>
+              {act === "annual_review" && (
+                <>
+                  <label>
+                    Рішення
+                    <select
+                      name="review_outcome"
+                      className="select"
+                      required
+                      defaultValue=""
+                    >
+                      <option value="">Оберіть рішення</option>
+                      <option value="allow">
+                        Дозволити документований повтор
+                      </option>
+                      <option value="stop">Зупинити повторну процедуру</option>
+                    </select>
+                  </label>
+                  <label>
+                    Примітка до перевірки
+                    <input
+                      className="input"
+                      name="review_note"
+                      maxLength={100}
+                    />
+                  </label>
+                </>
+              )}
+              {act === "outgoing_referral" && (
+                <label>
+                  Куди або кому направлено
+                  <input
+                    className="input"
+                    name="recipient"
+                    maxLength={200}
+                    required
+                  />
+                </label>
+              )}
+              {act === "stage" && data.stage === 1 && (
+                <fieldset>
+                  <legend>Допуск до етапу II</legend>
+                  <label className="care-check">
+                    <input type="checkbox" name="documents_checked" required />
+                    Комплект документів перевірено
+                  </label>
+                  <label className="care-check">
+                    <input type="checkbox" name="activity_checked" required />
+                    Попередній ППВ за видом діяльності перевірено
+                  </label>
+                </fieldset>
+              )}
               {docKinds[act] && (
                 <label>
                   Документ у справі
@@ -983,21 +1192,24 @@ export function CaseDetail({ actions: openMaterial }) {
                   </select>
                 </label>
               )}
-              <label>
-                Підстава
-                <input
-                  className="input"
-                  name="basis"
-                  maxLength={200}
-                  required={[
-                    "stage",
-                    "pause",
-                    "transfer",
-                    "minutes",
-                    "repeat_basis",
-                  ].includes(act)}
-                />
-              </label>
+              {act !== "annual_review" && (
+                <label>
+                  Підстава
+                  <input
+                    className="input"
+                    name="basis"
+                    maxLength={200}
+                    required={[
+                      "stage",
+                      "pause",
+                      "transfer",
+                      "minutes",
+                      "repeat_basis",
+                      "outgoing_referral",
+                    ].includes(act)}
+                  />
+                </label>
+              )}
             </>
           )}
           {mode === "move" && (
@@ -1062,7 +1274,17 @@ export function CaseDetail({ actions: openMaterial }) {
                         key={value}
                         value={value}
                         disabled={
-                          isRegisteredForm(value) && !data.registrars.length
+                          (isRegisteredForm(value) &&
+                            !data.registrars.length) ||
+                          (data.annual?.blocked &&
+                            ![
+                              "external_conclusion",
+                              "protocol",
+                              "consent",
+                              "representative",
+                              "referral",
+                              "other",
+                            ].includes(value))
                         }
                       >
                         {label}
@@ -1076,6 +1298,55 @@ export function CaseDetail({ actions: openMaterial }) {
                     </span>
                   )}
                 </label>
+                {isRegisteredForm(fk) &&
+                  data.materials.some((m) => m.kind === "certificate") && (
+                    <label>
+                      Пов’язаний висновок ППВ
+                      <select
+                        className="select"
+                        name="source_certificate_id"
+                        defaultValue=""
+                      >
+                        <option value="">Не встановлено</option>
+                        {data.materials
+                          .filter((m) => m.kind === "certificate")
+                          .map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {materialName(m)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
+                {fk === "external_conclusion" && (
+                  <>
+                    <label>
+                      Підрозділ, що видав висновок
+                      <input
+                        className="input"
+                        name="origin_unit"
+                        required
+                        maxLength={200}
+                      />
+                    </label>
+                    <label>
+                      Вид діяльності у висновку
+                      <input
+                        className="input"
+                        name="examined_activity"
+                        maxLength={200}
+                      />
+                    </label>
+                    <label>
+                      Хто видав, якщо вказано
+                      <input
+                        className="input"
+                        name="issued_by"
+                        maxLength={200}
+                      />
+                    </label>
+                  </>
+                )}
                 <label>
                   Назва
                   <input
@@ -1192,7 +1463,9 @@ export function CaseDetail({ actions: openMaterial }) {
           </div>
         </form>
       )}
-      <UnsavedNavigationGuard when={dirty && !busy} />
+      <UnsavedNavigationGuard
+        when={dirty && !busy && (mode !== "referral" || !personalDraft.saved)}
+      />
       {!mode && err && <p role="alert">{err}</p>}
       {notice && <p role="status">{notice}</p>}
       <section className="care-card case-inventory">
@@ -1211,6 +1484,11 @@ export function CaseDetail({ actions: openMaterial }) {
             {formTitle(x)} · {fmtDate(x.issued)} · {x.pages} стор.{" "}
             {x.number && " · № " + x.number}
             {x.awaiting && " · Передано на реєстрацію"}
+            {x.origin_unit &&
+              " · " +
+                [x.origin_unit, x.examined_activity, x.issued_by]
+                  .filter(Boolean)
+                  .join(" · ")}
           </button>
         ))}
         {data.materials.map((x) => (
@@ -1221,11 +1499,11 @@ export function CaseDetail({ actions: openMaterial }) {
                 onClick={() =>
                   x.kind === "assessment"
                     ? navigate("/assessments/" + x.id, {
-                        state: { returnTo: "/selection/" + id },
+                        state: caseOrigin,
                       })
                     : x.kind === "attempt"
                       ? navigate("/questionnaires/" + x.id, {
-                          state: { returnTo: "/selection/" + id },
+                          state: caseOrigin,
                         })
                       : typed[x.kind](x.id)
                 }
@@ -1237,37 +1515,43 @@ export function CaseDetail({ actions: openMaterial }) {
             )}
           </div>
         ))}
-        <div className="case-inventory-actions">
-          {editable && !mode && (
-            <div className="care-actions">
-              <button className="btn ghost" onClick={() => edit("file")}>
-                Долучити скан
-              </button>
-              {data.can_transfer && !!data.materials.length && (
-                <button className="btn ghost" onClick={() => edit("move")}>
-                  Перенести матеріал
+        {!data.review_only && (
+          <div className="case-inventory-actions">
+            {editable && !mode && (
+              <div className="care-actions">
+                <button className="btn ghost" onClick={() => edit("file")}>
+                  Долучити скан
                 </button>
-              )}
-              <button className="btn ghost" onClick={() => edit("link")}>
-                Обрати матеріал з Oscar
+                {data.can_transfer && !!data.materials.length && (
+                  <button className="btn ghost" onClick={() => edit("move")}>
+                    Перенести матеріал
+                  </button>
+                )}
+                <button
+                  className="btn ghost"
+                  disabled={data.annual?.blocked}
+                  onClick={() => edit("link")}
+                >
+                  Обрати матеріал з Oscar
+                </button>
+              </div>
+            )}
+            <div className="care-actions">
+              <button
+                className="btn ghost"
+                onClick={() => download(selection.form(id, "I"))}
+              >
+                Бланк згоди Г.I
+              </button>
+              <button
+                className="btn ghost"
+                onClick={() => download(selection.form(id, "IV"))}
+              >
+                Проєкт протоколу Г.IV
               </button>
             </div>
-          )}
-          <div className="care-actions">
-            <button
-              className="btn ghost"
-              onClick={() => download(selection.form(id, "I"))}
-            >
-              Бланк згоди Г.I
-            </button>
-            <button
-              className="btn ghost"
-              onClick={() => download(selection.form(id, "IV"))}
-            >
-              Проєкт протоколу Г.IV
-            </button>
           </div>
-        </div>
+        )}
       </section>
       <details className="care-card case-history">
         <summary>Історія справи</summary>
@@ -1277,6 +1561,11 @@ export function CaseDetail({ actions: openMaterial }) {
           .map((e) => (
             <p key={e.revision}>
               {fmtDate(e.occurred)} · {actions[e.action]} · {e.author}
+              {e.review_outcome &&
+                (e.review_outcome === "allow"
+                  ? " · Дозволено"
+                  : " · Зупинено")}{" "}
+              {e.review_note} {e.recipient}
               {e.basis && " · " + e.basis}
               {e.signatories?.length > 0 && " · " + e.signatories.join(", ")}
             </p>

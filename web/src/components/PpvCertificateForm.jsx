@@ -1,7 +1,9 @@
+import { certificateLabel, interviewLabel, includeLinked } from "../lib/clinical-document-options.js";
+import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi, events as eventsApi } from "../api/index.js";
-import { PPV_VERDICTS, SERVICE_ACTIVITIES } from "../data.js";
+import { SERVICE_ACTIVITIES } from "../data.js";
 import { fmtDate } from "../lib/people.js";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import HistoryLog from "./HistoryLog.jsx";
@@ -23,11 +25,9 @@ function todayIso() {
   return d.toISOString().slice(0, 10);
 }
 
-function verdictLabel(value) {
-  return PPV_VERDICTS.find((v) => v.value === value)?.label || value;
-}
-
-export default function PpvCertificateForm({
+function PpvCertificateFormFields({
+  changeRespondent,
+  focusRespondent,
   certificateId,
   initialRespondentId,
   initialEventId,
@@ -70,6 +70,7 @@ export default function PpvCertificateForm({
   const [previousCertificateId, setPreviousCertificateId] = useState("");
   const [commissionDecision, setCommissionDecision] = useState("");
   const [owner, setOwner] = useState(null);
+  const [storedLinks, setStoredLinks] = useState({});
 
   const canEdit =
     isNew || currentUser?.role === "admin" || owner?.id === currentUser?.id;
@@ -143,6 +144,7 @@ export default function PpvCertificateForm({
         .getCertificate(certificateId)
         .then((c) => {
           setOwner(c.psychologist || null);
+          setStoredLinks({ interview: c.interview, previous: c.previous_certificate });
           setRespondentId(c.respondent?.id || "");
           setEventId(c.event_id || "");
           setInterviewId(c.interview_id || "");
@@ -215,15 +217,10 @@ export default function PpvCertificateForm({
       commission_decision: commissionDecision.trim() || null,
     };
     try {
-      if (isNew) {
-        await testingApi.createCertificate({
-          respondent_id: respondentId,
-          ...shared,
-        });
-      } else {
-        await testingApi.updateCertificate(certificateId, shared);
-      }
-      onSaved?.();
+      const saved = isNew
+        ? await testingApi.createCertificate({ respondent_id: respondentId, ...shared })
+        : await testingApi.updateCertificate(certificateId, shared);
+      onSaved?.({ tab: "certificates", id: saved?.id });
       onClose();
     } catch (err) {
       setError(err.message);
@@ -258,7 +255,7 @@ export default function PpvCertificateForm({
                 : "Довідка про результати ППВ"}
             </span>
             {!isNew && (
-              <span className="ef-head-id">{certificateId?.slice(0, 8)}</span>
+              <span className="ef-head-id">{certificateId?.slice(-8)}</span>
             )}
           </div>
           <div className="ef-head-right">
@@ -306,6 +303,11 @@ export default function PpvCertificateForm({
                 <RespondentPicker
                   value={respondentId}
                   onChange={setRespondentId}
+                  focusOnMount={focusRespondent}
+                  onClear={() => changeRespondent(
+                    eventId || interviewId || basisAndPurpose || psychologicalPortrait || contraindications || verdict ||
+                    recommendedActivity || legalReference || recommendations || isRepeat || previousCertificateId || commissionDecision || certificateDate !== todayIso()
+                  )}
                   disabled={!isNew}
                 />
               </div>
@@ -356,9 +358,9 @@ export default function PpvCertificateForm({
                       onChange={(e) => setInterviewId(e.target.value)}
                     >
                       <option value="">— Не прив'язано —</option>
-                      {respondentInterviews.map((iv) => (
+                      {includeLinked(respondentInterviews, storedLinks.interview).map((iv) => (
                         <option key={iv.id} value={iv.id}>
-                          {fmtDate(iv.interview_date)}
+                          {interviewLabel(iv)}
                         </option>
                       ))}
                     </select>
@@ -576,15 +578,11 @@ export default function PpvCertificateForm({
                         }
                       >
                         <option value="">— Оберіть довідку —</option>
-                        {respondentCertificates
+                        {includeLinked(respondentCertificates, storedLinks.previous)
                           .filter((c) => c.id !== certificateId)
                           .map((c) => (
                             <option key={c.id} value={c.id}>
-                              {fmtDate(c.certificate_date)} ·{" "}
-                              {verdictLabel(c.verdict)}
-                              {c.recommended_activity
-                                ? ` · ${c.recommended_activity}`
-                                : ""}
+                              {certificateLabel(c)}
                             </option>
                           ))}
                       </select>
@@ -667,4 +665,8 @@ export default function PpvCertificateForm({
       )}
     </>
   );
+}
+
+export default function PpvCertificateForm(props) {
+  return <RespondentDocumentDraft form={PpvCertificateFormFields} {...props} />;
 }

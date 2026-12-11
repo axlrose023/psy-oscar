@@ -17,16 +17,18 @@ class TaskGateway:
         await self.session.flush()
         return task
 
-    async def get_by_id(self, task_id: UUID) -> Task | None:
+    async def get_by_id(self, task_id: UUID, *, lock: bool = False) -> Task | None:
         stmt = (
             select(Task)
             .options(
                 joinedload(Task.created_by),
                 joinedload(Task.assignees).joinedload(TaskAssignee.user),
-                joinedload(Task.subtasks),
+                joinedload(Task.subtasks).joinedload(Task.assignees),
             )
             .where(Task.id == task_id)
         )
+        if lock:
+            stmt = stmt.with_for_update(of=Task)
         result = await self.session.execute(stmt)
         return result.unique().scalar_one_or_none()
 
@@ -43,9 +45,8 @@ class TaskGateway:
                 joinedload(Task.assignees).joinedload(TaskAssignee.user),
                 joinedload(Task.subtasks),
             )
-            .where(Task.parent_task_id.is_(None))
             .filter(*filters)
-            .order_by(Task.created_at.desc())
+            .order_by(Task.created_at.desc(), Task.id.desc())
             .offset(offset)
             .limit(limit)
         )
@@ -72,7 +73,7 @@ class TaskGateway:
                 Task.parent_task_id.is_(None),
                 *extra_filters,
             ))
-            .order_by(Task.created_at.desc())
+            .order_by(Task.created_at.desc(), Task.id.desc())
             .offset(offset)
             .limit(limit)
         )
@@ -99,7 +100,7 @@ class TaskGateway:
         stmt = (
             select(func.count())
             .select_from(Task)
-            .where(Task.parent_task_id.is_(None), *filters)
+            .where(*filters)
         )
         result = await self.session.execute(stmt)
         return result.scalar()

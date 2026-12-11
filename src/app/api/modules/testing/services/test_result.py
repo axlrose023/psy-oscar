@@ -11,6 +11,10 @@ from sqlalchemy.exc import IntegrityError
 from app.api.common.scans import decode_scan
 from app.api.common.utils import build_filters
 from app.api.modules.selection.integrity import protect_inventory
+from app.api.modules.testing.interactive.models import (
+    QuestionnaireAttempt,
+    QuestionnaireVersion,
+)
 from app.api.modules.testing.interactive.service import (
     QuestionnaireService,
     result_visibility,
@@ -22,6 +26,11 @@ from app.api.modules.testing.schema import (
     TestResultsPaginationParams,
     TestResultsPaginationResponse,
     UpdateTestResultRequest,
+)
+from app.api.modules.testing.services.report_access import (
+    person_scopes,
+    report_access,
+    report_result_filter,
 )
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
@@ -148,18 +157,40 @@ class TestResultService(TestingManager):
         if filter_data.pop("mine", False):
             filter_data["psychologist_id"] = current_user.id
 
+        report = filter_data.pop("for_report", False)
         filters = [
             *build_filters(TestResult, filter_data),
             result_visibility(current_user),
         ]
 
+        if report:
+            if not params.respondent_id:
+                raise HTTPException(422, "Оберіть картку респондента")
+            db = self.uow.session
+            scopes = await person_scopes(db, current_user, params.respondent_id)
+            rights = await report_access(db, current_user, params.respondent_id, scopes)
+            if not rights["can_view_testing_report"]:
+                raise HTTPException(403, "Звіт за тестуванням недоступний")
+            filters.append(report_result_filter(current_user, scopes))
         results = await self.uow.test_results.get_all(
             limit=params.page_size, offset=params.offset, filters=filters
         )
         total = await self.uow.test_results.get_total_count(filters)
-        return TestResultsPaginationResponse(
+        page = TestResultsPaginationResponse(
             total=total, items=results, page=params.page, page_size=params.page_size
         )
+        if report:
+            attempts = {item.attempt_id: item for item in page.items if item.attempt_id}
+            if attempts:
+                labels = await self.uow.session.execute(
+                    select(QuestionnaireAttempt.id, QuestionnaireAttempt.source_mode, QuestionnaireVersion.version)
+                    .join(QuestionnaireVersion, QuestionnaireVersion.id == QuestionnaireAttempt.version_id)
+                    .where(QuestionnaireAttempt.id.in_(attempts))
+                )
+                for attempt_id, mode, version in labels:
+                    attempts[attempt_id].source_mode = mode or "electronic"
+                    attempts[attempt_id].questionnaire_version = version
+        return page
 
     async def get_test_result(
         self, test_result_id: UUID, current_user: User
@@ -189,7 +220,9 @@ class TestResultService(TestingManager):
             await self._get_methodic_or_404(data["methodic_id"])
         await protect_inventory(self.uow.session, "result", test_result, data)
         if "event_id" in data and data["event_id"] != test_result.event_id:
-            await self._ensure_event_respondent(data["event_id"], test_result.respondent_id)
+            await self._ensure_event_respondent(
+                data["event_id"], test_result.respondent_id
+            )
         description = self._describe_changes(test_result, data, _FIELD_LABELS)
         for key, value in data.items():
             setattr(test_result, key, value)

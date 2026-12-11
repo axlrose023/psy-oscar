@@ -28,6 +28,8 @@ class UserResponse(BaseModel):
     phone: str | None = None
     military_rank: str | None = None
     personnel_category: PersonnelCategory | None = None
+    category_revision: int = 0
+    family_relation: str | None = None
     email: str | None = None
     position: str | None = None
     pz_direction: str | None = None
@@ -45,6 +47,7 @@ class RespondentDirectoryOptions(BaseModel):
 
 
 class StaffAccessStatus(BaseModel):
+    can_view_workload: bool = False
     id: UUID
     last_activity_at: datetime.datetime | None
     suspended_at: datetime.datetime | None
@@ -193,6 +196,11 @@ class UserDocumentUpdate(BaseModel):
 
 
 class UserDetailResponse(UserResponse):
+    workspace_processes: bool = False
+    extended_categories_enabled: bool = False
+    calendar_registrar: bool = False
+    can_manage_staff: bool = False
+    can_edit_rating: bool = False
     photo: str | None = None
     email: str | None = None
     position: str | None = None
@@ -216,7 +224,18 @@ class UserDetailResponse(UserResponse):
 # --- Profile update ---
 
 
+class CategoryChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    request_id: UUID
+    revision: int = Field(ge=0)
+    effective: datetime.date
+    basis: str = Field(min_length=1, max_length=300)
+    first_contract: bool = False
+
+
 class UpdateUserProfileRequest(BaseModel):
+    category_fact: CategoryChange | None = None
+    family_relation: str | None = Field(None, max_length=200)
     tax_number: str | None = Field(None, max_length=10)
     last_name: str | None = Field(None, max_length=30)
     first_name: str | None = Field(None, max_length=20)
@@ -283,6 +302,7 @@ class UsersPaginationResponse(Pagination[UserResponse]):
 
 
 class UsersPaginationParams(PaginationParams):
+    managed_staff: bool = False
     id: UUID | None = None
     username: str | None = None
     username__search: str | None = None
@@ -357,6 +377,8 @@ class AssignmentUserResponse(BaseModel):
 
 
 class CreateAssignmentRequest(BaseModel):
+    request_id: UUID | None = None
+    expected: dict[UUID, int] | None = None
     respondent_id: UUID
     psychologist_id: UUID
     start_date: datetime.date
@@ -368,6 +390,7 @@ class CreateAssignmentRequest(BaseModel):
 
 
 class UpdateAssignmentRequest(BaseModel):
+    expected_revision: int | None = Field(None, ge=0)
     end_date: datetime.date | None = None
     scopes: list[AssignmentScope] | None = Field(None, min_length=1)
     reason: str | None = Field(None, max_length=1000)
@@ -377,6 +400,7 @@ class UpdateAssignmentRequest(BaseModel):
 
 
 class AssignmentResponse(BaseModel):
+    revision: int = 0
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -390,3 +414,12 @@ class AssignmentResponse(BaseModel):
     is_active: bool
     created_at: datetime.datetime
     updated_at: datetime.datetime
+
+
+class DeletionProtocol(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    number: str = Field(min_length=1, max_length=100)
+    signed_on: datetime.date
+    commission: str = Field(min_length=1, max_length=2000)
+    scan: str = Field(min_length=1, max_length=14_000_000)

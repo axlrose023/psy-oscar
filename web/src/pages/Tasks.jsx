@@ -1,37 +1,39 @@
-import { calendarDate } from "../lib/dates.js";
+import { kyivDateTime } from "../lib/dates.js";
+import {
+  kyivCalendarDay,
+  formatPlanningDate,
+} from "../lib/planning-calendar.js";
+import TaskRevisionDialog from "../components/TaskRevisionDialog.jsx";
+import { initials, personLabel } from "../lib/people.js";
 import { useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { tasks as tasksApi } from "../api/index.js";
 import { TASK_PRIORITIES, TASK_STATUSES } from "../data.js";
 
-const KANBAN_COLS = [
-  { id: "created", label: "Створено", color: "#6B6B5C" },
-  { id: "assigned", label: "Призначено", color: "#8B6A2A" },
-  { id: "in_progress", label: "Виконується", color: "#1D4ED8" },
-  { id: "under_review", label: "На перевірці", color: "#7C3AED" },
-  { id: "revision_requested", label: "Потребує правок", color: "#B91C1C" },
-  { id: "completed", label: "Виконано", color: "#15803D" },
-];
+const KANBAN_COLS = TASK_STATUSES.map(({ value: id, label, color }) => ({
+  id,
+  label,
+  color,
+}));
 
-function isoToday() {
-  return calendarDate();
-}
 function fmtDate(iso) {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;
+  return iso ? formatPlanningDate(kyivDateTime(iso).slice(0, 10)) : "—";
 }
 function fmtDateShort(iso) {
-  if (!iso) return "—";
-  const d = new Date(iso);
-  return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}`;
+  return fmtDate(iso).slice(0, 5);
 }
 function relDay(iso) {
   if (!iso) return "";
-  const diff = Math.round((new Date(iso) - new Date(isoToday())) / 86400000);
+  const day = kyivDateTime(iso).slice(0, 10);
+  const diff = (Date.parse(day) - Date.parse(kyivCalendarDay())) / 86400000;
   if (diff === 0) return " · сьогодні";
   if (diff === 1) return " · завтра";
   if (diff === -1) return " · вчора";
-  return diff > 0 ? ` · +${diff} дн.` : ` · ${diff} дн.`;
+  return diff > 0 ? ` · через ${diff} дн.` : ` · ${-diff} дн. тому`;
+}
+
+function topLevelRows(tasks) {
+  const ids = new Set(tasks.map((task) => task.id));
+  return tasks.filter((task) => !ids.has(task.parent_task_id));
 }
 function isOverdue(task) {
   return !!(
@@ -40,11 +42,6 @@ function isOverdue(task) {
     new Date(task.deadline) < new Date()
   );
 }
-function initials(username) {
-  if (!username) return "??";
-  return username.slice(-2).toUpperCase();
-}
-
 const LIST_PAGE_SIZE = 15;
 
 function isTaskAssignee(task, currentUser) {
@@ -55,8 +52,8 @@ function isTaskAssignee(task, currentUser) {
   );
 }
 
-function canDropTask(task, colId, isAdmin, currentUser) {
-  if (!task || task.status === colId) return false;
+function canDropTask(task, colId, currentUser) {
+  if (!task || task.parent_task_id || task.status === colId) return false;
   const isAssignee = isTaskAssignee(task, currentUser);
   if (colId === "assigned")
     return isAssignee && ["in_progress", "under_review"].includes(task.status);
@@ -68,14 +65,15 @@ function canDropTask(task, colId, isAdmin, currentUser) {
   if (colId === "under_review")
     return (
       (isAssignee && task.status === "in_progress") ||
-      (isAdmin && task.status === "revision_requested")
+      (task.can_review && task.status === "revision_requested")
     );
   if (colId === "completed")
     return (
-      isAdmin && ["under_review", "revision_requested"].includes(task.status)
+      task.can_review &&
+      ["under_review", "revision_requested"].includes(task.status)
     );
   if (colId === "revision_requested")
-    return isAdmin && task.status === "under_review";
+    return task.can_review && task.status === "under_review";
   return false;
 }
 
@@ -86,7 +84,9 @@ export default function TasksPage({
   onNewTask,
 }) {
   const [view, setView] = useState(
-    () => localStorage.getItem("tasks_view") || "kanban",
+    () =>
+      localStorage.getItem("tasks_view") ||
+      (window.matchMedia?.("(max-width: 700px)").matches ? "list" : "kanban"),
   );
   const [filter, setFilter] = useState("all");
   const [taskList, setTaskList] = useState(null);
@@ -94,14 +94,15 @@ export default function TasksPage({
   const [dragging, setDragging] = useState(null);
   const [listPage, setListPage] = useState(1);
   const [revisionModal, setRevisionModal] = useState(null); // { taskId }
-  const [revisionText, setRevisionText] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [pendingId, setPendingId] = useState(null);
   const request = useRef({ generation: 0 });
 
   const loadTasks = useCallback(async () => {
     const pending = request.current;
     const generation = ++pending.generation;
     setLoadError(false);
-    const params = { page_size: 100 };
+    const params = { page_size: 100, include_subtasks: true };
     try {
       const first = await tasksApi.list({ ...params, page: 1 });
       const items = new Map(first.items.map((task) => [task.id, task]));
@@ -138,34 +139,22 @@ export default function TasksPage({
       (task.assignees || []).some((a) => a.user?.id === currentUser?.id),
     [currentUser?.id],
   );
-  const rootTasks = useMemo(
-    () => allTasks.filter((t) => !t.parent_task_id),
-    [allTasks],
+  const groups = useMemo(
+    () => ({
+      all: topLevelRows(allTasks),
+      active: topLevelRows(allTasks.filter((t) => t.status !== "completed")),
+      mine: topLevelRows(allTasks.filter(isMine)),
+      overdue: topLevelRows(allTasks.filter(isOverdue)),
+    }),
+    [allTasks, isMine],
   );
-
   const quickFilters = [
-    { id: "all", label: "Усі", count: rootTasks.length },
-    {
-      id: "active",
-      label: "Активні",
-      count: rootTasks.filter((t) => t.status !== "completed").length,
-    },
-    { id: "mine", label: "Мої", count: rootTasks.filter(isMine).length },
-    {
-      id: "overdue",
-      label: "Прострочені",
-      count: rootTasks.filter((t) => isOverdue(t)).length,
-    },
+    { id: "all", label: "Усі" },
+    { id: "active", label: "Активні" },
+    { id: "mine", label: "Мої" },
+    { id: "overdue", label: "Прострочені" },
   ];
-
-  const visible = useMemo(() => {
-    if (!taskList) return [];
-    if (filter === "active")
-      return rootTasks.filter((t) => t.status !== "completed");
-    if (filter === "mine") return rootTasks.filter(isMine);
-    if (filter === "overdue") return rootTasks.filter((t) => isOverdue(t));
-    return rootTasks;
-  }, [taskList, rootTasks, filter, isMine]);
+  const visible = groups[filter];
 
   const totalPages = Math.max(1, Math.ceil(visible.length / LIST_PAGE_SIZE));
   const page = Math.min(listPage, totalPages);
@@ -177,10 +166,14 @@ export default function TasksPage({
 
   async function handleDrop(colId, taskId) {
     const task = allTasks.find((t) => t.id === taskId);
-    if (!canDropTask(task, colId, isAdmin, currentUser)) return;
-    setTaskList((prev) =>
-      prev.map((t) => (t.id === taskId ? { ...t, status: colId } : t)),
-    );
+    if (!canDropTask(task, colId, currentUser)) return;
+    if (pendingId) return;
+    setActionError("");
+    if (colId === "revision_requested") {
+      setRevisionModal({ taskId });
+      return;
+    }
+    setPendingId(taskId);
     try {
       let updated;
       if (colId === "assigned")
@@ -188,65 +181,37 @@ export default function TasksPage({
       else if (colId === "in_progress") updated = await tasksApi.start(taskId);
       else if (colId === "under_review") {
         updated =
-          isAdmin && task.status === "revision_requested"
+          task.can_review && task.status === "revision_requested"
             ? await tasksApi.update(taskId, { status: "under_review" })
             : await tasksApi.submit(taskId);
       } else if (colId === "completed")
         updated = await tasksApi.approve(taskId);
-      else if (colId === "revision_requested") {
-        // revert optimistic update and show modal
-        setTaskList((prev) =>
-          prev.map((t) =>
-            t.id === taskId ? { ...t, status: task.status } : t,
-          ),
-        );
-        setRevisionModal({ taskId });
-        setRevisionText("");
-        return;
-      }
-      if (updated)
-        setTaskList((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
-    } catch {
-      loadTasks();
+      if (updated) await refreshAfterAction();
+    } catch (e) {
+      setActionError(e.message);
+    } finally {
+      setPendingId(null);
     }
   }
-
-  async function confirmRevision() {
-    if (!revisionModal || !revisionText.trim()) return;
-    const { taskId } = revisionModal;
-    setRevisionModal(null);
-    setTaskList((prev) =>
-      prev.map((t) =>
-        t.id === taskId ? { ...t, status: "revision_requested" } : t,
-      ),
-    );
-    try {
-      const updated = await tasksApi.requestRevision(
-        taskId,
-        revisionText.trim(),
-      );
-      if (updated)
-        setTaskList((prev) => prev.map((t) => (t.id === taskId ? updated : t)));
-    } catch {
-      loadTasks();
-    }
-    setRevisionText("");
+  async function refreshAfterAction() {
+    window.dispatchEvent(new Event("oscar:day-updated"));
+    await loadTasks();
   }
-
   return (
-    <div className="page">
+    <div className="page tasks-page">
       <div className="page-head">
         <div className="page-title-row">
           <h1 className="page-title">Задачі</h1>
           {ready && (
             <div className="page-counter">
-              <b>{visible.length}</b> з {rootTasks.length}
+              Задач · <b>{visible.length}</b>
             </div>
           )}
         </div>
         <div className="page-actions">
           <div className="view-tabs">
             <button
+              aria-pressed={view === "kanban"}
               className={"view-tab" + (view === "kanban" ? " active" : "")}
               onClick={() => {
                 setView("kanban");
@@ -256,6 +221,7 @@ export default function TasksPage({
               ⊟ Дошка
             </button>
             <button
+              aria-pressed={view === "list"}
               className={"view-tab" + (view === "list" ? " active" : "")}
               onClick={() => {
                 setView("list");
@@ -287,7 +253,7 @@ export default function TasksPage({
                 style={{ height: 30 }}
               >
                 {f.label}
-                {ready && <span className="cnt">{f.count}</span>}
+                {ready && <span className="cnt">{groups[f.id].length}</span>}
               </button>
             ))}
           </div>
@@ -295,10 +261,19 @@ export default function TasksPage({
       </div>
 
       <div className="page-body">
+        {actionError && !revisionModal && (
+          <p className="ef-error" role="alert">
+            {actionError}
+          </p>
+        )}
         {loadError && (
           <div className="qt-notice">
             <p role="alert">Не вдалося завантажити задачі.</p>
-            <button type="button" className="btn ghost small" onClick={loadTasks}>
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={loadTasks}
+            >
               Спробувати ще раз
             </button>
           </div>
@@ -356,48 +331,14 @@ export default function TasksPage({
       </div>
 
       {revisionModal && (
-        <div className="confirm-overlay" onClick={() => setRevisionModal(null)}>
-          <div className="confirm-card" onClick={(e) => e.stopPropagation()}>
-            <h3>Повернути на доопрацювання</h3>
-            <p
-              style={{
-                marginBottom: 10,
-                color: "var(--text-body)",
-                fontSize: 13,
-              }}
-            >
-              Вкажіть що саме потрібно виправити:
-            </p>
-            <textarea
-              className="input textarea"
-              rows={4}
-              autoFocus
-              style={{ width: "100%", marginBottom: 12, resize: "vertical" }}
-              value={revisionText}
-              onChange={(e) => setRevisionText(e.target.value)}
-              placeholder="Опишіть зауваження…"
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && (e.ctrlKey || e.metaKey))
-                  confirmRevision();
-              }}
-            />
-            <div className="actions">
-              <button
-                className="btn ghost"
-                onClick={() => setRevisionModal(null)}
-              >
-                Скасувати
-              </button>
-              <button
-                className="btn danger"
-                disabled={!revisionText.trim()}
-                onClick={confirmRevision}
-              >
-                Повернути
-              </button>
-            </div>
-          </div>
-        </div>
+        <TaskRevisionDialog
+          taskId={revisionModal.taskId}
+          onCancel={() => setRevisionModal(null)}
+          onSaved={() => {
+            setRevisionModal(null);
+            refreshAfterAction();
+          }}
+        />
       )}
     </div>
   );
@@ -425,10 +366,7 @@ function KanbanBoard({
     setDropTarget(null);
   }
   function handleDragOver(e, colId) {
-    if (
-      !draggingTask ||
-      !canDropTask(draggingTask, colId, isAdmin, currentUser)
-    ) {
+    if (!draggingTask || !canDropTask(draggingTask, colId, currentUser)) {
       e.dataTransfer.dropEffect = "none";
       return;
     }
@@ -447,61 +385,64 @@ function KanbanBoard({
   return (
     <div className="kanban-scroll">
       <div className="kanban-v2">
-        {KANBAN_COLS.filter((col) => isAdmin || col.id !== "created").map(
-          (col) => {
-            const colTasks = tasks.filter((t) => t.status === col.id);
-            const isTarget = dropTarget === col.id;
-            const canDrop = draggingTask
-              ? canDropTask(draggingTask, col.id, isAdmin, currentUser)
-              : true;
-            return (
-              <div
-                key={col.id}
-                className={
-                  "k-col" + (draggingTask && !canDrop ? " drop-disabled" : "")
-                }
-                onDragOver={(e) => handleDragOver(e, col.id)}
-                onDragLeave={() => setDropTarget(null)}
-                onDrop={(e) => handleDrop(e, col.id)}
-                style={
-                  isTarget
-                    ? { outline: "2px solid var(--accent)", outlineOffset: -2 }
-                    : {}
-                }
-              >
-                <div className="k-col-head" style={{ color: col.color }}>
-                  <span className="lbl">{col.label}</span>
-                  <span className="cnt">{colTasks.length}</span>
-                </div>
-                <div className="k-col-body">
-                  {colTasks.length === 0 && (
-                    <div
-                      style={{
-                        fontFamily: "var(--mono)",
-                        fontSize: 10,
-                        color: "var(--text-faint)",
-                        padding: "8px 0",
-                        textAlign: "center",
-                      }}
-                    >
-                      — немає —
-                    </div>
-                  )}
-                  {colTasks.map((t) => (
-                    <KCard
-                      key={t.id}
-                      task={t}
-                      onOpen={onOpenTask}
-                      onDragStart={handleDragStart}
-                      onDragEnd={handleDragEnd}
-                      isDragging={dragging === t.id}
-                    />
-                  ))}
-                </div>
+        {KANBAN_COLS.filter(
+          (col) =>
+            isAdmin ||
+            col.id !== "created" ||
+            tasks.some((task) => task.status === "created"),
+        ).map((col) => {
+          const colTasks = tasks.filter((t) => t.status === col.id);
+          const isTarget = dropTarget === col.id;
+          const canDrop = draggingTask
+            ? canDropTask(draggingTask, col.id, currentUser)
+            : true;
+          return (
+            <div
+              key={col.id}
+              className={
+                "k-col" + (draggingTask && !canDrop ? " drop-disabled" : "")
+              }
+              onDragOver={(e) => handleDragOver(e, col.id)}
+              onDragLeave={() => setDropTarget(null)}
+              onDrop={(e) => handleDrop(e, col.id)}
+              style={
+                isTarget
+                  ? { outline: "2px solid var(--accent)", outlineOffset: -2 }
+                  : {}
+              }
+            >
+              <div className="k-col-head" style={{ color: col.color }}>
+                <span className="lbl">{col.label}</span>
+                <span className="cnt">{colTasks.length}</span>
               </div>
-            );
-          },
-        )}
+              <div className="k-col-body">
+                {colTasks.length === 0 && (
+                  <div
+                    style={{
+                      fontFamily: "var(--mono)",
+                      fontSize: 10,
+                      color: "var(--text-faint)",
+                      padding: "8px 0",
+                      textAlign: "center",
+                    }}
+                  >
+                    — немає —
+                  </div>
+                )}
+                {colTasks.map((t) => (
+                  <KCard
+                    key={t.id}
+                    task={t}
+                    onOpen={onOpenTask}
+                    onDragStart={handleDragStart}
+                    onDragEnd={handleDragEnd}
+                    isDragging={dragging === t.id}
+                  />
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </div>
     </div>
   );
@@ -547,7 +488,7 @@ function KCard({ task, onOpen, onDragStart, onDragEnd, isDragging }) {
           onOpen(task.id);
         }
       }}
-      draggable
+      draggable={!task.parent_task_id}
       onDragStart={(e) => onDragStart(e, task)}
       onDragEnd={onDragEnd}
       onMouseDown={handleMouseDown}
@@ -560,7 +501,7 @@ function KCard({ task, onOpen, onDragStart, onDragEnd, isDragging }) {
         >
           {priLabel}
         </span>
-        {overdue && <span className="k-overdue">ПРОСТР.</span>}
+        {overdue && <span className="k-overdue">Прострочено</span>}
         <span
           style={{
             marginLeft: "auto",
@@ -572,17 +513,20 @@ function KCard({ task, onOpen, onDragStart, onDragEnd, isDragging }) {
           #{task.id?.slice(0, 6) || "—"}
         </span>
       </div>
-      <div className="ttl">{task.title}</div>
+      <div className="ttl">
+        {task.parent_task_id && <small className="sub">Підзадача</small>}
+        <span>{task.title}</span>
+      </div>
       <div className={"due" + (overdue ? " late" : "")}>
         {task.deadline
           ? `до ${fmtDateShort(task.deadline)}${relDay(task.deadline)}`
-          : "без дедлайну"}
+          : "Без строку"}
       </div>
       <div className="k-card-foot">
         <div className="k-asg">
           {assignees.slice(0, 3).map((a, i) => (
-            <div key={i} className="k-av" title={a.user?.username}>
-              {initials(a.user?.username)}
+            <div key={i} className="k-av" title={personLabel(a.user)}>
+              {initials(a.user)}
             </div>
           ))}
           {assignees.length > 3 && (
@@ -650,31 +594,32 @@ function TaskList({ tasks, onOpenTask }) {
             onClick={() => onOpenTask(t.id)}
           >
             <span className="tl-id">#{t.id?.slice(0, 8) || "—"}</span>
-            <span className="tl-title">{t.title}</span>
+            <span className="tl-title">
+              {t.parent_task_id && <small className="sub">Підзадача</small>}
+              <span>{t.title}</span>
+            </span>
             <span
-              className="badge"
+              className="badge tl-priority"
               style={{ color: pri?.color || "var(--text-faint)" }}
             >
-              <span className="b-dot" />
               {pri?.label || t.priority}
             </span>
             <span
-              className="badge"
+              className="badge tl-status"
               style={{ color: st?.color || "var(--text-faint)" }}
             >
-              <span className="b-dot" />
               {st?.label || t.status}
             </span>
             <span
               className="tl-date"
               style={{ color: overdue ? "var(--danger)" : "var(--text-dim)" }}
             >
-              {fmtDate(t.deadline)}
+              {t.deadline ? `До ${fmtDate(t.deadline)}` : "Без строку"}
             </span>
             <div className="k-asg">
               {(t.assignees || []).slice(0, 3).map((a, i) => (
-                <div key={i} className="k-av" title={a.user?.username}>
-                  {initials(a.user?.username)}
+                <div key={i} className="k-av" title={personLabel(a.user)}>
+                  {initials(a.user)}
                 </div>
               ))}
             </div>

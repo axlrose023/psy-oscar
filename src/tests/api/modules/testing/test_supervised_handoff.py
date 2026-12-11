@@ -72,7 +72,14 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
             not {"calculation", "scoring", "respondent_id", "respondent_name"}
             & current.json().keys()
         )
-        started = (await device.post("/testing/handoff/start")).json()
+        assert current.json()["content"]["questions"] == []
+        assert (await device.post("/testing/handoff/start")).status_code == 400
+        started = (
+            await device.post(
+                "/testing/handoff/start",
+                json={"attempt_id": aid, "understood": True, "consent": True},
+            )
+        ).json()
         revision = started["revision"]
         for q, answer in (("1", "yes"), ("2", "no")):
             saved = await device.put(

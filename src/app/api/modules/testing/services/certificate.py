@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import select
 
 from app.api.common.utils import build_filters
 from app.api.modules.selection.integrity import protect_inventory
@@ -51,6 +52,7 @@ class PpvCertificateService(TestingManager):
             "Попередня довідка",
         )
 
+        await self.uow.session.scalar(select(User.id).where(User.id == request.respondent_id).with_for_update())
         certificate = PpvCertificate(
             respondent_id=request.respondent_id,
             psychologist_id=current_user.id,
@@ -102,6 +104,7 @@ class PpvCertificateService(TestingManager):
     ) -> PpvCertificate:
         certificate = await self._get_certificate_or_404(certificate_id)
         await self._ensure_can_modify_certificate(certificate, current_user)
+        await self.uow.session.scalar(select(User.id).where(User.id == certificate.respondent_id).with_for_update())
 
         data = self._drop_null_required(
             request.model_dump(exclude_unset=True),
@@ -145,6 +148,7 @@ class PpvCertificateService(TestingManager):
     async def delete_certificate(self, certificate_id: UUID, current_user: User) -> None:
         certificate = await self._get_certificate_or_404(certificate_id)
         await self._ensure_can_modify_certificate(certificate, current_user)
+        await self.uow.session.scalar(select(User.id).where(User.id == certificate.respondent_id).with_for_update())
         await protect_inventory(self.uow.session, "certificate", certificate)
         await self.uow.ppv_certificates.delete(certificate)
         await self.uow.commit()

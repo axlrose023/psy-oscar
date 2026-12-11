@@ -4,6 +4,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from app.api.common.dates import kyiv_day
+
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=5000)]
 Short = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
 
@@ -30,20 +32,28 @@ class Appointment(Input):
         return self
 
 
-class VisitNotes(Input):
-    service: Literal["consultation", "express", "assessment"] = "consultation"
-    place: Short = ""
-    actual_specialist: Short = ""
+class CareAppointment(Appointment):
+    plan_id: UUID | None = None
+    control_reason: Short = ""
+
+
+class OutgoingReferral(Input):
+    id: UUID | None = None
+    issued_on: date
+    kind: Literal["psychologist", "psychiatrist", "examination", "other"]
+    recipient: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+    ]
+    reason: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+    ]
+
+
+class VisitBasis(Input):
     basis: Literal["", "self", "referral", "psychologist"] = ""
     basis_detail: Short = ""
     referral_date: date | None = None
     referral_number: Short = ""
-    observation: Note = ""
-    intervention: Note = ""
-    circumstances: Note = ""
-    conclusion: Note = ""
-    recommendation: Note = ""
-    homework: Note = ""
 
     @model_validator(mode="after")
     def valid_basis(self):
@@ -56,6 +66,23 @@ class VisitNotes(Input):
         if self.basis != "referral" and (self.referral_date or self.referral_number):
             raise ValueError("Реквізити документа належать до направлення")
         return self
+
+
+class RegisterBasis(VisitBasis):
+    revision: int = Field(ge=0)
+
+
+class VisitNotes(VisitBasis):
+    outgoing_referral: OutgoingReferral | None = None
+    service: Literal["consultation", "express", "assessment"] = "consultation"
+    place: Short = ""
+    actual_specialist: Short = ""
+    observation: Note = ""
+    intervention: Note = ""
+    circumstances: Note = ""
+    conclusion: Note = ""
+    recommendation: Note = ""
+    homework: Note = ""
 
 
 class VisitUpdate(Input):
@@ -71,6 +98,14 @@ class PlanNotes(Input):
     request: Note
     goals: Note = ""
     indicators: Note = ""
+    formulation: Note = ""
+    prevention: Note = ""
+    supervision: Note = ""
+    supervision_on: date | None = None
+    diagnostics_status: Literal["unspecified", "not_performed", "selected"] = (
+        "unspecified"
+    )
+    result_ids: list[UUID] = Field(default_factory=list, max_length=100)
     consent: Literal["given", "declined", "withdrawn"]
     consent_date: date
     coordination: Short = ""
@@ -81,7 +116,17 @@ class PlanNotes(Input):
 
     @model_validator(mode="after")
     def validate_state(self):
-        if self.consent_date > date.today() or not self.request:
+        if (
+            bool(self.supervision) != bool(self.supervision_on)
+            or self.supervision_on
+            and self.supervision_on > kyiv_day()
+        ):
+            raise ValueError("Для запису супервізії вкажіть дату та підставу")
+        if bool(self.result_ids) != (self.diagnostics_status == "selected") or len(
+            set(self.result_ids)
+        ) != len(self.result_ids):
+            raise ValueError("Перевірте вибрані результати діагностики")
+        if self.consent_date > kyiv_day() or not self.request:
             raise ValueError("Перевірте дату згоди та запит")
         if self.consent != "given" and (
             self.state != "declined" or self.coordination or self.video_consent
@@ -99,6 +144,26 @@ class PlanNotes(Input):
 class PlanUpdate(Input):
     revision: int = Field(ge=0)
     notes: PlanNotes
+
+
+class ContactRelease(Input):
+    event_id: UUID
+    revision: int = Field(ge=1)
+    fields: set[
+        Literal["observation", "goals", "intervention", "conclusion", "homework"]
+    ]
+
+
+class PrepareHandover(Input):
+    revision: int = Field(ge=1)
+    request_id: UUID
+    recipient_id: UUID
+    contacts: list[ContactRelease] = Field(min_length=1, max_length=200)
+
+
+class SendCertificate(Input):
+    registrar_id: UUID
+    revision: int = Field(ge=1)
 
 
 class Registration(Input):

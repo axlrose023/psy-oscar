@@ -4,7 +4,10 @@ from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
 from fastapi import APIRouter, Depends, Path
 
-from app.api.modules.auth.services.auth import AuthenticateAdmin
+from app.api.modules.auth.services.auth import (
+    AuthenticateAdmin,
+    AuthenticatePsychologist,
+)
 from app.api.modules.tasks.schema import (
     AssignTaskRequest,
     RevisionRequestBody,
@@ -21,7 +24,7 @@ router = APIRouter(route_class=DishkaRoute)
 async def assign_task(
     request: AssignTaskRequest,
     service: FromDishka[TaskService],
-    current_user: User = Depends(AuthenticateAdmin()),
+    current_user: User = Depends(AuthenticatePsychologist()),
     task_id: UUID = Path(...),
 ) -> TaskResponse:
     return await service.assign_task(task_id, request, current_user)
@@ -31,7 +34,7 @@ async def assign_task(
 async def unassign_task(
     request: UnassignTaskRequest,
     service: FromDishka[TaskService],
-    current_user: User = Depends(AuthenticateAdmin()),
+    current_user: User = Depends(AuthenticatePsychologist()),
     task_id: UUID = Path(...),
 ) -> TaskResponse:
     return await service.unassign_task(task_id, request, current_user)
@@ -41,7 +44,7 @@ async def unassign_task(
 async def request_revision(
     body: RevisionRequestBody,
     service: FromDishka[TaskService],
-    current_user: User = Depends(AuthenticateAdmin()),
+    current_user: User = Depends(AuthenticatePsychologist()),
     task_id: UUID = Path(...),
 ) -> TaskResponse:
     return await service.request_revision(task_id, body, current_user)
@@ -50,7 +53,7 @@ async def request_revision(
 @router.post("/{task_id}/approve", response_model=TaskResponse)
 async def approve_task(
     service: FromDishka[TaskService],
-    current_user: User = Depends(AuthenticateAdmin()),
+    current_user: User = Depends(AuthenticatePsychologist()),
     task_id: UUID = Path(...),
 ) -> TaskResponse:
     return await service.approve_task(task_id, current_user)

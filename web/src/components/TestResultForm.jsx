@@ -1,3 +1,4 @@
+import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { downloadBase64 } from "../lib/downloads.js";
 import { useState, useEffect, useCallback, useId, useRef } from "react";
@@ -16,10 +17,13 @@ function todayIso() {
   return d.toISOString().slice(0, 10);
 }
 
-export default function TestResultForm({
+function TestResultFormFields({
+  changeRespondent,
+  focusRespondent,
   resultId,
   initialRespondentId,
   initialEventId,
+  sourceEvent,
   initialMethodicId,
   currentUser,
   onClose,
@@ -33,7 +37,7 @@ export default function TestResultForm({
   const [error, setError] = useState(null);
   const [deleteDialog, setDeleteDialog] = useState(false);
 
-  const [mode, setMode] = useState("manual");
+  const [mode, setMode] = useState(isNew && sourceEvent ? "answers" : "manual");
   const [paper, setPaper] = useState({ answers: {} });
   const [file, setFile] = useState(null);
   const scanLabelId = useId();
@@ -60,11 +64,8 @@ export default function TestResultForm({
     return paperRequest.current.id;
   }
 
-  // помилка вгорі, кнопка внизу — прокручуємо до повідомлення, щоб його не пропустили
   useEffect(() => {
-    if (error && errorRef.current) {
-      errorRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
+    if (error) errorRef.current?.focus();
   }, [error]);
 
   const [methodics, setMethodics] = useState([]);
@@ -72,9 +73,9 @@ export default function TestResultForm({
 
   const [respondentId, setRespondentId] = useState(initialRespondentId || "");
   const [methodicId, setMethodicId] = useState(initialMethodicId || "");
-  const [eventId, setEventId] = useState(initialEventId || "");
-  const [testDate, setTestDate] = useState(todayIso());
-  const [activityType, setActivityType] = useState("ppv");
+  const [eventId, setEventId] = useState(sourceEvent?.id || initialEventId || "");
+  const [testDate, setTestDate] = useState(sourceEvent?.date || todayIso());
+  const [activityType, setActivityType] = useState(sourceEvent?.activity_type || "ppv");
   const [scaleResults, setScaleResults] = useState({});
   const [freeResult, setFreeResult] = useState("");
   const [isValid, setIsValid] = useState(true);
@@ -119,6 +120,7 @@ export default function TestResultForm({
   useEffect(() => {
     let active = true;
     const timer = window.setTimeout(() => {
+      if (sourceEvent && isNew) return;
       if (!respondentId) {
         setRespondentEvents([]);
         return;
@@ -136,7 +138,7 @@ export default function TestResultForm({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [respondentId]);
+  }, [respondentId, sourceEvent, isNew]);
 
   // Load existing result for editing
   useEffect(() => {
@@ -202,16 +204,16 @@ export default function TestResultForm({
     setScaleResults((prev) => ({ ...prev, [scale]: value }));
   }
 
+  const hasRecordedAnswers = Boolean(
+    freeResult.trim() || file || Object.keys(paper.answers).length ||
+    Object.keys(paper.unfinished || {}).length || paper.norm_group ||
+    Object.values(scaleResults).some(value => value !== "" && value != null)
+  );
+
   function chooseMethodic(id) {
     if (id === methodicId) return;
-    if (
-      freeResult.trim() ||
-      Object.values(scaleResults).some(
-        (v) => v !== "" && v !== null && v !== undefined,
-      )
-    ) {
-      setMethodicChange(id);
-    } else setMethodicAndReset(id);
+    if (hasRecordedAnswers) setMethodicChange(id);
+    else setMethodicAndReset(id);
   }
 
   function buildScalePayload() {
@@ -258,6 +260,7 @@ export default function TestResultForm({
     };
 
     try {
+      let saved;
       if (isNew && mode === "answers") {
         if (!paper.version_id) throw new Error("Оберіть редакцію бланка");
         const body = {
@@ -269,7 +272,7 @@ export default function TestResultForm({
           norm_group: paper.norm_group || null,
           answers: paper.answers,
         };
-        await testingApi.paperAnswers({
+        saved = await testingApi.paperAnswers({
           ...body,
           request_id: requestKey(body),
         });
@@ -283,17 +286,17 @@ export default function TestResultForm({
           reader.readAsDataURL(file);
         });
         const body = { ...shared, respondent_id: respondentId, scan };
-        await testingApi.paperScales({ ...body, request_id: requestKey(body) });
+        saved = await testingApi.paperScales({ ...body, request_id: requestKey(body) });
       } else if (isNew) {
-        await testingApi.createResult({
+        saved = await testingApi.createResult({
           respondent_id: respondentId,
           ...shared,
         });
       } else {
-        await testingApi.updateResult(resultId, shared);
+        saved = await testingApi.updateResult(resultId, shared);
       }
-      onSaved?.();
-      onClose();
+      onSaved?.({ tab: "results", id: saved?.id, attempt: isNew && mode === "answers" });
+      onClose("saved");
     } catch (err) {
       setError(err.message);
     } finally {
@@ -334,14 +337,14 @@ export default function TestResultForm({
             )}
           </div>
           <div className="ef-head-right">
-            <button className="drawer-close" onClick={onClose}>
+            <button className="drawer-close" aria-label="Закрити" onClick={onClose}>
               ×
             </button>
           </div>
         </div>
 
         <div className="drawer-body">
-          <CaseLink kind="result" id={resultId} onOpen={onClose}/>
+          <CaseLink kind="result" id={resultId} onOpen={() => onClose("navigate")} />
           {hasScan && (
             <button className="btn ghost small" onClick={downloadScan}>
               Завантажити скан бланка
@@ -350,7 +353,7 @@ export default function TestResultForm({
           {loading && <div className="ef-loading">Завантаження…</div>}
 
           {error && (
-            <div className="ef-error" ref={errorRef}>
+            <div className="ef-error" role="alert" tabIndex={-1} ref={errorRef}>
               {error}
             </div>
           )}
@@ -383,7 +386,12 @@ export default function TestResultForm({
                 <RespondentPicker
                   value={respondentId}
                   onChange={setRespondentId}
-                  disabled={!isNew}
+                  focusOnMount={focusRespondent}
+                  onClear={() => changeRespondent(
+                    hasRecordedAnswers || eventId || methodicId || notes || !isValid ||
+                    activityType !== "ppv" || testDate !== todayIso()
+                  )}
+                  disabled={!isNew || !!sourceEvent}
                 />
               </div>
 
@@ -433,6 +441,7 @@ export default function TestResultForm({
                     <span className="field-label">Напрям ПЗ</span>
                     <select
                       className="select"
+                      disabled={isNew && !!sourceEvent}
                       value={activityType}
                       onChange={(e) => setActivityType(e.target.value)}
                     >
@@ -448,6 +457,7 @@ export default function TestResultForm({
                   <span className="field-label">Захід</span>
                   <select
                     className="select"
+                    disabled={isNew && !!sourceEvent}
                     value={eventId}
                     onChange={(e) => {
                       const id = e.target.value;
@@ -461,6 +471,9 @@ export default function TestResultForm({
                     }}
                   >
                     <option value="">— Без прив'язки до заходу —</option>
+                    {sourceEvent && !respondentEvents.some((ev) => ev.id === sourceEvent.id) && (
+                      <option value={sourceEvent.id}>{fmtDate(sourceEvent.date)} · {sourceEvent.content || "Скринінг"}</option>
+                    )}
                     {respondentEvents.map((ev) => (
                       <option key={ev.id} value={ev.id}>
                         {fmtDate(ev.date)} ·{" "}
@@ -674,7 +687,7 @@ export default function TestResultForm({
       {methodicChange !== null && (
         <ConfirmDialog
           title="Змінити методику?"
-          message="Показники належать поточній методиці. Після зміни поля результатів буде очищено. Зміни запишуться в базу лише після натискання «Зберегти»."
+          message="Після зміни методики буде очищено поля результату та вибір скану."
           confirmText="Змінити й очистити поля"
           onCancel={() => setMethodicChange(null)}
           onConfirm={() => {
@@ -685,4 +698,8 @@ export default function TestResultForm({
       )}
     </>
   );
+}
+
+export default function TestResultForm(props) {
+  return <RespondentDocumentDraft form={TestResultFormFields} {...props} />;
 }

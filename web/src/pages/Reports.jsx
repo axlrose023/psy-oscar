@@ -6,18 +6,20 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { reporting } from "../api/index.js";
+import { safeReturn } from "../lib/clinical-workflow.jsx";
 import { downloadBase64 } from "../lib/downloads.js";
 import { fmtDate } from "../lib/people.js";
 import { ACTIVITY_TYPES } from "../data.js";
 import Icon from "../components/Icon.jsx";
 import DateField from "../components/DateField.jsx";
+import useReportSource from "../hooks/useReportSource.js";
 import "./reports.css";
 
 const sections = {
   events: "Заходи календаря",
   recovery: "Відновлювальні зустрічі",
   visits: "Прийоми",
-  tests: "Обстеження",
+  tests: "Результати методик",
   interviews: "Бесіди",
   adaptation: "Етапи адаптації",
   documents: "Документи",
@@ -52,6 +54,40 @@ function range(period) {
     end.setUTCMonth(start.getUTCMonth() + n, 0);
   }
   return [start, end].map((d) => d.toISOString().slice(0, 10));
+}
+function PersonalPrint({ filters, version }) {
+  const [busy, setBusy] = useState(""),
+    [error, setError] = useState("");
+  async function save(format) {
+    setError("");
+    setBusy(format);
+    try {
+      const file = await reporting.printPerson(format, filters, version);
+      downloadBase64(file.data, file.mime, file.filename);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy("");
+    }
+  }
+  return (
+    <div>
+      <div className="catalog-actions" role="group" aria-label="Друк КПС">
+        {["pdf", "doc"].map((fmt) => (
+          <button
+            key={fmt}
+            type="button"
+            className="btn ghost small"
+            disabled={!!busy}
+            onClick={() => save(fmt)}
+          >
+            {busy === fmt ? "Формування…" : "Друк КПС · " + fmt.toUpperCase()}
+          </button>
+        ))}
+      </div>
+      {error && <p role="alert">{error}</p>}
+    </div>
+  );
 }
 function Downloads({ row, onError }) {
   const [busy, setBusy] = useState(false);
@@ -400,6 +436,7 @@ function Results({
   }, [section, page, serialized, version, detailKey]);
   const pageDetail = detail?.key === detailKey ? detail : null;
   const items = page ? pageDetail?.items : data.rows[section];
+  const returnToSource = useReportSource(!!items);
   const error = page ? pageDetail?.error : "";
 
   const events = data.event_statuses;
@@ -412,10 +449,16 @@ function Results({
         <div className="workspace-section-head">
           <div>
             <h2>{data.title}</h2>
+            {data.family_relation && (
+              <p>Родинний зв’язок · {data.family_relation}</p>
+            )}
             <p>
               {fmtDate(filters.start)} — {fmtDate(filters.end)}
             </p>
           </div>
+          {filters.scope === "person" && (
+            <PersonalPrint filters={filters} version={version} />
+          )}
           {admin && (
             <a
               className="btn ghost small"
@@ -458,6 +501,45 @@ function Results({
             timeZone: "Europe/Kyiv",
           })}
         </small>
+        {data.workload && (
+          <details className="report-extra">
+            <summary>
+              Контроль службового навантаження за {data.workload.year} рік
+            </summary>
+            <dl className="workload-lines">
+              {data.workload.lines.map((r) => (
+                <div key={r.label + r.unit}>
+                  <dt>{r.label}</dt>
+                  <dd>
+                    {r.formatted_amount ?? (r.amount == null
+                      ? "Дані не обліковувалися"
+                      : r.amount + " " + r.unit)}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="hint">
+              Річну чисельність для розрахунку відсотків не вказано.
+            </p>
+          </details>
+        )}
+        {filters.scope === "psychologist" &&
+          !data.workload &&
+          (filters.start.slice(5) !== "01-01" ||
+            filters.end !== filters.start.slice(0, 4) + "-12-31") && (
+            <button
+              className="text-btn"
+              onClick={() =>
+                patch({
+                  from: filters.start.slice(0, 4) + "-01-01",
+                  to: filters.start.slice(0, 4) + "-12-31",
+                  page: null,
+                })
+              }
+            >
+              Переглянути річну роботу
+            </button>
+          )}
         {(events ||
           data.recovery_attendance ||
           Object.keys(data.training_hours || {}).length > 0 ||
@@ -466,13 +548,13 @@ function Results({
             <summary>Додаткові показники</summary>
             {Object.values(data.training_hours || {}).map((v) => (
               <p key={v.minutes || "unknown"}>
-                ППсП · {v.sum} навч. год ·{" "}
+                ППсП · {v.sum == null ? "Години не вказано" : Number(v.sum).toLocaleString("uk-UA") + " навч. год"} ·{" "}
                 {v.minutes ? v.minutes + " хв / год" : "тривалість невідома"}
-                {v.missing > 0 && " · є незаповнені години"}
+                {v.sum != null && v.missing > 0 && " · є незаповнені години"}
               </p>
             ))}
             {data.named_screening > 0 && (
-              <p>Іменний скринінг · {data.named_screening} осіб</p>
+              <p>Іменний скринінг · кількість осіб — {data.named_screening}</p>
             )}
             {data.recovery_attendance && (
               <p>
@@ -549,11 +631,13 @@ function Results({
                   )}
                   {r.url ? (
                     <Link
+                      id={"report-source-" + r.id}
                       className="report-record-link"
                       to={r.url}
                       state={{
                         fromReport: true,
                         returnTo: location.pathname + location.search,
+                        returnState: returnToSource(r.id),
                       }}
                     >
                       Відкрити запис <Icon name="chevron" size={14} />
@@ -561,10 +645,11 @@ function Results({
                   ) : (
                     recordDrawers[section] && (
                       <button
+                        id={"report-source-" + r.id}
                         className="text-btn"
                         type="button"
                         onClick={() =>
-                          onOpenRecord(recordDrawers[section], r.id)
+                          onOpenRecord(recordDrawers[section], r.id, returnToSource(r.id))
                         }
                       >
                         Відкрити запис <Icon name="chevron" size={14} />
@@ -606,7 +691,8 @@ function Results({
     </>
   );
 }
-export default function Reports({ onOpenRecord }) {
+export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
+  const location = useLocation();
   const { id } = useParams(),
     [params, setParams] = useSearchParams();
   const [optionState, setOptionState] = useState(null);
@@ -614,7 +700,7 @@ export default function Reports({ onOpenRecord }) {
   const [failure, setFailure] = useState(null);
   const [optionRetry, retryOptions] = useState(0);
   const [retry, again] = useState(0);
-  const options = optionState?.value;
+  const options = optionState?.id === id ? optionState?.value : null;
   const [defaultStart, defaultEnd] = range("year");
   const scope = id
       ? "person"
@@ -627,7 +713,7 @@ export default function Reports({ onOpenRecord }) {
     psychologist =
       scope === "psychologist" ? params.get("staff") || null : null;
   const available = Object.keys(sections).filter(
-    (k) => !id || k !== "screening",
+    (k) => !id || options?.personal?.sections.includes(k),
   );
   const requestedSections = params.get("sections")?.split(",");
   const selection = available.filter(
@@ -647,14 +733,15 @@ export default function Reports({ onOpenRecord }) {
     sections: selected,
   };
   const serialized = JSON.stringify(filters);
-  const requestKey = JSON.stringify([serialized, retry]);
+  const requestKey = JSON.stringify([serialized, retry, sourceRevision]);
   const needsUnit = scope === "unit" && !unknown && !unit.trim();
   const datePattern = /^\d{4}-\d{2}-\d{2}$/;
   const valid =
     datePattern.test(start) &&
     datePattern.test(end) &&
     start <= end &&
-    !needsUnit;
+    !needsUnit &&
+    (!id || options?.personal?.can_view_summary);
   const refresh = () => again((n) => n + 1);
   function patch(values) {
     setParams(
@@ -667,29 +754,35 @@ export default function Reports({ onOpenRecord }) {
         }
         return p;
       },
-      { replace: true, preventScrollReset: true },
+      { replace: true, preventScrollReset: true, state: location.state },
     );
   }
   useEffect(() => {
     let live = true;
-    reporting.options().then(
-      (value) => {
-        if (live) setOptionState({ value });
+    Promise.all([
+      reporting.options(),
+      id ? reporting.personOptions(id) : null,
+    ]).then(
+      ([value, personal]) => {
+        if (live) setOptionState({ id, value: { ...value, personal } });
       },
       (error) => {
-        if (live) setOptionState({ error });
+        if (live) setOptionState({ id, error });
       },
     );
     return () => {
       live = false;
     };
-  }, [optionRetry]);
+  }, [optionRetry, id]);
   useEffect(() => {
     let live = true;
     if (!options || !valid) return;
     reporting.preview(JSON.parse(serialized)).then(
       (value) => {
-        if (live) setData({ serialized, requestKey, value });
+        if (live) {
+          setData({ serialized, requestKey, value });
+          setFailure(null);
+        }
       },
       (error) => {
         if (live) setFailure({ key: requestKey, error });
@@ -700,15 +793,30 @@ export default function Reports({ onOpenRecord }) {
     };
   }, [serialized, valid, options, requestKey]);
   const error =
-    optionState?.error || (failure?.key === requestKey ? failure.error : null);
+    (id && options && !options.personal.can_view_summary
+      ? { status: 403, message: "Зведений звіт цієї людини недоступний" }
+      : null) ||
+    (optionState?.id === id && optionState?.error) ||
+    (failure?.key === requestKey ? failure.error : null);
   const matchingData = valid && data?.serialized === serialized && options;
   const refreshing = !!matchingData && data.requestKey !== requestKey && !error;
+  const origin = safeReturn(location.state?.returnTo, `/respondents/${id}`);
+  const originPath = origin.split("?")[0];
   return (
     <div className="page reports-page">
       <header className="report-page-heading">
         {person && (
-          <Link className="report-back" to={`/respondents/${id}/report`}>
-            <Icon name="arrow" size={16} /> До звіту за тестуванням
+          <Link
+            className="report-back"
+            to={origin}
+            state={location.state?.returnState}
+          >
+            <Icon name="arrow" size={16} />
+            {originPath === `/respondents/${id}/report`
+              ? "До звіту за тестуванням"
+              : originPath === `/respondents/${id}`
+                ? "До картки респондента"
+                : "Повернутися до запису"}
           </Link>
         )}
         <h1>{person ? "Зведений звіт респондента" : "Звіти"}</h1>
@@ -716,7 +824,7 @@ export default function Reports({ onOpenRecord }) {
           <p>Підсумки вашої роботи за вибраний період</p>
         )}
       </header>
-      {options && (
+      {options && (!id || options.personal.can_view_summary) && (
         <section
           className="workspace-panel report-filters"
           aria-label="Параметри звіту"
@@ -746,24 +854,25 @@ export default function Reports({ onOpenRecord }) {
                 </select>
               </label>
             )}
-            {scope === "psychologist" && options?.head && (
-              <label className="field">
-                <span className="field-label">Психолог</span>
-                <select
-                  className="select"
-                  aria-label="Психолог"
-                  value={psychologist || ""}
-                  onChange={(e) => patch({ staff: e.target.value })}
-                >
-                  <option value="">Моя робота</option>
-                  {options.psychologists.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            {scope === "psychologist" &&
+              (options?.head || options?.can_select_staff) && (
+                <label className="field">
+                  <span className="field-label">Психолог</span>
+                  <select
+                    className="select"
+                    aria-label="Психолог"
+                    value={psychologist || ""}
+                    onChange={(e) => patch({ staff: e.target.value })}
+                  >
+                    <option value="">Моя робота</option>
+                    {options.psychologists.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
             {scope === "unit" && options.head && (
               <div className="report-unit">
                 <label className="field">
@@ -796,21 +905,23 @@ export default function Reports({ onOpenRecord }) {
                 </label>
               </div>
             )}
-            <div className="report-dates">
-              <label className="field">
-                <span className="field-label">Від</span>
+            <div className="report-dates filter-date-range">
+              <div className="field">
+                <label className="field-label" htmlFor="summary-report-from">Від</label>
                 <DateField
+                  id="summary-report-from"
                   value={start}
                   onChange={(value) => patch({ from: value })}
                 />
-              </label>
-              <label className="field">
-                <span className="field-label">До</span>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="summary-report-to">До</label>
                 <DateField
+                  id="summary-report-to"
                   value={end}
                   onChange={(value) => patch({ to: value })}
                 />
-              </label>
+              </div>
             </div>
             <label className="field">
               <span className="field-label">Напрям роботи</span>

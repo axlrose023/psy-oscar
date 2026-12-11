@@ -3,14 +3,8 @@ import { supervised } from "../api/index.js";
 import Icon, { OscarLogo } from "../components/Icon.jsx";
 import { Stimulus, WrittenAnswer } from "../components/QuestionInput.jsx";
 import QuestionChoices from "../components/QuestionChoices.jsx";
+import { hasAnswer } from "../components/questionnaire-answer.js";
 import "../questionnaires.css";
-
-function hasAnswer(question, value) {
-  if (!value?.trim()) return false;
-  if (question?.kind !== "points") return true;
-  const [first, second] = value.split("-");
-  return !!first && !!second && first !== second;
-}
 
 export default function SupervisedTestPage() {
   const [data, setData] = useState(null);

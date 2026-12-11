@@ -71,6 +71,7 @@ export default function AssessmentPage({ actions }) {
         setMaterials(result.materials || {});
       }
       setError("");
+      if (result.can_link_materials === false) { setDossier(null); setMaterialError(""); return; }
       try {
         setDossier(await testing.dossier(result.respondent_id));
         setMaterialError("");
@@ -135,13 +136,13 @@ export default function AssessmentPage({ actions }) {
           navigate(
             safeReturn(
               location.state?.returnTo,
-              data ? `/respondents/${data.respondent_id}` : "/questionnaires",
-            ),
+              data?.care_visit_id ? `/care/visits/${data.care_visit_id}` : data ? `/respondents/${data.respondent_id}` : "/questionnaires",
+            ), {state:location.state?.returnState}
           )
         }
       >
         <Icon name="arrow" size={16} />
-        Повернутися
+        {!location.state?.returnTo && data?.care_visit_id ? "До прийому" : "Повернутися"}
       </button>
       {error && (
         <p role="alert" className="ef-error">
@@ -168,7 +169,7 @@ export default function AssessmentPage({ actions }) {
                 className="table-link"
                 onClick={() =>
                   navigate(`/respondents/${data.respondent_id}`, {
-                    state: { returnTo: location.pathname },
+                    state: { returnTo: location.pathname, returnState:location.state },
                   })
                 }
               >
@@ -237,7 +238,7 @@ export default function AssessmentPage({ actions }) {
                     className="btn ghost small"
                     onClick={() =>
                       navigate(`/questionnaires/${a.id}`, {
-                        state: { returnTo: location.pathname },
+                        state: { returnTo: location.pathname, returnState:location.state },
                       })
                     }
                   >
@@ -248,7 +249,7 @@ export default function AssessmentPage({ actions }) {
             </ol>
           </section>
           <form onSubmit={save} className="assessment-record-form">
-            <section className="workspace-panel">
+            {data.can_link_materials !== false && <section className="workspace-panel">
               <div className="workspace-section-head">
                 <div>
                   <h2>Матеріали обстеження</h2>
@@ -326,7 +327,7 @@ export default function AssessmentPage({ actions }) {
                 Вибір документів зберігає зв’язки. Комплектність протоколу
                 перевіряється в самому документі.
               </p>
-            </section>
+            </section>}
             <section className="workspace-panel">
               <label className="field">
                 <span className="workspace-field-heading">

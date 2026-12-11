@@ -1,8 +1,9 @@
+import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi } from "../api/index.js";
 import { PROTOCOL_ITEMS } from "../data.js";
-import { fmtDate } from "../lib/people.js";
+import { certificateLabel, includeLinked } from "../lib/clinical-document-options.js";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import HistoryLog from "./HistoryLog.jsx";
 import RespondentPicker from "./RespondentPicker.jsx";
@@ -19,7 +20,9 @@ function todayIso() {
  * Аудіо/відео зберігаються поза системою: Інструкція вимагає фіксувати
  * назву файлу та обліковий номер комп'ютера.
  */
-export default function PpvProtocolForm({
+function PpvProtocolFormFields({
+  changeRespondent,
+  focusRespondent,
   protocolId,
   initialRespondentId,
   currentUser,
@@ -53,6 +56,7 @@ export default function PpvProtocolForm({
   const [owner, setOwner] = useState(null);
 
   const [certificates, setCertificates] = useState([]);
+  const [storedCertificate, setStoredCertificate] = useState(null);
 
   const canEdit =
     isNew || currentUser?.role === "admin" || owner?.id === currentUser?.id;
@@ -91,6 +95,7 @@ export default function PpvProtocolForm({
         .getProtocol(protocolId)
         .then((p) => {
           setOwner(p.psychologist || null);
+          setStoredCertificate(p.certificate);
           setRespondentId(p.respondent?.id || "");
           setCertificateId(p.certificate_id || "");
           setProtocolDate(p.protocol_date || todayIso());
@@ -148,15 +153,10 @@ export default function PpvProtocolForm({
       additional_info: additionalInfo.trim() || null,
     };
     try {
-      if (isNew) {
-        await testingApi.createProtocol({
-          respondent_id: respondentId,
-          ...shared,
-        });
-      } else {
-        await testingApi.updateProtocol(protocolId, shared);
-      }
-      onSaved?.();
+      const saved = isNew
+        ? await testingApi.createProtocol({ respondent_id: respondentId, ...shared })
+        : await testingApi.updateProtocol(protocolId, shared);
+      onSaved?.({ tab: "protocols", id: saved?.id });
       onClose();
     } catch (err) {
       setError(err.message);
@@ -189,7 +189,7 @@ export default function PpvProtocolForm({
               {isNew ? "Новий протокол ППВ" : "Протокол ППВ"}
             </span>
             {!isNew && (
-              <span className="ef-head-id">{protocolId?.slice(0, 8)}</span>
+              <span className="ef-head-id">{protocolId?.slice(-8)}</span>
             )}
           </div>
           <div className="ef-head-right">
@@ -236,6 +236,10 @@ export default function PpvProtocolForm({
                 <RespondentPicker
                   value={respondentId}
                   onChange={setRespondentId}
+                  focusOnMount={focusRespondent}
+                  onClear={() => changeRespondent(
+                    certificateId || Object.keys(items).length || mediaFileName || mediaComputer || additionalInfo || protocolDate !== todayIso()
+                  )}
                   disabled={!isNew}
                 />
               </div>
@@ -262,9 +266,9 @@ export default function PpvProtocolForm({
                       onChange={(e) => setCertificateId(e.target.value)}
                     >
                       <option value="">— Не прив'язано —</option>
-                      {certificates.map((c) => (
+                      {includeLinked(certificates, storedCertificate).map((c) => (
                         <option key={c.id} value={c.id}>
-                          {fmtDate(c.certificate_date)}
+                          {certificateLabel(c)}
                         </option>
                       ))}
                     </select>
@@ -426,4 +430,8 @@ export default function PpvProtocolForm({
       )}
     </>
   );
+}
+
+export default function PpvProtocolForm(props) {
+  return <RespondentDocumentDraft form={PpvProtocolFormFields} {...props} />;
 }

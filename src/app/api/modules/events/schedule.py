@@ -1,14 +1,15 @@
 import hashlib
 import json
 from datetime import UTC, date, datetime
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, select, update
 
-from app.api.modules.events.enums import EventStatus
+from app.api.common.dates import kyiv_day
+from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.models import Event, EventHistory, ScheduleChange
 from app.api.modules.users.models import RespondentAssignment, User
+from app.api.modules.users.services.professional_access import current_assignment
 from app.settings import get_config
 
 DUE_STATES = (EventStatus.DRAFT, EventStatus.PLANNED, EventStatus.POSTPONED)
@@ -28,6 +29,17 @@ def slot(event):
         else None,
         "status": str(event.status),
         "archived": event.is_archived,
+        **(
+            {
+                "additional_work": event.extra_work,
+                "recipient": str(event.specialist_recipient_id)
+                if event.specialist_recipient_id
+                else None,
+                "attendance": event.actual_count,
+            }
+            if event.activity_type == ActivityType.OTHER
+            else {}
+        ),
         "staff": sorted(str(i) for i in performer_ids(event)),
     }
 
@@ -150,7 +162,7 @@ async def date_warnings(db, user, day: date, person_id):
         elif day.weekday() >= 5:
             notes.append({"kind": "weekend", "text": "Дата припадає на вихідний день."})
     if person_id:
-        today = datetime.now(ZoneInfo("Europe/Kyiv")).date()
+        today = kyiv_day()
         a = RespondentAssignment
         query = select(User.birth_date).where(User.id == person_id)
         if user.id not in config.care_leaders or user.role.value != "admin":
@@ -159,9 +171,7 @@ async def date_warnings(db, user, day: date, person_id):
                 .where(
                     a.respondent_id == person_id,
                     a.psychologist_id == user.id,
-                    a.is_active.is_(True),
-                    a.start_date <= today,
-                    or_(a.end_date.is_(None), a.end_date >= today),
+                    *current_assignment(today),
                 )
                 .exists()
             )

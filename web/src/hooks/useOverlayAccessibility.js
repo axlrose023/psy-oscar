@@ -20,8 +20,11 @@ export default function useOverlayAccessibility() {
       );
       const current = dialogs.at(-1) || null;
       if (current === top) return;
+      const drawerOpen = document.querySelector(".oscar-ready-drawer");
       dialogs.forEach((dialog, index) => {
-        const level = 100 + index * 4;
+        // Confirmations are portalled to body, above the Mantine drawer (z-index 500).
+        const base = drawerOpen && dialog.matches(".confirm-dialog") ? 510 : 100;
+        const level = base + index * 4;
         dialog.style.zIndex = String(level + 1);
         const layer = dialog.parentElement?.closest(
           ".scrim, .confirm-layer, .confirm-overlay, .test-modal-backdrop",

@@ -19,6 +19,7 @@ def test_calendar_month_ends():
 
 @pytest.mark.asyncio
 async def test_period_calendar_revisions_and_frozen_document(
+    assignment_head,
     client,
     uow,
     user,
@@ -53,7 +54,7 @@ async def test_period_calendar_revisions_and_frozen_document(
     base = "/adaptation/people/" + rid
     a = await client.post(
         "/assignments",
-        headers=head,
+        headers=assignment_head,
         json={
             "respondent_id": rid,
             "psychologist_id": str(psychologist_user.id),
@@ -70,6 +71,8 @@ async def test_period_calendar_revisions_and_frozen_document(
     assert r.status_code == 200, r.text
     one, two = r.json()["stages"]
     assert one["status"] == "unknown"
+    standalone = await client.get("/adaptation/periods/" + per, headers=psych)
+    assert standalone.json()["person"] == person.username
     assert (
         await client.put(base + "/periods/" + per, headers=head, json=payload)
     ).json()["revision"] == 1
@@ -86,6 +89,10 @@ async def test_period_calendar_revisions_and_frozen_document(
     r = await client.post(stage + "/meetings", headers=psych, json=meet)
     assert r.status_code == 200, r.text
     event = r.json()["event_id"]
+    query = {"activity_types": ["adaptation"], "search": person.username}
+    calendar = (await client.get("/events", headers=psych, params=query)).json()
+    assert calendar["total"] == calendar["status_counts"]["planned"] == 1
+    assert calendar["items"][0]["respondent_name"] == person.username
     assert (await client.post(stage + "/meetings", headers=psych, json=meet)).json()[
         "event_id"
     ] == event
@@ -114,6 +121,28 @@ async def test_period_calendar_revisions_and_frozen_document(
     )
     private = await client.get(stage + "/notes", headers=psych)
     assert private.json()["notes"]["diagnostics"] == notes["diagnostics"]
+    # A corrected contract can change the schedule. Completed work stays in the card.
+    correction = {
+        **edit,
+        "revision": r.json()["revision"],
+        "enrolled": "2024-02-29",
+        "first_contract": False,
+    }
+    period_url = base + "/periods/" + per
+    corrected = await client.put(period_url, headers=psych, json=correction)
+    assert corrected.status_code == 200
+    history = await client.get(
+        f"/testing/respondents/{rid}/history", headers=psych, params={"kind": "stage"}
+    )
+    assert [row["id"] for row in history.json()["items"]] == [one["id"]]
+    correction.update(revision=corrected.json()["revision"], first_contract=True)
+    too_early = await client.put(
+        period_url, headers=psych, json={**correction, "closed": True}
+    )
+    assert too_early.status_code == 409
+    assert (
+        await client.put(period_url, headers=psych, json=correction)
+    ).status_code == 200
     cfg.adaptation_calendar_confirmed = False
     provisional = (
         await client.get(
@@ -269,8 +298,15 @@ async def test_period_calendar_revisions_and_frozen_document(
     archived = await client.get(stage + "/issued/" + issued.json()["id"], headers=psych)
     assert archived.json()["data"] == original
     await client.patch(
-        "/assignments/" + a.json()["id"], headers=head, json={"scopes": ["ppv"]}
+        "/assignments/" + a.json()["id"],
+        headers=assignment_head,
+        json={"scopes": ["ppv"]},
     )
     assert (
         await client.get(stage + "/issued/" + issued.json()["id"], headers=psych)
     ).status_code == 403
+    calendar = (await client.get("/events", headers=psych, params=query)).json()
+    assert calendar["total"] == 0 and not any(calendar["status_counts"].values())
+    assert (await client.get("/events/" + event, headers=psych)).json()[
+        "respondent_name"
+    ] is None

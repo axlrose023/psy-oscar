@@ -1,24 +1,28 @@
+import AdditionalWorkFields from "./AdditionalWorkFields.jsx";
+import { additionalChanges, additionalDetails, additionalError, additionalLabel, hasSpecialistRecipient } from "../lib/additional-work.js";
+import RespondentPicker from "./RespondentPicker.jsx";
+import { isIndividualRecovery, recoveryCorrectionChanged, validRecoveryAttendance } from "../lib/recovery.js";
 import { RecoveryFields, Attendance } from "./Recovery.jsx";
 import { recovery } from "../api/index.js";
 import CaseLink from "./CaseLink.jsx";
 import { adaptation } from "../api/index.js";
 import PlanningDateNotice from "./PlanningDateNotice.jsx";
-import { calendarDate, kyivDateTime, kyivDeadline } from "../lib/dates.js";
-import { useCallback, useState, useEffect, useRef } from "react";
+import { kyivCalendarDay, formatPlanningDate } from "../lib/planning-calendar.js";
+import { kyivDateTime, kyivDeadline } from "../lib/dates.js";
+import { Fragment, useCallback, useState, useEffect, useRef } from "react";
 import {
   events as eventsApi,
-  users,
   testing as testingApi,
 } from "../api/index.js";
-import { weekday, pickerLabel } from "../lib/people.js";
+import { weekday, pickerLabel, personLabel, fmtKyivDateTime } from "../lib/people.js";
 import { ACTIVITY_TYPES, PERSONNEL_CATEGORIES } from "../data.js";
 import { StatusBadge } from "./StatusBadge.jsx";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import DateField from "./DateField.jsx";
 import GroupStudyProtocol from "./GroupStudyProtocol.jsx";
 import Icon from "./Icon.jsx";
-import { useNavigate } from "react-router-dom";
-import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
+import { useLocation, useNavigate } from "react-router-dom";
+import { adaptationStagePath, useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 
 const EVENT_HISTORY_LABELS = {
   created: "Створення",
@@ -58,6 +62,16 @@ function formatEventHistoryDescription(h) {
   return desc;
 }
 
+function defaultPersonnelCategory(activity) {
+  return activity === "other" || activity === "ppsp" ? "" : "officer";
+}
+
+function eventPerformers(event, fallbackId) {
+  return event.assignees?.length
+    ? event.assignees.map(a => a.user.id)
+    : [event.psychologist?.id || fallbackId].filter(Boolean);
+}
+
 export default function EventForm({
   eventId,
   onClose,
@@ -68,14 +82,24 @@ export default function EventForm({
   currentUser,
   initialDate,
   initialStartTime,
+  initialUnit,
+  initialTestPerson,
+  focusResults,
+  onScreeningResult,
   initialActivityType,
   initialPlan,
   initialPerson,
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const [profile, setProfile] = useState(null);
   const [profileData, setProfileData] = useState({});
+  const [recoveryFormat, setRecoveryFormat] = useState(initialPerson ? "individual" : null);
+  const [profileRetry, setProfileRetry] = useState(0);
+  const [profileConflict, setProfileConflict] = useState(false);
+  const [correctingProfile, setCorrectingProfile] = useState(false);
+  const [discard, setDiscard] = useState(null);
   const [profileDirty, setProfileDirty] = useState(false);
   function changeProfile(key, value) {
     setProfileData((v) => ({ ...v, [key]: value }));
@@ -90,23 +114,26 @@ export default function EventForm({
   const [history, setHistory] = useState(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [eventData, setEventData] = useState(null);
-  const [testPerson, setTestPerson] = useState("");
+  const [testPerson, setTestPerson] = useState(initialTestPerson || "");
+  const multipleTestParticipants = eventData?.participants?.length > 1;
+  const testRespondent = multipleTestParticipants
+    ? eventData.participants.find((p) => p.user_id === testPerson)?.user_id
+    : eventData?.respondent_id || eventData?.participants?.[0]?.user_id;
+  const screening = eventData?.activity_type === "screening";
   const [psychologists, setPsychologists] = useState([]);
-  const [respondents, setRespondents] = useState([]);
-  const [respondentSearch, setRespondentSearch] = useState("");
 
-  const [date, setDate] = useState(() => initialDate || calendarDate());
+  const [date, setDate] = useState(() => initialDate || kyivCalendarDay());
   const [startTime, setStartTime] = useState(initialStartTime || "");
   const [endTime, setEndTime] = useState("");
   const [activity, setActivity] = useState(initialActivityType || "aid");
   const [content, setContent] = useState(initialPlan?.topic || "");
   const [targetUnit, setTargetUnit] = useState(
-    initialPlan?.unit || initialPerson?.unit || "",
+    initialPlan?.unit || initialPerson?.unit || initialUnit || "",
   );
   const [hrOfficerName, setHrOfficerName] = useState("");
   const [hrOfficers, setHrOfficers] = useState([]); // підказки з раніше введених
   const [people, setPeople] = useState(initialPerson ? [initialPerson] : []); // кого стосується захід: [{id, label}]
-  const [category, setCategory] = useState("officer");
+  const [category, setCategory] = useState(initialPerson?.personnel_category || defaultPersonnelCategory(initialActivityType));
   const [planned, setPlanned] = useState("");
   const [isControlled, setIsControlled] = useState(false);
   const [controlSource, setControlSource] = useState("");
@@ -117,6 +144,16 @@ export default function EventForm({
   );
   const [actionDialog, setActionDialog] = useState(null);
   const [actionForm, setActionForm] = useState({});
+  const [extra, setExtra] = useState(null),
+    [recipient, setRecipient] = useState("");
+  const [eventRetry, setEventRetry] = useState(0);
+  const [additionalConflict, setAdditionalConflict] = useState(false);
+  const canSchedule =
+    isAdmin ||
+    !!(currentUser?.calendar_registrar || currentUser?.can_manage_staff);
+  const delegated =
+    !isAdmin && psychologistIds.some((id) => id !== currentUser?.id);
+  const resultHeading = useRef(null);
   const errorRef = useRef(null);
   const saveCommand = useRef(null);
   const [linked, setLinked] = useState(null); // що внесено за цим заходом
@@ -129,33 +166,21 @@ export default function EventForm({
   }, [error]);
 
   useEffect(() => {
-    if (!isAdmin) return;
-    const timer = window.setTimeout(() => {
-      users
-        .list({ role: "psychologist", page_size: 200 })
-        .then((res) => setPsychologists(res.items || []))
-        .catch(() => setPsychologists([]));
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [isAdmin, currentUser?.id]);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      users
-        .list({
-          role: "respondent",
-          search: respondentSearch || undefined,
-          page_size: 50,
-        })
-        .then((res) => setRespondents(res.items || []))
-        .catch(() => setRespondents([]));
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [respondentSearch]);
-
+    if (!canSchedule) return;
+    let live = true;
+    eventsApi
+      .schedulingStaff()
+      .then((rows) => {
+        if (live) setPsychologists(rows);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [canSchedule, currentUser?.id]);
   // Що вже внесено за цим заходом — щоб зв'язок «захід → результати» був видимий
   useEffect(() => {
-    if (!eventId) return;
+    if (!eventId || !eventData || eventData.calendar_only) return;
     const timer = window.setTimeout(() => {
       Promise.all([
         testingApi
@@ -176,7 +201,14 @@ export default function EventForm({
       );
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [eventId]);
+  }, [eventId, eventData]);
+
+  useEffect(() => {
+    if (focusResults && linked?.results.length) {
+      resultHeading.current?.focus({ preventScroll: true });
+      resultHeading.current?.scrollIntoView({ block: "center" });
+    }
+  }, [focusResults, linked]);
 
   // Раніше введені ПІБ кадровиків — підказки, щоб не набирати щоразу
   useEffect(() => {
@@ -213,6 +245,8 @@ export default function EventForm({
           setStartTime(e.start_time ? e.start_time.slice(0, 5) : "");
           setEndTime(e.end_time ? e.end_time.slice(0, 5) : "");
           setActivity(e.activity_type || "aid");
+          setExtra(e.extra_work || null);
+          setRecipient(e.specialist_recipient_id || "");
           setContent(e.content || "");
           setTargetUnit(e.target_unit || "");
           const loaded = (e.participants || []).map((x) => ({
@@ -226,18 +260,15 @@ export default function EventForm({
             });
           }
           setPeople(loaded);
+          if (e.activity_type === "recovery") setRecoveryFormat(isIndividualRecovery(e) ? "individual" : "group");
           setHrOfficerName(e.hr_officer_name || "");
-          setCategory(e.personnel_category || "officer");
+          setCategory(e.personnel_category || defaultPersonnelCategory(e.activity_type));
           setPlanned(e.planned_count ?? "");
           setIsControlled(e.is_controlled || false);
           setControlSource(e.control_source || "");
           setDeadline(kyivDateTime(e.execution_deadline));
           setStatus(e.status || "draft");
-          setPsychologistIds(
-            e.assignees?.length
-              ? e.assignees.map((a) => a.user.id)
-              : [e.psychologist?.id || currentUser?.id].filter(Boolean),
-          );
+          setPsychologistIds(eventPerformers(e, currentUser?.id));
         })
         .catch((err) =>
           setError("Не вдалося завантажити захід: " + err.message),
@@ -245,7 +276,7 @@ export default function EventForm({
         .finally(() => setLoading(false));
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [eventId, isNew, currentUser?.id]);
+  }, [eventId, isNew, currentUser?.id, eventRetry]);
 
   useEffect(() => {
     if (!openHistory || isNew || loading) return;
@@ -255,16 +286,26 @@ export default function EventForm({
 
   // Захід на конкретну людину — кількість завжди 1, питати нема про що.
   // Поле потрібне лише для групових: за підрозділ або з переліком учасників.
-  const isSinglePerson = people.length === 1;
+  const isRecovery = activity === "recovery";
+  const isAdditional = activity === "other";
+  const isTraining = activity === "ppsp";
+  const Audience = isAdditional ? "details" : Fragment;
+  const individualRecovery = recoveryFormat ? recoveryFormat === "individual" : people.length === 1;
+  const isSinglePerson = people.length === 1 && (!isRecovery || individualRecovery);
+  const calendarEntryOnly = delegated && (!(isAdditional || isRecovery) || isNew);
+  const recoveryTargetLocked = isRecovery && profile?.revision > 0;
+  const savedRoster = eventData?.participants?.map((p) => p.user_id) || [];
+  const savedPeople = savedRoster.length ? savedRoster : [eventData?.respondent_id].filter(Boolean);
+  const rosterChanged = savedPeople.length !== people.length || people.some(p => !savedPeople.includes(p.id));
 
   // Кількість не питаємо, коли її видно з даних: одна людина або поіменний склад.
   // Питаємо лише для заходів на підрозділ, де переліку немає.
   const knownCount = people.length;
-  const countIsKnown = knownCount > 0;
+  const countIsKnown = knownCount > 0 && !isTraining && (!isRecovery || individualRecovery);
 
   // що підставити у «фактичну кількість» при позначці «Виконано»
   const defaultActualCount =
-    activity === "recovery"
+    isRecovery || isAdditional || isTraining
       ? String(eventData?.actual_count ?? "")
       : countIsKnown
         ? String(knownCount)
@@ -278,12 +319,13 @@ export default function EventForm({
     status === "planned" || status === "overdue" || status === "postponed";
 
   useEffect(() => {
-    if (eventData?.activity_type !== "adaptation") return;
+    if (eventData?.calendar_only || eventData?.activity_type !== "adaptation")
+      return;
     let live = true;
     adaptation
       .fromEvent(eventData.id)
       .then((v) => {
-        if (live) setAdaptationLink(v);
+        if (live) setAdaptationLink(v && { ...v, eventId: eventData.id });
       })
       .catch(() => {});
     return () => {
@@ -291,7 +333,8 @@ export default function EventForm({
     };
   }, [eventData]);
   useEffect(() => {
-    if (eventData?.activity_type !== "recovery") return;
+    if (eventData?.calendar_only || eventData?.activity_type !== "recovery")
+      return;
     let active = true;
     recovery
       .get(eventData.id)
@@ -308,12 +351,12 @@ export default function EventForm({
         }
       })
       .catch((e) => {
-        if (active) setProfile({ error: e.message, can_write: false });
+        if (active) setProfile({ error: e.message, denied: e.status === 403, can_write: false });
       });
     return () => {
       active = false;
     };
-  }, [eventData]);
+  }, [eventData, profileRetry]);
   const newProfile =
     activity === "recovery" &&
     (isNew || (eventData && eventData.activity_type !== "recovery"));
@@ -333,19 +376,97 @@ export default function EventForm({
             targetPerson,
             can_write: false,
             error: err.message,
+            denied: err.status === 403,
           });
       });
     return () => {
       active = false;
     };
-  }, [newProfile, targetPerson]);
+  }, [newProfile, targetPerson, profileRetry]);
   const recoveryEditable =
-    activity === "recovery" &&
+    isRecovery && !calendarEntryOnly &&
     (newProfile
       ? profileAccess?.targetPerson === targetPerson && profileAccess.can_write
       : profile?.can_write);
   const recoveryBody = { ...profileData, revision: profile?.revision || 0 };
+  const profileState = newProfile
+    ? (profileAccess?.targetPerson === targetPerson ? profileAccess : null)
+    : profile;
+  const invalidMinutes = profileData.minutes != null && (!Number.isInteger(profileData.minutes) || profileData.minutes < 1 || profileData.minutes > 1440);
+  const correctionChanged = correctingProfile && profileDirty && recoveryCorrectionChanged(profileData, profile);
+  function validRecoveryDuration() {
+    if (!isRecovery || !profileDirty || !invalidMinutes) return true;
+    setError("Вкажіть цілу тривалість від 1 до 1440 хвилин або залиште поле порожнім.");
+    return false;
+  }
+  function leaveProfile(action) {
+    if (saving) return;
+    if ((isRecovery && profileDirty) || additionalDirty) setDiscard(() => action);
+    else action();
+  }
+  function stopCorrection() {
+    setProfileData({...profile.data, actual_count: profile.actual_count});
+    setProfileDirty(false);
+    setCorrectingProfile(false);
+    setProfileConflict(false);
+    setError(null);
+  }
+  const [correctionReason, setCorrectionReason] = useState(null);
+  const [correctedCount, setCorrectedCount] = useState("");
+  const workDetails = additionalDetails(extra);
+  const recipientId = hasSpecialistRecipient(extra?.kind) ? recipient || null : null;
+  const workChanged = JSON.stringify(workDetails) !== JSON.stringify(additionalDetails(eventData?.extra_work)) ||
+    recipientId !== (eventData?.specialist_recipient_id || null);
+  const correctionChangedWork = workChanged || correctedCount !== String(eventData?.actual_count ?? "");
+  const additionalDirty = isAdditional && (workChanged || (correctionReason !== null && (correctionChangedWork || !!correctionReason.trim())));
+
+  function resetAdditional() {
+    setExtra(eventData?.extra_work || null);
+    setRecipient(eventData?.specialist_recipient_id || "");
+    setCorrectionReason(null);
+    setCorrectedCount("");
+    setAdditionalConflict(false);
+    setError(null);
+  }
+  function selectActivity(next) {
+    if (activity === next) return;
+    leaveProfile(() => {
+      const fallback = defaultPersonnelCategory(next);
+      if (!fallback && !people.length && !eventData?.personnel_category) setCategory("");
+      else if (fallback && !category) setCategory(fallback);
+      setActivity(next);
+    });
+  }
+  function commandFor(payload) {
+    const fingerprint = JSON.stringify(payload);
+    if (saveCommand.current?.fingerprint !== fingerprint)
+      saveCommand.current = { fingerprint, key: crypto.randomUUID() };
+    return { ...payload, command_id: saveCommand.current.key };
+  }
+  async function correctAdditional() {
+    const problem = additionalError(workDetails, correctedCount);
+    if (problem) { setError(problem); return; }
+    setSaving(true);
+    setError(null);
+    try {
+      const updated = await eventsApi.update(eventId, commandFor({
+        expected_revision: eventData.schedule_revision,
+        correction_reason: correctionReason.trim(),
+        extra_work: workDetails,
+        specialist_recipient_id: recipientId,
+        actual_count: correctedCount === "" ? null : Number(correctedCount),
+      }));
+      onSaved?.(updated);
+      onClose();
+    } catch (err) {
+      setAdditionalConflict(err.status === 409);
+      setError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
   async function correctRecovery() {
+    if (!validRecoveryDuration()) return;
     setSaving(true);
     setError(null);
     try {
@@ -356,12 +477,31 @@ export default function EventForm({
       onSaved?.({ ...eventData, actual_count: v.actual_count });
       onClose();
     } catch (e) {
+      setProfileConflict(e.status === 409);
       setError(e.message);
     } finally {
       setSaving(false);
     }
   }
   async function save(publishStatus) {
+    const workError = isAdditional && !calendarEntryOnly && additionalError(workDetails);
+    if (workError) { setError(workError); return; }
+    if (!validRecoveryDuration()) return;
+    if (isRecovery && profileDirty && !recoveryEditable) {
+      setError("Професійний запис ще не можна зберегти. Перевірте доступ або повторіть завантаження."); return;
+    }
+    if (isRecovery && individualRecovery && !people.length) {
+      setError("Оберіть респондента для індивідуальної зустрічі.");
+      return;
+    }
+    if (isRecovery && !individualRecovery && (publishStatus || status) !== "draft" &&
+        !people.length && !targetUnit.trim() && !(Number(planned) > 0)) {
+      setError("Додайте учасника, вкажіть підрозділ або планову кількість осіб.");
+      return;
+    }
+    if ((isTraining || (isRecovery && !individualRecovery)) && planned !== "" && (!Number.isInteger(Number(planned)) || Number(planned) < people.length)) {
+      setError("Планова кількість має охоплювати всіх доданих учасників."); return;
+    }
     if (!date) {
       setError("Вкажіть дату");
       return;
@@ -395,7 +535,13 @@ export default function EventForm({
       date,
       ...(recoveryEditable && profileDirty ? { recovery: recoveryBody } : {}),
       start_time: startTime || null,
-      end_time: endTime || null,
+      end_time: calendarEntryOnly ? null : endTime || null,
+      ...((isAdditional && !calendarEntryOnly) || eventData?.extra_work
+        ? {
+            extra_work: activity === "other" ? workDetails : null,
+            specialist_recipient_id: activity === "other" ? recipientId : null,
+          }
+        : {}),
       activity_type: activity,
       ...(isNew && activity === "ppsp" && initialPlan
         ? { training_plan_id: initialPlan.id }
@@ -404,20 +550,20 @@ export default function EventForm({
       target_unit: targetUnit || null,
       // одна людина — це респондент заходу (журнал ППВ веде облік по особі),
       // кілька — поіменний склад групового заходу
-      respondent_id: people.length === 1 ? people[0].id : null,
-      respondent_name: people.length === 1 ? people[0].label : null,
+      respondent_id: isSinglePerson ? people[0].id : null,
+      respondent_name: isSinglePerson ? people[0].label : null,
       hr_officer_name: hrOfficerName || null,
-      participant_ids: people.length > 1 ? people.map((p) => p.id) : [],
+      participant_ids: isSinglePerson ? [] : people.map((p) => p.id),
       personnel_category: category || null,
       planned_count: countIsKnown
         ? knownCount
         : planned !== ""
           ? Number(planned)
-          : null,
+          : (isRecovery || isTraining) && people.length ? people.length : null,
       is_controlled: isControlled,
       control_source: isControlled ? controlSource : null,
       execution_deadline: instant,
-      psychologist_ids: isAdmin ? psychologistIds : undefined,
+      psychologist_ids: canSchedule ? psychologistIds : undefined,
     };
     try {
       const payload = isNew
@@ -431,10 +577,7 @@ export default function EventForm({
             expected_revision: eventData.schedule_revision,
             ...(publishStatus ? { status: publishStatus } : {}),
           };
-      const fingerprint = JSON.stringify(payload);
-      if (saveCommand.current?.fingerprint !== fingerprint)
-        saveCommand.current = { fingerprint, key: crypto.randomUUID() };
-      const command = { ...payload, command_id: saveCommand.current.key };
+      const command = commandFor(payload);
       const savedEvent = isNew
         ? await eventsApi.create(command)
         : await eventsApi.update(eventId, command);
@@ -451,6 +594,29 @@ export default function EventForm({
   }
 
   function openAction(type) {
+    if (type === "complete" && !validRecoveryDuration()) return;
+    if (isRecovery && profileDirty && type !== "complete") {
+      setError("Спочатку збережіть зміни професійного запису.");
+      return;
+    }
+    if (type !== "complete" && additionalDirty) {
+      setError("Спочатку збережіть зміни в обліку або скасуйте їх.");
+      return;
+    }
+    const savedActivity = eventData?.activity_type;
+    if (type === "complete" && (isAdditional || isTraining || ["other", "recovery", "ppsp"].includes(savedActivity)) && (
+      activity !== savedActivity || rosterChanged || (isRecovery && individualRecovery !== isIndividualRecovery(eventData)) ||
+      category !== (eventData.personnel_category || defaultPersonnelCategory(savedActivity)) || isControlled !== Boolean(eventData.is_controlled) ||
+      (isControlled && (controlSource !== (eventData.control_source || "") || deadline !== kyivDateTime(eventData.execution_deadline))) ||
+      (canSchedule && psychologistIds.slice().sort().join() !== eventPerformers(eventData, currentUser?.id).sort().join()) ||
+      targetUnit !== (eventData.target_unit || "") || content !== (eventData.content || "") ||
+      date !== eventData.date || startTime !== (eventData.start_time?.slice(0,5) || "") ||
+      endTime !== (eventData.end_time?.slice(0,5) || "") || String(planned) !== String(eventData.planned_count ?? "")
+    )) { setError("Спочатку збережіть зміни в плані, потім позначте захід виконаним."); return; }
+    if (type === "complete" && isAdditional && additionalError(workDetails)) {
+      setError(additionalError(workDetails));
+      return;
+    }
     setError(null);
     setActionForm({
       key: crypto.randomUUID(),
@@ -463,6 +629,7 @@ export default function EventForm({
 
   function closeAction() {
     setActionDialog(null);
+    setAdditionalConflict(false);
     setError(null);
   }
 
@@ -470,6 +637,11 @@ export default function EventForm({
     setActionForm((prev) => ({ ...prev, [field]: value }));
   }
 
+  const actualInput = actionForm.actualCount ?? defaultActualCount;
+  const completionWork = workDetails && actionForm.minutes !== undefined
+    ? additionalDetails({ ...workDetails, minutes: actionForm.minutes })
+    : workDetails;
+  const completionError = isAdditional ? additionalError(completionWork, actualInput) : "";
   async function runAction() {
     if (!eventId || !actionDialog) return;
     setSaving(true);
@@ -494,12 +666,14 @@ export default function EventForm({
       if (type === "complete") {
         saved = await eventsApi.complete(eventId, {
           ...command,
+          ...(isAdditional && (workChanged || actionForm.minutes !== undefined)
+            ? { extra_work: completionWork, specialist_recipient_id: recipientId } : {}),
           ...(recoveryEditable
             ? {
                 recovery: {
                   ...recoveryBody,
                   confirmed:
-                    eventData.respondent_id && !eventData.participants?.length
+                    isIndividualRecovery(eventData)
                       ? Number(actionForm.actualCount ?? defaultActualCount) ===
                         1
                         ? [eventData.respondent_id]
@@ -509,10 +683,7 @@ export default function EventForm({
               }
             : {}),
           result: actionForm.result || undefined,
-          actual_count:
-            (actionForm.actualCount ?? defaultActualCount)
-              ? Number(actionForm.actualCount ?? defaultActualCount)
-              : undefined,
+          actual_count: actualInput !== "" ? Number(actualInput) : isAdditional || isTraining ? null : undefined,
         });
       } else if (type === "postpone") {
         saved = await eventsApi.postpone(eventId, {
@@ -548,17 +719,34 @@ export default function EventForm({
       onSaved?.(saved);
       onClose();
     } catch (err) {
+      if (isAdditional && err.status === 409 && /^(Запис змінився|Цю команду вже використано)/.test(err.message)) {
+        setAdditionalConflict(true);
+      }
       setError(err.message);
     } finally {
       setSaving(false);
     }
   }
 
+  const invalidAttendance = actualInput === "" || !validRecoveryAttendance(Number(actualInput), individualRecovery, actionForm.confirmed);
   const actType = ACTIVITY_TYPES.find((a) => a.value === activity);
   const displayId = eventId?.slice(0, 8) || "—";
   const errorNotice = error && (
     <div className="ef-error" ref={errorRef} role="alert" tabIndex={-1}>
       {error}
+      {isAdditional && additionalConflict && <button type="button" className="text-btn" onClick={() => {
+        const reload = () => {
+          closeAction();
+          resetAdditional();
+          setEventRetry(n => n + 1);
+        };
+        if (actionDialog) reload();
+        else leaveProfile(reload);
+      }}>{actionDialog ? "Відкинути ввід і завантажити чинну редакцію" : "Завантажити чинну редакцію"}</button>}
+      {isRecovery && profileConflict && <button type="button" className="text-btn" onClick={() => leaveProfile(() => {
+        stopCorrection();
+        setProfileRetry(n => n + 1);
+      })}>Завантажити чинну редакцію</button>}
       {actionDialog === "postpone" && (
         <>
           {" "}
@@ -574,9 +762,39 @@ export default function EventForm({
     </div>
   );
 
+  if (eventData?.calendar_only)
+    return (
+      <>
+        <div className="scrim" onClick={onClose} />
+        <aside className="drawer">
+          <div className="drawer-head">
+            <h2>Захід у календарі</h2>
+            <button
+              className="drawer-close"
+              aria-label="Закрити"
+              onClick={onClose}
+            >
+              ×
+            </button>
+          </div>
+          <div className="drawer-body">
+            <StatusBadge status={status} />
+            <h3>{additionalLabel(eventData) || actType?.full}</h3>
+            {eventData.received_subtype && <p>Ви — отримувач цього заходу.</p>}
+            <p>
+              {formatPlanningDate(date)} · {startTime || "Час не вказано"}{" "}
+              {endTime && "– " + endTime}
+            </p>
+            <p>{targetUnit}</p>
+            <p>{content}</p>
+            <p>Виконавець · {pickerLabel(eventData.psychologist)}</p>
+          </div>
+        </aside>
+      </>
+    );
   return (
     <>
-      <div className="scrim" onClick={onClose} />
+      <div className="scrim" onClick={() => leaveProfile(onClose)} />
       <aside className="drawer">
         {/* ── HEAD ── */}
         <div className="drawer-head">
@@ -588,7 +806,7 @@ export default function EventForm({
           </div>
           <div className="ef-head-right">
             {!isNew && <StatusBadge status={status} />}
-            <button className="drawer-close" onClick={onClose}>
+            <button className="drawer-close" aria-label="Закрити панель заходу" onClick={() => leaveProfile(onClose)}>
               ×
             </button>
           </div>
@@ -597,14 +815,22 @@ export default function EventForm({
         {/* ── BODY ── */}
         <div className="drawer-body">
           <CaseLink kind="event" id={eventId} onOpen={onClose} />
-          {eventData?.activity_type === "adaptation" && adaptationLink && (
+          {eventData?.activity_type === "adaptation" && adaptationLink?.eventId === eventData.id && (
             <button
               className="btn ghost"
               onClick={() => {
                 onClose();
-                navigate(
-                  `/respondents/${adaptationLink.respondent_id}?section=adaptation&stage=${adaptationLink.stage_id}`,
-                );
+                const path = adaptationStagePath(adaptationLink.period_id, adaptationLink.stage_id);
+                if (path === location.pathname + location.search) return;
+                const samePeriod = location.pathname === path.split("?")[0];
+                navigate(path, {
+                  replace: samePeriod,
+                  state: samePeriod ? location.state : {
+                    returnTo: location.pathname + location.search,
+                    returnState: location.state,
+                    eventId: eventData.id,
+                  },
+                });
               }}
             >
               До етапу адаптації
@@ -616,7 +842,11 @@ export default function EventForm({
               onClick={() => {
                 onClose();
                 navigate(`/care/visits/${eventData.id}`, {
-                  state: { fromEvent: true },
+                  state: {
+                    fromEvent: true,
+                    returnTo: location.pathname + location.search,
+                    returnState: location.state,
+                  },
                 });
               }}
             >
@@ -632,13 +862,18 @@ export default function EventForm({
             !eventData.is_archived &&
             eventData.status !== "cancelled" &&
             (eventData.respondent_id || eventData.participants?.length > 0) && (
-              <div className="training-event-context">
-                {(eventData.participants?.length || 0) > 1 && (
+              <div className={screening ? "training-event-context screening-actions" : "training-event-context"}>
+                {screening && !multipleTestParticipants && (
+                  <strong className="screening-person">
+                    {eventData.respondent_name || pickerLabel(eventData.participants?.[0]?.user) || "Індивідуальний скринінг"}
+                  </strong>
+                )}
+                {multipleTestParticipants && (
                   <label>
                     Респондент
                     <select
                       className="select"
-                      value={testPerson}
+                      value={testRespondent || ""}
                       onChange={(e) => setTestPerson(e.target.value)}
                     >
                       <option value="">Оберіть учасника</option>
@@ -652,24 +887,26 @@ export default function EventForm({
                 )}
                 <button
                   type="button"
-                  className="btn ghost small"
-                  disabled={eventData.participants?.length > 1 && !testPerson}
-                  onClick={() => {
-                    const respondent =
-                      testPerson ||
-                      eventData.respondent_id ||
-                      eventData.participants?.[0]?.user_id;
+                  className={screening ? "btn primary small" : "btn ghost small"}
+                  disabled={!testRespondent}
+                  onClick={() => leaveProfile(() => {
                     const query = new URLSearchParams({
                       event: eventId,
-                      respondent,
+                      respondent: testRespondent,
                       new: "1",
                     });
                     onClose();
                     navigate(`/questionnaires?${query}`);
-                  }}
+                  })}
                 >
                   Призначити тестування
                 </button>
+                {onScreeningResult && eventData.activity_type === "screening" && (
+                  <button type="button" className="btn ghost small" disabled={!testRespondent}
+                    onClick={() => onScreeningResult(eventData, testRespondent)}>
+                    Внести результат із бланка
+                  </button>
+                )}
               </div>
             )}
           {workspaceEnabled && !isNew && activity === "ppsp" && (
@@ -680,7 +917,13 @@ export default function EventForm({
                 className="btn ghost small"
                 onClick={() => {
                   onClose();
-                  navigate(`/planning/ppsp?event=${eventId}`);
+                  const inJournal = location.pathname === "/planning/ppsp";
+                  const query = new URLSearchParams(inJournal ? location.search : "");
+                  query.set("event", eventId);
+                  navigate(`/planning/ppsp?${query}`, {
+                    replace: inJournal,
+                    state: inJournal ? location.state : { trainingReturn: location.pathname + location.search, returnState: location.state },
+                  });
                 }}
               >
                 Участь, години та результати →
@@ -695,7 +938,7 @@ export default function EventForm({
             <>
               {isReadOnly && (
                 <div className="ef-readonly-notice">
-                  Захід завершено або архівовано — редагування недоступне
+                  {eventData?.is_archived ? "Захід в архіві." : status === "cancelled" ? "Захід скасовано." : "Захід завершено."}
                 </div>
               )}
 
@@ -709,8 +952,8 @@ export default function EventForm({
                   />
                 )}
                 <div className="ef-row-time">
-                  <label className="field ef-date-field">
-                    <span className="field-label">
+                  <div className="field ef-date-field">
+                    <label className="field-label" htmlFor="plan-event-date">
                       Дата <span className="req">*</span>
                       {date && (
                         <span
@@ -723,13 +966,13 @@ export default function EventForm({
                           · {weekday(date)}
                         </span>
                       )}
-                    </span>
-                    <DateField
+                    </label>
+                    <DateField id="plan-event-date"
                       value={date}
                       onChange={(v) => setDate(v)}
                       disabled={isReadOnly}
                     />
-                  </label>
+                  </div>
                   <label className="field">
                     <span className="field-label">Початок</span>
                     <input
@@ -745,16 +988,16 @@ export default function EventForm({
                     <input
                       className="input"
                       type="time"
-                      value={endTime}
+                      value={calendarEntryOnly ? "" : endTime}
                       onChange={(e) => setEndTime(e.target.value)}
-                      disabled={isReadOnly}
+                      disabled={isReadOnly || calendarEntryOnly}
                     />
                   </label>
                 </div>
 
-                {isAdmin && (
-                  <label className="field" style={{ marginTop: 10 }}>
-                    <span className="field-label">Відповідальні психологи</span>
+                {canSchedule && (
+                  <div role="group" aria-labelledby="plan-event-assignees" className="field" style={{ marginTop: 10 }}>
+                    <span id="plan-event-assignees" className="field-label">Відповідальні психологи</span>
                     <div
                       style={{
                         display: "flex",
@@ -773,40 +1016,31 @@ export default function EventForm({
                       ].map((p) => {
                         const on = psychologistIds.includes(p.id);
                         return (
-                          <div
-                            key={p.id}
-                            className={
-                              "checkbox" +
-                              (on ? " on" : "") +
-                              (isReadOnly ? " disabled" : "")
-                            }
-                            onClick={() => {
-                              if (isReadOnly) return;
-                              setPsychologistIds((prev) =>
-                                prev.includes(p.id)
-                                  ? prev.length > 1
-                                    ? prev.filter((id) => id !== p.id)
-                                    : prev
-                                  : [...prev, p.id],
-                              );
-                            }}
-                          >
-                            <span className="checkbox-mark">
-                              {on ? "✓" : ""}
+                          <label className="check-row" key={p.id}>
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              disabled={isReadOnly || (on && psychologistIds.length === 1)}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                const update = () => setPsychologistIds(prev => checked
+                                  ? [...prev, p.id]
+                                  : prev.filter(id => id !== p.id));
+                                if (!isAdmin && isNew && isAdditional && checked && p.id !== currentUser?.id) leaveProfile(update);
+                                else update();
+                              }}
+                            />
+                            <span className="planning-assignee-name">
+                              <span className="checkbox-title">
+                                {[p.last_name, p.first_name, p.patronymic].filter(Boolean).join(" ") || p.username}
+                              </span>
+                              <small className="checkbox-desc">{p.username}</small>
                             </span>
-                            <div className="checkbox-content">
-                              <div className="checkbox-title">
-                                {[p.last_name, p.first_name, p.patronymic]
-                                  .filter(Boolean)
-                                  .join(" ") || p.username}
-                              </div>
-                              <div className="checkbox-desc">{p.username}</div>
-                            </div>
-                          </div>
+                          </label>
                         );
                       })}
                     </div>
-                  </label>
+                  </div>
                 )}
 
                 <div className="field" style={{ marginTop: 10 }}>
@@ -824,23 +1058,23 @@ export default function EventForm({
                         key={a.value}
                         role="radio"
                         aria-checked={activity === a.value}
-                        aria-disabled={isReadOnly}
-                        tabIndex={isReadOnly ? -1 : 0}
+                        aria-disabled={isReadOnly || recoveryTargetLocked}
+                        tabIndex={isReadOnly || recoveryTargetLocked ? -1 : 0}
                         onKeyDown={(e) => {
                           if (
-                            !isReadOnly &&
+                            a.value !== activity && !isReadOnly && !recoveryTargetLocked &&
                             (e.key === "Enter" || e.key === " ")
                           ) {
                             e.preventDefault();
-                            setActivity(a.value);
+                            selectActivity(a.value);
                           }
                         }}
                         className={
                           "activity-cell" +
                           (activity === a.value ? " on" : "") +
-                          (isReadOnly ? " disabled" : "")
+                          (isReadOnly || recoveryTargetLocked ? " disabled" : "")
                         }
-                        onClick={() => !isReadOnly && setActivity(a.value)}
+                        onClick={() => a.value !== activity && !isReadOnly && !recoveryTargetLocked && selectActivity(a.value)}
                       >
                         <div className="activity-code">{a.code}</div>
                         {a.code !== a.label && (
@@ -853,9 +1087,26 @@ export default function EventForm({
                 </div>
               </div>
 
+              {isAdditional && !calendarEntryOnly && (
+                <AdditionalWorkFields extra={extra} onExtra={setExtra} recipient={recipient} onRecipient={setRecipient}
+                  event={eventData} saving={saving} readOnly={isReadOnly} reason={correctionReason}
+                  onReason={setCorrectionReason} count={correctedCount} onCount={setCorrectedCount}
+                  changed={correctionChangedWork} onCorrect={correctAdditional} onCancel={() => leaveProfile(resetAdditional)}
+                  onEdit={() => {setCorrectedCount(String(eventData.actual_count ?? "")); setCorrectionReason("");}} />
+              )}
               {/* ── БЛОК 2: Зміст ── */}
               <div className="ef-block">
                 <div className="ef-block-label">Зміст і об'єкт</div>
+                {isRecovery && <fieldset className="recovery-format" disabled={isReadOnly || recoveryTargetLocked}>
+                  <legend>Формат зустрічі</legend>
+                  {[["individual","Індивідуальна"],["group","Групова"]].map(([value,label]) =>
+                    <label className="check-row" key={value}><input type="radio" name="recovery-format" checked={individualRecovery === (value === "individual")}
+                      disabled={value === "individual" && people.length > 1} onChange={() => leaveProfile(() => setRecoveryFormat(value))}/>{label}</label>)}
+                </fieldset>}
+                {isRecovery && status === "completed" && <div className="recovery-outcome">
+                  <strong>Загальний результат для календаря</strong>
+                  <p>{eventData.result || "Результат не внесено."}</p>
+                </div>}
                 <label className="field">
                   <span className="field-label">Зміст заходу</span>
                   <textarea
@@ -866,6 +1117,8 @@ export default function EventForm({
                     disabled={isReadOnly}
                   />
                 </label>
+                <Audience {...(isAdditional ? { className: "additional-audience" } : {})}>
+                  {isAdditional && <summary>Підрозділ та учасники{targetUnit && " · " + targetUnit}</summary>}
                 <div className="row-2" style={{ marginTop: 8 }}>
                   <label className="field">
                     <span className="field-label">Підрозділ / місце</span>
@@ -873,25 +1126,13 @@ export default function EventForm({
                       className="input"
                       value={targetUnit}
                       onChange={(e) => setTargetUnit(e.target.value)}
-                      disabled={isReadOnly}
+                      disabled={isReadOnly || recoveryTargetLocked}
                     />
                   </label>
                   <div className="field">
-                    <span className="field-label">
-                      Кого стосується захід
-                      {people.length > 1 && (
-                        <span
-                          style={{
-                            color: "var(--text-faint)",
-                            fontWeight: 400,
-                          }}
-                        >
-                          {" "}
-                          · {people.length} осіб
-                        </span>
-                      )}
-                    </span>
-
+                    {people.length > 0 && (
+                      <span className="field-label">Кого стосується захід{people.length > 1 && ` · ${people.length} осіб`}</span>
+                    )}
                     {people.length > 0 && (
                       <div
                         style={{
@@ -916,14 +1157,15 @@ export default function EventForm({
                             }}
                           >
                             {r.label}
-                            {!isReadOnly && (
+                            {!isReadOnly && !(recoveryTargetLocked && individualRecovery) && (
                               <button
                                 type="button"
-                                onClick={() =>
-                                  setPeople((prev) =>
-                                    prev.filter((x) => x.id !== r.id),
-                                  )
-                                }
+                                aria-label={`Прибрати зі складу: ${r.label}`}
+                                onClick={() => {
+                                  const remove = () => setPeople(prev => prev.filter(x => x.id !== r.id));
+                                  if (isRecovery && individualRecovery) leaveProfile(remove);
+                                  else remove();
+                                }}
                                 style={{
                                   border: 0,
                                   background: "none",
@@ -941,116 +1183,28 @@ export default function EventForm({
                       </div>
                     )}
 
-                    {!isReadOnly && (
-                      <>
-                        <input
-                          className="input"
-                          placeholder={
-                            people.length
-                              ? "Додати ще людину…"
-                              : "Знайти людину за прізвищем…"
-                          }
-                          value={respondentSearch}
-                          onChange={(e) => setRespondentSearch(e.target.value)}
-                          autoComplete="off"
-                        />
-                        {respondentSearch.trim() && (
-                          <ul
-                            style={{
-                              listStyle: "none",
-                              margin: "4px 0 0",
-                              padding: 0,
-                              border: "1px solid var(--line, #E8E4DC)",
-                              borderRadius: 6,
-                              maxHeight: 190,
-                              overflowY: "auto",
-                              background: "var(--bg, #fff)",
-                            }}
-                          >
-                            {respondents
-                              .filter((r) => !people.some((x) => x.id === r.id))
-                              .map((r) => (
-                                <li
-                                  key={r.id}
-                                  onClick={() => {
-                                    setPeople((prev) => [
-                                      ...prev,
-                                      { id: r.id, label: respondentLabel(r) },
-                                    ]);
-                                    setRespondentSearch("");
-                                    if (
-                                      r.personnel_category &&
-                                      people.length === 0
-                                    )
-                                      setCategory(r.personnel_category);
-                                  }}
-                                  style={{
-                                    padding: "7px 12px",
-                                    cursor: "pointer",
-                                    fontSize: 13,
-                                    borderBottom:
-                                      "1px solid var(--line-light, #F0F0F0)",
-                                  }}
-                                  onMouseEnter={(e) => {
-                                    e.currentTarget.style.background =
-                                      "var(--bg-hover, #F5F5F0)";
-                                  }}
-                                  onMouseLeave={(e) => {
-                                    e.currentTarget.style.background =
-                                      "transparent";
-                                  }}
-                                >
-                                  <div style={{ fontWeight: 600 }}>
-                                    {respondentLabel(r)}
-                                  </div>
-                                  {(r.military_rank ||
-                                    r.personnel_category) && (
-                                    <div
-                                      style={{
-                                        fontSize: 11,
-                                        color: "var(--text-faint)",
-                                      }}
-                                    >
-                                      {[
-                                        r.military_rank,
-                                        PERSONNEL_CATEGORIES.find(
-                                          (c) =>
-                                            c.value === r.personnel_category,
-                                        )?.label,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ")}
-                                    </div>
-                                  )}
-                                </li>
-                              ))}
-                            {respondents.filter(
-                              (r) => !people.some((x) => x.id === r.id),
-                            ).length === 0 && (
-                              <li
-                                style={{
-                                  padding: "7px 12px",
-                                  fontSize: 13,
-                                  color: "var(--text-faint)",
-                                }}
-                              >
-                                Нікого не знайдено. Заведіть людину в розділі
-                                «Особовий склад».
-                              </li>
-                            )}
-                          </ul>
-                        )}
-                        <div className="hint">
-                          Одна людина — індивідуальний захід, кілька — груповий.
-                          Для заходу на підрозділ залиште порожнім і заповніть
-                          «Підрозділ / місце».
-                        </div>
-                      </>
+                    {!isReadOnly && !(isRecovery && individualRecovery && people.length) && (
+                      <RespondentPicker
+                        label={people.length ? "Додати ще людину" : "Кого стосується захід"}
+                        required={false}
+                        pageSize={50}
+                        excludeIds={people.map((person) => person.id)}
+                        hint={isRecovery ? (individualRecovery ? "Оберіть людину, для якої плануєте зустріч." : "Якщо імена невідомі, вкажіть підрозділ або планову кількість осіб.") : "Для індивідуального заходу оберіть людину. Для поіменної групи додайте учасників. Для всього підрозділу заповніть «Підрозділ / місце»."}
+                        onSelectPerson={(person) => {
+                          const add = () => {
+                            if (isRecovery) setRecoveryFormat(individualRecovery ? "individual" : "group");
+                            if (!isTraining && !people.length && person.personnel_category) setCategory(person.personnel_category);
+                            setPeople((prev) => [...prev, { id: person.id, label: respondentLabel(person) }]);
+                          };
+                          if (isRecovery && individualRecovery) leaveProfile(add);
+                          else add();
+                        }}
+                      />
                     )}
                   </div>
                 </div>
 
-                {((!["recovery", "other"].includes(activity) &&
+                {((!["recovery", "other", "screening"].includes(activity) &&
                   (!workspaceEnabled || activity !== "ppsp")) ||
                   hrOfficerName) && (
                   <label className="field" style={{ marginTop: 10 }}>
@@ -1071,10 +1225,7 @@ export default function EventForm({
                       ))}
                     </datalist>
                     <div className="hint">
-                      Кому передається довідка з результатами ППВ. Кадровик
-                      працює в кадровому підрозділі й не веде облік у цій
-                      системі, тому вписується текстом — поле підказує прізвища,
-                      які вже вводили.
+                      Якщо є направлення, укажіть кадровика, якому передають довідку за результатами ППВ або ПсС.
                     </div>
                   </label>
                 )}
@@ -1105,8 +1256,7 @@ export default function EventForm({
                       disabled={isReadOnly}
                     />
                     <div className="hint">
-                      Захід на підрозділ — вкажіть, скільки людей плануєте
-                      охопити.
+                      Вкажіть, скільки людей плануєте охопити.
                     </div>
                   </label>
                 )}
@@ -1115,6 +1265,13 @@ export default function EventForm({
                   <span className="field-label">
                     Категорія особового складу
                   </span>
+                  {isAdditional || isTraining ? (
+                    <select className="select" aria-label="Категорія особового складу" value={category} disabled={isReadOnly} onChange={e => setCategory(e.target.value)}>
+                      <option value="">Не вказано</option>
+                      {PERSONNEL_CATEGORIES.filter(c => !c.extended || currentUser?.extended_categories_enabled || category === c.value)
+                        .map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                    </select>
+                  ) : (
                   <div
                     className="radio-group"
                     role="radiogroup"
@@ -1124,7 +1281,12 @@ export default function EventForm({
                       gridTemplateColumns: "repeat(2, 1fr)",
                     }}
                   >
-                    {PERSONNEL_CATEGORIES.map((c) => (
+                    {PERSONNEL_CATEGORIES.filter(
+                      (c) =>
+                        !c.extended ||
+                        currentUser?.extended_categories_enabled ||
+                        category === c.value,
+                    ).map((c) => (
                       <div
                         key={c.value}
                         role="radio"
@@ -1152,32 +1314,22 @@ export default function EventForm({
                         <span className="meta">{c.short}</span>
                       </div>
                     ))}
-                  </div>
+                  </div>)}
                 </div>
+                </Audience>
               </div>
 
-              {activity === "recovery" &&
-                ((newProfile ? profileAccess?.error : profile?.error) ? (
-                  <p className="hint">
-                    {newProfile ? profileAccess.error : profile.error}
-                  </p>
-                ) : (
-                  <RecoveryFields
-                    data={profileData}
-                    onChange={changeProfile}
-                    disabled={saving || !recoveryEditable}
-                    individual={
-                      !!(
-                        eventData?.respondent_id &&
-                        !eventData.participants?.length
-                      )
-                    }
-                    completed={status === "completed"}
-                    history={profile?.history}
-                    people={people}
-                    onCorrect={correctRecovery}
-                  />
-                ))}
+              {isRecovery && !calendarEntryOnly && (
+                !profileState ? <p role="status">Завантаження професійного запису…</p>
+                : profileState.error ? <p className="hint" role="alert">{profileState.error} {!profileState.denied && <button type="button" className="text-btn" onClick={() => setProfileRetry(n => n+1)}>Повторити</button>}</p>
+                : newProfile && !recoveryEditable ? <p className="hint">Професійний запис доступний для перегляду.</p>
+                : <RecoveryFields data={profileData} onChange={changeProfile}
+                    disabled={saving || !recoveryEditable || (status === "completed" && !correctingProfile)}
+                    individual={individualRecovery} completed={status === "completed"} history={profile?.history} people={people}
+                    canCorrect={status === "completed" && recoveryEditable} editing={correctingProfile}
+                    changed={correctionChanged} onEdit={() => setCorrectingProfile(true)}
+                    onCancelEdit={() => leaveProfile(stopCorrection)} onCorrect={correctRecovery} />
+              )}
               {/* ── Що внесено за цим заходом ── */}
               {!isNew &&
                 linked &&
@@ -1186,7 +1338,7 @@ export default function EventForm({
                   linked.certificates.length >
                   0 && (
                   <div className="ef-block">
-                    <div className="ef-block-label">Внесено за цим заходом</div>
+                    <div ref={resultHeading} tabIndex={-1} className="ef-block-label">Внесено за цим заходом</div>
                     <ul
                       style={{
                         listStyle: "none",
@@ -1224,8 +1376,16 @@ export default function EventForm({
                               >
                                 {r.methodic?.short_name || r.methodic?.name}
                               </button>
+                            ) : eventData.activity_type === "screening" && onScreeningResult ? (
+                              <button type="button" className="text-btn"
+                                onClick={() => onScreeningResult(eventData, r.respondent?.id, r.id)}>
+                                {r.methodic?.short_name || r.methodic?.name}
+                              </button>
                             ) : (
                               r.methodic?.short_name || r.methodic?.name
+                            )}
+                            {screening && multipleTestParticipants && r.respondent && (
+                              <small className="sub">{personLabel(r.respondent)}</small>
                             )}
                             {r.is_valid === false && (
                               <span style={{ color: "#C0392B" }}>
@@ -1377,13 +1537,15 @@ export default function EventForm({
                       {history.map((h) => (
                         <div key={h.id} className="ef-history-row">
                           <span className="ef-history-time">
-                            {h.created_at?.slice(0, 16).replace("T", " ")}
+                            {fmtKyivDateTime(h.created_at)}
                           </span>
                           <span className="ef-history-type">
                             {EVENT_HISTORY_LABELS[h.event_type] || h.event_type}
                           </span>
                           <span className="ef-history-desc">
                             {formatEventHistoryDescription(h)}
+                            {isAdditional && h.description?.startsWith("Уточнено облік") && h.schedule_change?.details &&
+                              additionalChanges(h.schedule_change.details).map(line => <small className="additional-history-change" key={line}>{line}</small>)}
                             {h.schedule_change?.details &&
                               (() => {
                                 const { before, after } =
@@ -1393,8 +1555,8 @@ export default function EventForm({
                                     before.start !== after.start ||
                                     before.end !== after.end) && (
                                     <small style={{ display: "block" }}>
-                                      {before.date} {before.start?.slice(0, 5)}–
-                                      {before.end?.slice(0, 5)} → {after.date}{" "}
+                                      {formatPlanningDate(before.date)} {before.start?.slice(0, 5)}–
+                                      {before.end?.slice(0, 5)} → {formatPlanningDate(after.date)}{" "}
                                       {after.start?.slice(0, 5)}–
                                       {after.end?.slice(0, 5)}
                                     </small>
@@ -1423,13 +1585,13 @@ export default function EventForm({
                 автор <b>{eventData.created_by?.username || "—"}</b>
               </div>
             )}
-            <div className="ef-footer-actions">
+            <div className={isNew ? "ef-footer-actions ef-create-actions" : "ef-footer-actions"}>
               {/* Нова форма */}
               {isNew && (
                 <>
                   <button
                     className="btn ghost"
-                    onClick={onClose}
+                    onClick={() => leaveProfile(onClose)}
                     disabled={saving}
                   >
                     Скасувати
@@ -1476,7 +1638,7 @@ export default function EventForm({
                   <div style={{ flex: 1 }} />
                   <button
                     className="btn ghost"
-                    onClick={onClose}
+                    onClick={() => leaveProfile(onClose)}
                     disabled={saving}
                   >
                     Закрити
@@ -1518,7 +1680,7 @@ export default function EventForm({
                   <div style={{ flex: 1 }} />
                   <button
                     className="btn ghost"
-                    onClick={onClose}
+                    onClick={() => leaveProfile(onClose)}
                     disabled={saving}
                   >
                     Закрити
@@ -1533,7 +1695,7 @@ export default function EventForm({
                   <button
                     className="btn primary"
                     onClick={() => openAction("complete")}
-                    disabled={saving}
+                    disabled={saving || (isRecovery && (!profile || Boolean(profile.error)))}
                   >
                     ✓ Виконано
                   </button>
@@ -1543,21 +1705,15 @@ export default function EventForm({
               {/* Завершений / скасований */}
               {!isNew && isFinal && !eventData?.is_archived && (
                 <>
-                  <button
-                    className="btn ghost small"
-                    hidden={
-                      ["recovery", "other"].includes(activity) &&
-                      !eventData.can_archive_professional
-                    }
-                    onClick={() => openAction("archive")}
-                    disabled={saving}
-                  >
-                    Архівувати
-                  </button>
+                  {(!["recovery", "other"].includes(activity) || eventData.can_archive_professional) && (
+                    <button className="btn ghost small" onClick={() => openAction("archive")} disabled={saving}>
+                      Архівувати
+                    </button>
+                  )}
                   <div style={{ flex: 1 }} />
                   <button
                     className="btn ghost"
-                    onClick={onClose}
+                    onClick={() => leaveProfile(onClose)}
                     disabled={saving}
                   >
                     Закрити
@@ -1569,7 +1725,7 @@ export default function EventForm({
               {!isNew && eventData?.is_archived && (
                 <>
                   <div style={{ flex: 1 }} />
-                  <button className="btn ghost" onClick={onClose}>
+                  <button className="btn ghost" onClick={() => leaveProfile(onClose)}>
                     Закрити
                   </button>
                 </>
@@ -1579,18 +1735,24 @@ export default function EventForm({
         )}
       </aside>
 
+      {discard && <ConfirmDialog title={isAdditional ? "Відкинути зміни обліку?" : "Відкинути зміни професійного запису?"}
+        confirmText="Відкинути зміни" cancelText="Продовжити редагування" danger onCancel={() => setDiscard(null)}
+        onConfirm={() => {
+          setDiscard(null);
+          if (isAdditional) resetAdditional();
+          else { setProfileDirty(false); setProfileData(profile?.data || {}); }
+          discard();
+        }} />}
       {/* ── ДІАЛОГИ ── */}
       {actionDialog === "complete" && (
         <ConfirmDialog
+          className="planning-confirm"
           title="Позначити захід виконаним"
           confirmText="✓ Виконано"
           disabled={
             saving ||
-            (activity === "recovery" &&
-              ((actionForm.actualCount ?? defaultActualCount) === "" ||
-                (actionForm.confirmed?.length || 0) >
-                  Number(actionForm.actualCount ?? defaultActualCount) ||
-                (!isNew && !profile)))
+            (isRecovery && (invalidAttendance || !profile || !!profile.error)) ||
+            Boolean(completionError)
           }
           cancelDisabled={saving}
           onCancel={closeAction}
@@ -1619,20 +1781,23 @@ export default function EventForm({
                 · {eventData.planned_count ?? "кількість не вказано"}
               </span>
             )}
-            <span className="field-label">Фактична к-сть осіб</span>
+            <span className="field-label">{isAdditional && extra?.kind === "children" ? "Фактична кількість дітей" : "Фактична кількість осіб"}</span>
             <input
               className="input"
               type="number"
               min="0"
               style={{ maxWidth: 120 }}
+              aria-label={isAdditional && extra?.kind === "children" ? "Фактична кількість дітей" : "Фактична кількість осіб"} max={isRecovery && individualRecovery ? 1 : undefined}
               value={actionForm.actualCount ?? defaultActualCount}
               onChange={(e) => setActionField("actualCount", e.target.value)}
             />
             <div className="hint">
               {activity === "recovery"
-                ? eventData.respondent_id && !eventData.participants?.length
+                ? isIndividualRecovery(eventData)
                   ? "1 — респондент був присутній, 0 — не був."
                   : "Вкажіть фактичну кількість, включно з присутніми без поіменної відмітки."
+                : isTraining ? "Якщо явку повністю відмічено в журналі ППсП, залиште поле порожнім. Кількість буде взято з журналу. Для неповного списку вкажіть загальну кількість, якщо вона відома."
+                : isAdditional ? "Якщо кількість невідома, залиште поле порожнім."
                 : isSinglePerson
                   ? "Захід на одну людину."
                   : countIsKnown
@@ -1640,8 +1805,16 @@ export default function EventForm({
                     : "Скільки людей фактично охоплено."}
             </div>
           </label>
+          {isAdditional && workDetails && <label className="field">
+            <span className="field-label">Фактична тривалість, хв</span>
+            <input className="input additional-number" type="number" min="0" max="1440"
+              value={actionForm.minutes ?? workDetails.minutes ?? ""}
+              onChange={e => setActionField("minutes", e.target.value)} />
+          </label>}
+          {completionError && <p role="alert" className="ef-error">{completionError}</p>}
+          {isRecovery && actualInput !== "" && invalidAttendance && <p className="ef-error" role="alert">{individualRecovery ? "Вкажіть 0 або 1." : "Фактична кількість має бути цілою та охоплювати всіх позначених учасників."}</p>}
           {recoveryEditable &&
-            !(eventData.respondent_id && !eventData.participants?.length) && (
+            !isIndividualRecovery(eventData) && (
               <Attendance
                 people={people}
                 value={actionForm.confirmed || []}
@@ -1652,6 +1825,7 @@ export default function EventForm({
       )}
       {actionDialog === "postpone" && (
         <ConfirmDialog
+          className="planning-confirm"
           title="Перенести захід"
           confirmText="Перенести"
           disabled={
@@ -1663,23 +1837,23 @@ export default function EventForm({
         >
           {errorNotice}
           <p>
-            Було: {eventData.date} ·{" "}
+            Було: {formatPlanningDate(eventData.date)} ·{" "}
             {eventData.start_time
               ? eventData.start_time.slice(0, 5) +
                 "–" +
                 (eventData.end_time?.slice(0, 5) || "…")
               : "без часу"}
           </p>
-          <label className="field">
-            <span className="field-label">Нова дата (необов'язково)</span>
+          <div className="field">
+            <label className="field-label" htmlFor="plan-move-date">Нова дата (необов'язково)</label>
             <DateField
-              value={actionForm.newDate || ""}
+              id="plan-move-date" value={actionForm.newDate || ""}
               onChange={(v) => setActionField("newDate", v)}
             />
-          </label>
+          </div>
           {!actionForm.newDate && (
             <p className="hint">
-              Без нової дати зустріч залишиться на {eventData.date}.
+              Без нової дати зустріч залишиться на {formatPlanningDate(eventData.date)}.
             </p>
           )}
           <PlanningDateNotice
@@ -1757,8 +1931,10 @@ export default function EventForm({
       )}
       {actionDialog === "cancel" && (
         <ConfirmDialog
+          className="planning-confirm"
           title="Скасувати захід?"
-          confirmText="Скасувати"
+          cancelText="Назад"
+          confirmText="Скасувати захід"
           danger
           disabled={saving || !actionForm.reason?.trim()}
           cancelDisabled={saving}
@@ -1781,6 +1957,7 @@ export default function EventForm({
       )}
       {actionDialog === "archive" && (
         <ConfirmDialog
+          className="planning-confirm"
           title="Архівувати захід?"
           message="Запис буде приховано з активного журналу планування."
           confirmText="Архівувати"
@@ -1806,6 +1983,7 @@ export default function EventForm({
       )}
       {actionDialog === "delete" && (
         <ConfirmDialog
+          className="planning-confirm"
           title="Видалити чернетку?"
           message="Цю дію не можна буде скасувати."
           confirmText="Видалити"

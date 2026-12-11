@@ -1,30 +1,147 @@
+import { additionalLabel } from "../lib/additional-work.js";
+import PlanningFilters from "../components/PlanningFilters.jsx";
+import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { useRef, useState, useMemo, useEffect, useCallback } from "react";
 import { events as eventsApi, users } from "../api/index.js";
 import { ACTIVITY_TYPES, PERSONNEL_CATEGORIES } from "../data.js";
 import { StatusBadge } from "../components/StatusBadge.jsx";
 import DateField from "../components/DateField.jsx";
 import Icon from "../components/Icon.jsx";
-import { calendarDate } from "../lib/dates.js";
+import {
+  EVENT_STATUSES,
+  formatPlanningDate,
+  kyivCalendarDay,
+} from "../lib/planning-calendar.js";
 import { lazy, Suspense } from "react";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 const CalendarPlanning = lazy(() => import("./CalendarPlanning.jsx"));
+
+function dateInPeriod(cursor, { from, to }) {
+  if (from && cursor < from) return from;
+  if (to && cursor > to) return from || to;
+  return cursor;
+}
 
 export default function PlanningPage({ onNewEvent, ...props }) {
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const { features } = useUiFeatures();
-  const [legacy, setLegacy] = useState(false);
+  const location = useLocation();
+  const saved = location.state?.planningView;
+  const [mobile, setMobile] = useState(() =>
+    Boolean(window.matchMedia?.("(max-width: 700px)").matches),
+  );
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 700px)");
+    const changed = () => setMobile(Boolean(media?.matches));
+    media?.addEventListener("change", changed);
+    return () => media?.removeEventListener("change", changed);
+  }, []);
+  const [legacy, setLegacy] = useState(saved?.legacy ?? false);
+  const calendar = useRef(null);
+  const [cursor, setCursor] = useState(
+    () => saved?.cursor ?? kyivCalendarDay(),
+  );
+  const [calendarView, setCalendarView] = useState(
+    saved?.calendarView ?? (mobile ? "listWeek" : "dayGridMonth"),
+  );
+  const [period, setPeriod] = useState(
+    () =>
+      saved?.period ?? {
+        from: kyivCalendarDay(-7),
+        to: kyivCalendarDay(13),
+      },
+  );
+  const [archived, setArchived] = useState(saved?.archived ?? false);
+  const [activeStatuses, setActiveStatuses] = useState(
+    saved?.activeStatuses ?? ["planned"],
+  );
+  const [archiveStatuses, setArchiveStatuses] = useState(
+    saved?.archiveStatuses ?? [],
+  );
+  const [search, setSearch] = useState(saved?.search ?? "");
+  const [psychologist, setPsychologist] = useState(
+    saved?.psychologist ?? "all",
+  );
+  const [pagination, savePage] = useState(
+    saved?.pagination ?? { key: "", page: 1 },
+  );
+  const [revision, setRevision] = useState(0);
+  const [notice, setNotice] = useState(null);
+  useEffect(() => {
+    window.__planningReload = (event) => {
+      setRevision((value) => value + 1);
+      setNotice(
+        event?.id
+          ? {
+              id: event.id,
+              date: event.date,
+              status: event.status,
+              is_archived: event.is_archived,
+            }
+          : null,
+      );
+      if (!event?.date) return;
+      const isArchive = !!event.is_archived;
+      if (isArchive) setLegacy(true);
+      setArchived(isArchive);
+      const changeStatuses = isArchive ? setArchiveStatuses : setActiveStatuses;
+      changeStatuses((old) =>
+        old.length && !old.includes(event.status)
+          ? [...old, event.status]
+          : old,
+      );
+      setCursor(event.date);
+      calendar.current?.getApi().gotoDate(event.date);
+      setPeriod((old) =>
+        (!old.from || event.date >= old.from) &&
+        (!old.to || event.date <= old.to)
+          ? old
+          : { from: event.date, to: event.date },
+      );
+    };
+    return () => {
+      window.__planningReload = null;
+    };
+  }, []);
+  const calendarMoved = useCallback((date, view, range) => {
+    setCursor(date);
+    setCalendarView(view);
+    setPeriod((old) =>
+      old.from === range.from && old.to === range.to ? old : range,
+    );
+  }, []);
+  function backToCalendar() {
+    setArchived(false);
+    if (!period.from || !period.to || period.from <= period.to)
+      setCursor(dateInPeriod(cursor, period));
+    setLegacy(false);
+  }
   const [params, setParams] = useSearchParams();
-  const requestedActivity = params.get("activity");
-  const activity = ACTIVITY_TYPES.some((a) => a.value === requestedActivity)
-    ? requestedActivity
-    : "all";
-  const initialActivityType = activity === "all" ? undefined : activity;
+  const requested = params.get("activity") || "";
+  const activities = useMemo(
+    () =>
+      ACTIVITY_TYPES.filter((type) =>
+        requested.split(",").includes(type.value),
+      ).map((type) => type.value),
+    [requested],
+  );
+  const activity = activities.join(",") || "all";
+  const objectKind = params.get("object") || "";
+  const unit = params.get("unit") || "";
+  const initialActivityType =
+    activities.length === 1
+      ? activities[0]
+      : objectKind === "group"
+        ? ["spd", "screening"].find(
+            (type) => !activities.length || activities.includes(type),
+          )
+        : undefined;
   const autoNew = params.get("new");
   useEffect(() => {
     if (!autoNew) return;
-    onNewEvent(undefined, undefined, initialActivityType);
+    onNewEvent(undefined, undefined, initialActivityType, unit);
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
@@ -33,29 +150,145 @@ export default function PlanningPage({ onNewEvent, ...props }) {
       },
       { replace: true },
     );
-  }, [autoNew, initialActivityType, onNewEvent, setParams]);
+  }, [autoNew, initialActivityType, onNewEvent, setParams, unit]);
+  const calendarScope = params.get("area") || "";
+  function field(key, value) {
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  }
+  function openEvent(id, tab) {
+    const planningView = {
+      cursor,
+      calendarView,
+      period,
+      legacy,
+      archived,
+      activeStatuses,
+      archiveStatuses,
+      search,
+      psychologist,
+      pagination,
+    };
+    setParams(params, {
+      replace: true,
+      preventScrollReset: true,
+      state: { ...location.state, planningView },
+    });
+    props.onOpenEvent(id, tab);
+  }
   const planning = {
+    mobile,
+    pagination,
+    savePage,
+    calendar,
+    cursor,
+    setCursor,
+    calendarView,
+    calendarMoved,
+    period,
+    setPeriod,
+    archived,
+    setArchived,
+    search,
+    setSearch,
+    psychologist,
+    setPsychologist,
+    revision,
+    statuses: archived ? archiveStatuses : activeStatuses,
+    setStatuses: archived ? setArchiveStatuses : setActiveStatuses,
+    objectKind,
+    unit,
+    calendarScope,
+    activityFilter: (
+      <FilterMultiSelect
+        className="planning-activity-filter"
+        label="Вид заходу"
+        placeholder={activities.length ? undefined : "Усі види"}
+        data={ACTIVITY_TYPES.map((a) => ({ value: a.value, label: a.label }))}
+        value={activities}
+        onChange={(values) => field("activity", values.join(","))}
+        clearLabel="Очистити види заходів"
+      />
+    ),
+    subjectFilters: (
+      <>
+        <label className="field">
+          <span className="field-label">Календар</span>
+          <select
+            className="select"
+            aria-label="Календар"
+            value={calendarScope}
+            onChange={(e) => field("area", e.target.value)}
+          >
+            <option value="">
+              {props.isAdmin ? "У межах доступу" : "Мої заходи"}
+            </option>
+            <option value="unit">Підрозділ психологічної служби</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">Об’єкт</span>
+          <select
+            className="select"
+            aria-label="Об’єкт"
+            value={objectKind}
+            onChange={(e) => field("object", e.target.value)}
+          >
+            <option value="">Усі</option>
+            <option value="group">Групове дослідження</option>
+            <option value="person">Іменна участь</option>
+            <option value="specialist">Отримувач-фахівець</option>
+          </select>
+        </label>
+        <label className="field">
+          <span className="field-label">Підрозділ</span>
+          <input
+            className="input"
+            aria-label="Підрозділ"
+            value={unit}
+            placeholder="Назва підрозділу"
+            onChange={(e) => field("unit", e.target.value)}
+          />
+        </label>
+      </>
+    ),
+
     ...props,
+    onOpenEvent: openEvent,
     activity,
-    onActivityChange(value) {
+    onActivityChange(value, reset = false) {
       setParams(
         (previous) => {
           const next = new URLSearchParams(previous);
-          if (value === "all") next.delete("activity");
-          else next.set("activity", value);
+          if (value === "all") {
+            next.delete("activity");
+            if (reset) {
+              next.delete("object");
+              next.delete("unit");
+              next.delete("area");
+            }
+          } else next.set("activity", value);
           return next;
         },
         { replace: true, preventScrollReset: true },
       );
     },
-    onNewEvent: (date, time) => onNewEvent(date, time, initialActivityType),
+    onNewEvent: (date, time) =>
+      onNewEvent(date, time, initialActivityType, unit),
   };
   const content = !features.calendar ? (
     <LegacyPlanningPage {...planning} />
   ) : legacy ? (
     <>
       <div className="planning-return">
-        <button className="btn ghost" onClick={() => setLegacy(false)}>
+        <button className="btn ghost" onClick={backToCalendar}>
           ← До календаря
         </button>
       </div>
@@ -76,10 +309,22 @@ export default function PlanningPage({ onNewEvent, ...props }) {
     <>
       {workspaceEnabled && (
         <div className="planning-workspace-link">
-          <Link to="/planning/ppsp">
+          <Link to={{ pathname: "/planning/ppsp", search: location.state?.trainingSearch || "" }}>
             <Icon name="book" size={16} />
             Облік ППсП <Icon name="chevron" size={14} />
           </Link>
+        </div>
+      )}
+      {notice && (
+        <div className="planning-notice" role="status">
+          <span>
+            {notice.is_archived ? "Перенесено до архіву" : "Захід збережено"} ·{" "}
+            {formatPlanningDate(notice.date)} ·{" "}
+            {EVENT_STATUSES.find((s) => s.value === notice.status)?.label}
+          </span>
+          <button className="text-btn" onClick={() => openEvent(notice.id)}>
+            Відкрити захід
+          </button>
         </div>
       )}
       {content}
@@ -87,27 +332,6 @@ export default function PlanningPage({ onNewEvent, ...props }) {
   );
 }
 
-const STATUSES = [
-  { value: "draft", label: "Чернетка", color: "var(--st-draft)" },
-  { value: "planned", label: "Заплановано", color: "var(--st-planned)" },
-  { value: "completed", label: "Виконано", color: "var(--st-completed)" },
-  { value: "overdue", label: "Прострочено", color: "var(--st-overdue)" },
-  { value: "postponed", label: "Перенесено", color: "var(--st-postponed)" },
-  { value: "cancelled", label: "Скасовано", color: "var(--st-cancelled)" },
-];
-
-function isoDate(d) {
-  return calendarDate(d);
-}
-function dateOffset(days) {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + days);
-  return d;
-}
-function formatShortDate(iso) {
-  return iso?.split("-").reverse().join(".") || "—";
-}
 function formatDayLong(iso) {
   if (!iso) return "—";
   const d = new Date(iso + "T00:00:00");
@@ -141,7 +365,7 @@ function dayMonthName(iso) {
 function relativeDay(iso) {
   if (!iso) return "—";
   const diff = Math.round(
-    (new Date(iso + "T00:00:00") - dateOffset(0)) / 86400000,
+    (Date.parse(iso) - Date.parse(kyivCalendarDay())) / 86400000,
   );
   if (diff === 0) return "сьогодні";
   if (diff === 1) return "завтра";
@@ -178,124 +402,157 @@ function ActivityChip({ value }) {
 }
 
 function LegacyPlanningPage({
+  mobile,
+  pagination,
+  savePage,
+  period,
+  setPeriod,
+  archived,
+  setArchived,
+  cursor,
+  revision,
+  statuses,
+  setStatuses,
+  search,
+  setSearch,
+  psychologist: psyFilter,
+  setPsychologist: setPsyFilter,
   onOpenEvent,
   onNewEvent,
   isAdmin,
   activity,
+  objectKind,
+  unit,
+  calendarScope,
+  subjectFilters,
+  activityFilter,
   onActivityChange,
 }) {
-  const [from, setFrom] = useState(isoDate(dateOffset(-7)));
-  const [to, setTo] = useState(isoDate(dateOffset(13)));
-  const [archived, setArchived] = useState(false);
-  const [psyFilter, setPsyFilter] = useState("all");
+  const { from, to } = period;
+  const validRange = !from || !to || from <= to;
   const [psychologists, setPsychologists] = useState([]);
-  const [statuses, setStatuses] = useState(["planned"]);
-  const [search, setSearch] = useState("");
-  const [page, setPage] = useState(1);
+  const [retry, setRetry] = useState(0);
+  const filterKey = JSON.stringify([
+    activity,
+    objectKind,
+    unit,
+    calendarScope,
+    from,
+    to,
+    archived,
+    psyFilter,
+    statuses,
+    search,
+  ]);
+  const page = pagination.key === filterKey ? pagination.page : 1;
+  const setPage = useCallback(
+    (value) =>
+      savePage((old) => ({
+        key: filterKey,
+        page:
+          typeof value === "function"
+            ? value(old.key === filterKey ? old.page : 1)
+            : value,
+      })),
+    [filterKey, savePage],
+  );
   const PAGE_SIZE = 100;
 
-  const [evList, setEvList] = useState(null);
-  const [loadErr, setLoadErr] = useState(null);
-
+  const [response, setResponse] = useState(null);
+  const requestKey = JSON.stringify([
+    filterKey,
+    page,
+    revision,
+    retry,
+    isAdmin,
+  ]);
+  useEffect(() => {
+    if (!validRange) return;
+    let live = true;
+    const timer = setTimeout(async () => {
+      try {
+        const res = await eventsApi.list({
+          date__gte: from,
+          date__lte: to,
+          page_size: PAGE_SIZE,
+          page,
+          is_archived: archived,
+          statuses,
+          search,
+          calendar_scope: calendarScope || undefined,
+          object_kind: objectKind || undefined,
+          unit: unit || undefined,
+          ...(activity !== "all"
+            ? { activity_types: activity.split(",") }
+            : {}),
+          ...(isAdmin && psyFilter !== "all"
+            ? { psychologist_id: psyFilter }
+            : {}),
+        });
+        if (live) {
+          if (page > 1 && (page - 1) * PAGE_SIZE >= res.total)
+            setPage(Math.max(1, Math.ceil(res.total / PAGE_SIZE)));
+          else setResponse({ key: requestKey, data: res });
+        }
+      } catch (err) {
+        if (live) setResponse({ key: requestKey, error: err.message });
+      }
+    }, 0);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [
+    validRange,
+    requestKey,
+    from,
+    to,
+    page,
+    archived,
+    statuses,
+    search,
+    calendarScope,
+    objectKind,
+    unit,
+    activity,
+    isAdmin,
+    psyFilter,
+    setPage,
+  ]);
   useEffect(() => {
     if (!isAdmin) return;
+    let live = true;
     users
       .list({ role: "psychologist", page_size: 100 })
-      .then((res) => setPsychologists(res.items || []))
+      .then((res) => {
+        if (live) setPsychologists(res.items || []);
+      })
       .catch(() => {});
-  }, [isAdmin]);
-
-  const pendingLoad = useRef(0);
-  const loadEvents = useCallback(async () => {
-    const generation = ++pendingLoad.current;
-    setLoadErr(null);
-    try {
-      const params = {
-        date__gte: from,
-        date__lte: to,
-        page_size: PAGE_SIZE,
-        page,
-        is_archived: archived,
-      };
-      if (activity !== "all") params.activity_type = activity;
-      if (isAdmin && psyFilter !== "all") params.psychologist_id = psyFilter;
-      const res = await eventsApi.list(params);
-      const items = res.items || res;
-      if (generation === pendingLoad.current) setEvList(items);
-    } catch (err) {
-      if (generation !== pendingLoad.current) return;
-      setLoadErr(err.message);
-      setEvList([]);
-    }
-  }, [from, to, activity, psyFilter, page, isAdmin, archived]);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => loadEvents(), 0);
-    return () => window.clearTimeout(t);
-  }, [loadEvents]);
-
-  useEffect(() => {
-    window.__planningReload = (event) => {
-      if (event?.status === "postponed" && !event.is_archived) {
-        if (event.date < from || event.date > to) {
-          setFrom(event.date);
-          setTo(event.date);
-        }
-        setPage(1);
-        setStatuses((old) =>
-          old.length && !old.includes("postponed")
-            ? [...old, "postponed"]
-            : old,
-        );
-      }
-      loadEvents();
-    };
     return () => {
-      window.__planningReload = null;
+      live = false;
     };
-  }, [loadEvents, from, to]);
-
-  const filtered = useMemo(() => {
-    if (!evList) return [];
-    return evList.filter((e) => {
-      if (statuses.length > 0 && !statuses.includes(e.status)) return false;
-      if (
-        search &&
-        !(e.content || "").toLowerCase().includes(search.toLowerCase()) &&
-        !(e.target_unit || "").toLowerCase().includes(search.toLowerCase())
-      )
-        return false;
-      return true;
-    });
-  }, [evList, statuses, search]);
-
-  const statusCounts = useMemo(() => {
-    const counts = {};
-    STATUSES.forEach((s) => {
-      counts[s.value] = 0;
-    });
-    (evList || []).forEach((e) => {
-      if (counts[e.status] !== undefined) counts[e.status]++;
-    });
-    return counts;
-  }, [evList]);
-
+  }, [isAdmin]);
+  const result = validRange && response?.key === requestKey ? response : null;
+  const filtered = result?.data?.items || [];
+  const total = result?.data?.total ?? filtered.length;
+  const statusCounts = result?.data?.status_counts || {};
   function toggleStatus(s) {
+    setPage(1);
     setStatuses((prev) =>
       prev.includes(s) ? prev.filter((x) => x !== s) : [...prev, s],
     );
   }
 
-  const todayIso = isoDate(dateOffset(0));
+  const todayIso = kyivCalendarDay();
 
   return (
-    <div className="page">
+    <div className="page planning-period">
       <div className="page-head">
         <div className="page-title-row">
           <h1 className="page-title">Планування заходів</h1>
           <div className="page-counter">
             показано <b>{filtered.length}</b> · діапазон{" "}
-            <b>{formatShortDate(from)}</b> — <b>{formatShortDate(to)}</b>
+            <b>{formatPlanningDate(from)}</b> — <b>{formatPlanningDate(to)}</b>
           </div>
         </div>
         <div className="page-actions">
@@ -310,151 +567,168 @@ function LegacyPlanningPage({
             />{" "}
             Архів
           </label>
-          <button className="btn primary" onClick={() => onNewEvent()}>
+          <button
+            className="btn primary"
+            onClick={() =>
+              onNewEvent(validRange ? dateInPeriod(cursor, period) : cursor)
+            }
+          >
             ＋ Новий захід
           </button>
         </div>
       </div>
 
-      <div className="filterbar">
-        <label className="field" style={{ minWidth: 240 }}>
-          <span className="field-label">Період</span>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <div style={{ width: 150 }}>
+      <PlanningFilters mobile={mobile} statuses={statuses}>
+        <div className="filterbar ready-filterbar">
+          <div className="filter-date-range" role="group" aria-label="Період">
+            <div className="field">
+              <label className="field-label" htmlFor="planning-from">
+                Від
+              </label>
               <DateField
+                id="planning-from"
                 value={from}
                 onChange={(v) => {
-                  setFrom(v);
+                  setPeriod((range) => ({ ...range, from: v }));
                   setPage(1);
                 }}
               />
             </div>
-            <span
-              style={{ color: "var(--text-faint)", fontFamily: "var(--mono)" }}
-            >
-              →
-            </span>
-            <div style={{ width: 150 }}>
+            <div className="field">
+              <label className="field-label" htmlFor="planning-to">
+                До
+              </label>
               <DateField
+                id="planning-to"
                 value={to}
                 onChange={(v) => {
-                  setTo(v);
+                  setPeriod((range) => ({ ...range, to: v }));
                   setPage(1);
                 }}
               />
             </div>
           </div>
-        </label>
-        <label className="field" style={{ minWidth: 200 }}>
-          <span className="field-label">Вид заходу</span>
-          <select
-            className="select"
-            value={activity}
-            onChange={(e) => {
-              onActivityChange(e.target.value);
-              setPage(1);
-            }}
-          >
-            <option value="all">— усі —</option>
-            {ACTIVITY_TYPES.map((a) => (
-              <option key={a.value} value={a.value}>
-                {a.code} · {a.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        {isAdmin && (
-          <label className="field" style={{ minWidth: 160 }}>
-            <span className="field-label">Психолог</span>
-            <select
-              className="select"
-              value={psyFilter}
+          {activityFilter}
+          {isAdmin && (
+            <label className="field" style={{ minWidth: 160 }}>
+              <span className="field-label">Психолог</span>
+              <select
+                className="select"
+                value={psyFilter}
+                onChange={(e) => {
+                  setPsyFilter(e.target.value);
+                  setPage(1);
+                }}
+              >
+                <option value="all">— усі —</option>
+                {psychologists.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {[p.last_name, p.first_name ? p.first_name[0] + "." : null]
+                      .filter(Boolean)
+                      .join(" ") || p.username}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {subjectFilters}
+          <label className="field grow">
+            <span className="field-label">Пошук</span>
+            <input
+              className="input"
+              placeholder="Зміст, підрозділ або респондент"
+              value={search}
               onChange={(e) => {
-                setPsyFilter(e.target.value);
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+            />
+          </label>
+          <div className="right">
+            <button
+              className="btn ghost"
+              onClick={() => {
+                setStatuses(archived ? [] : ["planned"]);
+                onActivityChange("all", true);
+                setPsyFilter("all");
+                setSearch("");
                 setPage(1);
               }}
             >
-              <option value="all">— усі —</option>
-              {psychologists.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {[p.last_name, p.first_name ? p.first_name[0] + "." : null]
-                    .filter(Boolean)
-                    .join(" ") || p.username}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label className="field grow">
-          <span className="field-label">Пошук</span>
-          <input
-            className="input"
-            placeholder="зміст або підрозділ…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <div className="right">
-          <button
-            className="btn ghost"
-            onClick={() => {
-              setStatuses(["planned"]);
-              onActivityChange("all");
-              setPsyFilter("all");
-              setSearch("");
-              setPage(1);
-            }}
-          >
-            Скинути
-          </button>
-        </div>
-      </div>
-
-      <div className="statusbar-pills">
-        <span className="lbl">Статус</span>
-        {STATUSES.map((s) => {
-          const on = statuses.includes(s.value);
-          return (
-            <button
-              key={s.value}
-              className={"pill" + (on ? " on" : "")}
-              style={on ? { borderColor: s.color, color: s.color } : {}}
-              onClick={() => toggleStatus(s.value)}
-            >
-              <span
-                className="dot"
-                style={{ background: on ? s.color : "var(--text-faint)" }}
-              />
-              {s.label}
-              <span className="cnt" style={on ? { color: s.color } : {}}>
-                {statusCounts[s.value] || 0}
-              </span>
+              Скинути
             </button>
-          );
-        })}
-      </div>
-
-      {loadErr && (
-        <div
-          style={{
-            margin: "12px 24px",
-            padding: "8px 14px",
-            background: "#FDECEA",
-            color: "#C0392B",
-            fontSize: 13,
-          }}
-        >
-          Помилка: {loadErr}
+          </div>
         </div>
-      )}
+
+        <div className="statusbar-pills">
+          <span className="lbl">Статус</span>
+          {EVENT_STATUSES.map((s) => {
+            const on = statuses.includes(s.value);
+            return (
+              <button
+                key={s.value}
+                className={"pill" + (on ? " on" : "")}
+                style={on ? { borderColor: s.color, color: s.color } : {}}
+                aria-pressed={on}
+                onClick={() => toggleStatus(s.value)}
+              >
+                <span
+                  className="dot"
+                  style={{ background: on ? s.color : "var(--text-faint)" }}
+                />
+                {s.label}
+                <span className="cnt" style={on ? { color: s.color } : {}}>
+                  {statusCounts[s.value] || 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </PlanningFilters>
 
       <div className="page-body">
-        <AgendaView
-          events={filtered}
-          onOpenEvent={onOpenEvent}
-          todayIso={todayIso}
-          isAdmin={isAdmin}
-        />
+        {!validRange ? (
+          <p role="alert" className="ef-error">
+            Дата завершення має бути не раніше за початок періоду.
+          </p>
+        ) : result?.error ? (
+          <p role="alert" className="ef-error">
+            {result.error}{" "}
+            <button className="text-btn" onClick={() => setRetry((n) => n + 1)}>
+              Повторити
+            </button>
+          </p>
+        ) : !result ? (
+          <p role="status">Завантаження заходів…</p>
+        ) : (
+          <AgendaView
+            events={filtered}
+            onOpenEvent={onOpenEvent}
+            todayIso={todayIso}
+            isAdmin={isAdmin}
+          />
+        )}
+        {(page > 1 || total > PAGE_SIZE) && (
+          <div className="care-actions">
+            <button
+              className="btn ghost"
+              disabled={page <= 1}
+              onClick={() => setPage((v) => v - 1)}
+            >
+              Попередня
+            </button>
+            <span>
+              Сторінка {page} з {Math.ceil(total / PAGE_SIZE) || 1}
+            </span>
+            <button
+              className="btn ghost"
+              disabled={page * PAGE_SIZE >= total}
+              onClick={() => setPage((v) => v + 1)}
+            >
+              Наступна
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -560,7 +834,8 @@ function AgendaView({ events, onOpenEvent, todayIso, isAdmin }) {
                       .join(" ") || ev.psychologist.username
                   : null;
               return (
-                <div
+                <button
+                  type="button"
                   key={ev.id}
                   className={
                     "agenda-event" + (ev.is_controlled ? " is-controlled" : "")
@@ -577,8 +852,9 @@ function AgendaView({ events, onOpenEvent, todayIso, isAdmin }) {
                   </div>
                   <ActivityChip value={ev.activity_type} />
                   <div className="ag-main">
-                    <div className="ttl">{ev.content || "—"}</div>
+                    <div className="ttl">{ev.content || additionalLabel(ev) || "—"}</div>
                     <div className="meta">
+                      {ev.content && additionalLabel(ev) && <span>{additionalLabel(ev)}</span>}
                       <span>{ev.target_unit || ev.respondent_name || ""}</span>
                       {ev.is_controlled && (
                         <span className="ctr">КОНТРОЛЬНИЙ</span>
@@ -613,7 +889,7 @@ function AgendaView({ events, onOpenEvent, todayIso, isAdmin }) {
                       {psyName}
                     </div>
                   )}
-                </div>
+                </button>
               );
             })}
           </div>

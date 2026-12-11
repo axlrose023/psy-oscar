@@ -3,16 +3,17 @@ from uuid import UUID
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import or_
+from sqlalchemy import or_, select
 
 from app.api.modules.care.routes import person_access, private_response, staff
-from app.api.modules.events.enums import EventStatus
+from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.manager import EventManager
 from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.recovery.models import RecoveryRecord
 from app.api.modules.recovery.schema import RecoveryCorrection
 from app.api.modules.recovery.service import (
     access,
+    addresses,
     attended,
     completed_meetings,
     involving,
@@ -68,18 +69,41 @@ async def update(
 async def history(person_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff):
     await person_access(uow, person_id, user)
     query = involving(completed_meetings(), person_id)
+    planned = select(Event.id, Event.date, Event.content, Event.status).where(
+        Event.activity_type == ActivityType.RECOVERY,
+        Event.status.in_(
+            [
+                EventStatus.DRAFT,
+                EventStatus.PLANNED,
+                EventStatus.POSTPONED,
+                EventStatus.OVERDUE,
+            ]
+        ),
+        Event.is_archived.is_(False),
+        addresses(person_id),
+    )
     if not leader(user):
-        query = query.where(
-            or_(
-                Event.psychologist_id == user.id,
-                Event.assignees.any(EventAssignee.user_id == user.id),
-            )
+        responsible = or_(
+            Event.psychologist_id == user.id,
+            Event.assignees.any(EventAssignee.user_id == user.id),
         )
+        query = query.where(responsible)
+        planned = planned.where(responsible)
+    upcoming = await uow.session.execute(planned.order_by(Event.date, Event.id))
     rows = (
         await uow.session.execute(query.order_by(Event.date.desc(), Event.id))
     ).all()
     return {
         "can_create": get_config().recovery_writes_enabled,
+        "upcoming": [
+            {
+                "id": key,
+                "date": day,
+                "label": title or "Зустріч відновлення",
+                "status": state,
+            }
+            for key, day, title, state in upcoming
+        ],
         "items": [
             {
                 "id": event.id,

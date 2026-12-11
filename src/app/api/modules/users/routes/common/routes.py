@@ -2,14 +2,15 @@ from uuid import UUID
 
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
-from fastapi import APIRouter, Depends, Path
+from fastapi import APIRouter, Depends, HTTPException, Path
 from fastapi.params import Query
 
+from app.api.common.dates import kyiv_day
 from app.api.modules.auth.services.auth import (
-    AuthenticateAdmin,
     AuthenticatePsychologist,
     AuthenticateRespondent,
 )
+from app.api.modules.users.enums import UserRole
 from app.api.modules.users.manager import UserService
 from app.api.modules.users.models import User
 from app.api.modules.users.schema import (
@@ -37,12 +38,17 @@ from app.api.modules.users.schema import (
     UsersPaginationParams,
     UsersPaginationResponse,
 )
+from app.api.modules.users.services.personnel import facts
+from app.api.modules.users.services.professional_access import (
+    process_workspace,
+    subordinate_ids,
+)
 from app.api.modules.users.services.staff_access import (
     list_staff_access,
     record_staff_activity,
 )
 from app.database.uow import UnitOfWork
-from app.settings import Config
+from app.settings import Config, get_config
 
 router = APIRouter(route_class=DishkaRoute)
 
@@ -65,7 +71,7 @@ async def get_users(
     current_user: User = Depends(AuthenticatePsychologist()),
     params: UsersPaginationParams = Query(),
 ) -> UsersPaginationResponse:
-    return await service.get_users(params=params)
+    return await service.get_users(params=params, current_user=current_user)
 
 
 @router.get("/respondent-filters", response_model=RespondentDirectoryOptions)
@@ -82,7 +88,18 @@ async def get_me(
     service: FromDishka[UserService],
     current_user: User = Depends(AuthenticateRespondent()),
 ) -> UserDetailResponse:
-    return await service.get_user_by_id(current_user.id)
+    profile = UserDetailResponse.model_validate(
+        await service.get_user_by_id(current_user.id)
+    )
+    area = await subordinate_ids(service.uow.session, current_user, kyiv_day())
+    profile.can_manage_staff = area is None or bool(area - {current_user.id})
+    profile.calendar_registrar = current_user.id in get_config().care_registrars
+    profile.extended_categories_enabled = get_config().extended_categories_enabled
+    profile.can_edit_rating = area is None
+    profile.workspace_processes = await process_workspace(
+        service.uow.session, current_user
+    )
+    return profile
 
 
 @router.post("/me/activity", status_code=204)
@@ -98,10 +115,20 @@ async def record_activity(
 async def get_staff_access(
     uow: FromDishka[UnitOfWork],
     config: FromDishka[Config],
-    current_user: User = Depends(AuthenticateAdmin()),
+    current_user: User = Depends(AuthenticatePsychologist()),
     ids: list[UUID] = Query(max_length=100),
 ) -> list[StaffAccessStatus]:
-    return await list_staff_access(uow.session, ids, config.inactivity)
+    covered = await subordinate_ids(uow.session, current_user, kyiv_day())
+    if current_user.role != UserRole.admin and covered is not None:
+        if not covered:
+            raise HTTPException(403, "Потрібні повноваження керівника")
+        ids = [key for key in ids if key in covered]
+    statuses = await list_staff_access(uow.session, ids, config.inactivity)
+    for item in statuses:
+        item.can_view_workload = (
+            covered is None or item.id in covered and item.id != current_user.id
+        )
+    return statuses
 
 
 @router.get("/{user_id}", response_model=UserDetailResponse)
@@ -113,6 +140,18 @@ async def get_user_by_id(
     return await service.get_user_by_id(user_id)
 
 
+@router.get("/{user_id}/category-facts")
+async def category_history(
+    user_id: UUID,
+    service: FromDishka[UserService],
+    current_user: User = Depends(AuthenticatePsychologist()),
+):
+    person = await service.get_user_by_id(user_id)
+    if person.role != UserRole.respondent:
+        raise HTTPException(404, "КПС не знайдено")
+    return await facts(service.uow.session, user_id, current_user)
+
+
 # --- Profile (any authenticated) ---
 
 
@@ -122,7 +161,18 @@ async def update_my_profile(
     service: FromDishka[UserService],
     current_user: User = Depends(AuthenticateRespondent()),
 ) -> UserDetailResponse:
-    return await service.update_profile(current_user.id, request, current_user)
+    profile = UserDetailResponse.model_validate(
+        await service.update_profile(current_user.id, request, current_user)
+    )
+    area = await subordinate_ids(service.uow.session, current_user, kyiv_day())
+    profile.can_manage_staff = area is None or bool(area - {current_user.id})
+    profile.calendar_registrar = current_user.id in get_config().care_registrars
+    profile.extended_categories_enabled = get_config().extended_categories_enabled
+    profile.can_edit_rating = area is None
+    profile.workspace_processes = await process_workspace(
+        service.uow.session, current_user
+    )
+    return profile
 
 
 @router.put("/me/password", status_code=204)

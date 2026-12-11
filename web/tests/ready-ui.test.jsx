@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -23,12 +24,16 @@ import { UI_STORAGE_KEY, useUiFeatures } from "../src/lib/ui-features.js";
 import {
   calendarEvent,
   inclusiveRangeEnd,
+  kyivCalendarDay,
   loadCalendarEvents,
 } from "../src/lib/planning-calendar.js";
 import { parseDateInput } from "../src/lib/date-input.js";
-import { questionnaires } from "../src/api/index.js";
+import PlanningPage from "../src/pages/Planning.jsx";
+import { events, questionnaires } from "../src/api/index.js";
 
 vi.mock("../src/api/index.js", () => ({
+  events: { list: vi.fn() },
+  users: { list: vi.fn() },
   questionnaires: { dynamics: vi.fn() },
 }));
 beforeEach(() => {
@@ -346,6 +351,55 @@ it("loads every calendar page and reports a failed later page instead of a parti
       return { items: rows.slice(0, 100), total: 201 };
     }, {}),
   ).rejects.toThrow("network");
+});
+
+it("keeps a saved event reachable with an unrelated search and restores its list on return", async () => {
+  const user = userEvent.setup();
+  events.list.mockResolvedValue({ items: [], total: 0 });
+  const start = { pathname: "/planning", state: { planningView: {
+    legacy: true, search: "інша зустріч", period: { from: "2027-01-05", to: "2027-01-08" },
+  } } };
+  const open = vi.fn();
+  const ui = (entry) => wrap(<MemoryRouter initialEntries={[entry]}>
+    <PlanningPage onOpenEvent={open} onNewEvent={() => {}} />
+    <LocationState />
+  </MemoryRouter>, { availability: { components: false, calendar: false } });
+  function LocationState() {
+    return <output data-testid="planning-state">{JSON.stringify(useLocation().state)}</output>;
+  }
+
+  const first = render(ui(start));
+  await act(() => window.__planningReload({ id: "new", date: "2027-01-10", status: "draft" }));
+  await waitFor(() => expect(events.list).toHaveBeenLastCalledWith(expect.objectContaining({
+    date__gte: "2027-01-10", date__lte: "2027-01-10", statuses: ["planned", "draft"], search: "інша зустріч",
+  })));
+  await user.click(screen.getByRole("button", { name: "Відкрити захід" }));
+  expect(open).toHaveBeenCalledWith("new", undefined);
+  const state = JSON.parse(screen.getByTestId("planning-state").textContent);
+  first.unmount();
+  render(ui({ pathname: "/planning", state }));
+  expect(screen.getByLabelText("Пошук").value).toBe("інша зустріч");
+  expect(screen.getByLabelText("Від").value).toBe("10.01.2027");
+  expect(screen.getByRole("button", { name: /Чернетка/ }).getAttribute("aria-pressed")).toBe("true");
+});
+
+it("asks to reload if calendar pages overlap or no longer describe the same period", async () => {
+  const first = Array.from({ length: 100 }, (_, id) => ({ id }));
+  for (const later of [
+    { total: 101, items: [{ id: 1 }] },
+    { total: 101, items: [] },
+    { total: 102, items: [{ id: 100 }] },
+  ]) {
+    const list = async ({ page }) => page === 1 ? { total: 101, items: first } : later;
+    await expect(loadCalendarEvents(list, {})).rejects.toThrow("Оновіть календар");
+  }
+});
+
+it("uses the Kyiv calendar date for new events and date offsets across midnight", () => {
+  const night = new Date("2026-12-31T22:15:00Z");
+  expect(kyivCalendarDay(0, night)).toBe("2027-01-01");
+  expect(kyivCalendarDay(-1, night)).toBe("2026-12-31");
+  expect(kyivCalendarDay(1, new Date("2026-03-28T22:15:00Z"))).toBe("2026-03-30");
 });
 
 it("keeps calendar dates and local times without UTC shifting or inventing an end time", () => {

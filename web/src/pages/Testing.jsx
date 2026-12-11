@@ -1,6 +1,7 @@
 import { recordActivation } from "../lib/record-activation.js";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useSearchParams, useNavigate } from "react-router-dom";
+import useListView from "../hooks/useListView.js";
+import { useLocation, useNavigate } from "react-router-dom";
 import { testing as testingApi } from "../api/index.js";
 import { METHODIC_CATEGORIES, ACTIVITY_TYPES, PPV_VERDICTS } from "../data.js";
 import { personLabel, shortName, fmtDate } from "../lib/people.js";
@@ -74,43 +75,27 @@ export default function TestingPage({
   onOpenDossier,
 }) {
   // вкладку можна відкрити прямим посиланням: /testing?tab=protocols
-  const [searchParams, setSearchParams] = useSearchParams();
+  const [view, setView] = useListView("", {
+    tab: "results", respondent: "", methodic: "", mine: false, page: 1,
+  });
+  const { respondent: respondentFilter, methodic: methodicFilter, mine: onlyMine, page } = view;
   const navigate = useNavigate();
+  const location = useLocation();
+  const [savedRecord, setSavedRecord] = useState(null);
   const listRequest = useRef(0);
   const [loadError, setLoadError] = useState("");
-  const [tab, setTabState] = useState(() =>
-    TABS.includes(initialTab) ? initialTab : "results",
-  );
+  const requestedTab = initialTab || view.tab;
+  const tab = TABS.includes(requestedTab) ? requestedTab : "results";
 
   const [resultList, setResultList] = useState(null);
   const [interviewList, setInterviewList] = useState(null);
   const [certificateList, setCertificateList] = useState(null);
   const [protocolList, setProtocolList] = useState(null);
   const [total, setTotal] = useState(0);
-  const [page, setPage] = useState(1);
-
-  const [respondentFilter, setRespondentFilterState] = useState(
-    () => searchParams.get("respondent") || "",
-  );
-  const [methodicFilter, setMethodicFilterState] = useState("");
-  const [onlyMine, setOnlyMineState] = useState(false);
-  function setTab(value) {
-    setPage(1);
-    setTabState(value);
-    setSearchParams({ tab: value }, { replace: true });
-  }
-  function setRespondentFilter(value) {
-    setPage(1);
-    setRespondentFilterState(value);
-  }
-  function setMethodicFilter(value) {
-    setPage(1);
-    setMethodicFilterState(value);
-  }
-  function setOnlyMine(value) {
-    setPage(1);
-    setOnlyMineState(value);
-  }
+  const setTab = (next) => setView({ tab: next, page: 1 });
+  const setRespondentFilter = (id) => setView({ respondent: id, page: 1 });
+  const setMethodicFilter = (id) => setView({ methodic: id, page: 1 });
+  const setOnlyMine = (mine) => setView({ mine, page: 1 });
   const [methodics, setMethodics] = useState([]);
   const [editMethodic, setEditMethodic] = useState(undefined);
 
@@ -229,13 +214,14 @@ export default function TestingPage({
   }, [loadCurrent]);
 
   useEffect(() => {
-    window.__testingReload = () => {
+    window.__testingReload = (record) => {
+      setSavedRecord(record?.id && record.tab === tab ? { ...record, search: location.search } : null);
       loadCurrent();
     };
     return () => {
       window.__testingReload = null;
     };
-  }, [loadCurrent]);
+  }, [loadCurrent, tab, location.search]);
 
   useEffect(() => {
     loadMethodics();
@@ -253,16 +239,12 @@ export default function TestingPage({
     const timer = window.setTimeout(() => {
       if (open)
         open(
-          searchParams.get("respondent") || undefined,
-          searchParams.get("methodic") || undefined,
+          respondentFilter || undefined,
+          methodicFilter || undefined,
         );
       else if (tab === "methodics") setEditMethodic(null);
       // прибираємо параметр, щоб форма не відкривалась повторно
-      window.history.replaceState(
-        {},
-        "",
-        window.location.pathname + `?tab=${tab}`,
-      );
+      setView({ new: null });
     }, 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -472,6 +454,19 @@ export default function TestingPage({
         </div>
       )}
 
+      {savedRecord && savedRecord.search === location.search && (
+        <div className="planning-notice" role="status">
+          Запис збережено.
+          <button type="button" className="text-btn" onClick={() => {
+            if (savedRecord.attempt) {
+              navigate("/questionnaires/" + savedRecord.id, { state: { returnTo: location.pathname + location.search } });
+            } else {
+              const open = { results: onOpenResult, interviews: onOpenInterview, certificates: onOpenCertificate, protocols: onOpenProtocol };
+              open[tab](savedRecord.id);
+            }
+          }}>Відкрити запис</button>
+        </div>
+      )}
       <div className="page-body">
         {loadError && (
           <p className="ef-error" role="alert">
@@ -514,7 +509,7 @@ export default function TestingPage({
           )}
 
         {tab === "results" && resultList !== null && resultList.length > 0 && (
-          <table className="tbl">
+          <table className="tbl journal-results-table">
             <thead>
               <tr>
                 <th>Дата тестування</th>
@@ -720,7 +715,7 @@ export default function TestingPage({
             <button
               className="pg-btn"
               disabled={page === 1}
-              onClick={() => setPage((p) => p - 1)}
+              onClick={() => setView({ page: page - 1 })}
             >
               ← Назад
             </button>
@@ -730,7 +725,7 @@ export default function TestingPage({
             <button
               className="pg-btn"
               disabled={page === totalPages}
-              onClick={() => setPage((p) => p + 1)}
+              onClick={() => setView({ page: page + 1 })}
             >
               Далі →
             </button>

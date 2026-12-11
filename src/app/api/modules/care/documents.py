@@ -82,7 +82,7 @@ async def snapshot(uow, event, visit, plan, user, form):
         ),
     }
     data["visits"] = []
-    if form in ("VIII", "X"):
+    if form == "X":
         query = (
             select(CareVisit, Event)
             .join(Event, Event.id == CareVisit.event_id)
@@ -138,12 +138,12 @@ def populate_rows(doc, form, d):
         values = (
             [
                 when,
-                SERVICES[v["service"]],
-                v["observation"],
-                d["goals"],
-                v["intervention"],
-                v["conclusion"],
-                v["homework"],
+                " · ".join((SERVICES[v["service"]], v["staff"])),
+                v.get("observation", ""),
+                v.get("goals") or "Бракує відомостей на дату прийому",
+                v.get("intervention", ""),
+                v.get("conclusion", ""),
+                v.get("homework", ""),
             ]
             if form == "VIII"
             else [
@@ -162,17 +162,106 @@ def populate_rows(doc, form, d):
         table.appendChild(row)
 
 
+def fill_plan_sections(doc, data):
+    tables = doc.getElementsByTagName("w:tbl")
+
+    def field(table, row, value):
+        cell = (
+            tables[table]
+            .getElementsByTagName("w:tr")[row]
+            .getElementsByTagName("w:tc")[-1]
+        )
+        node_text(doc, cell, value)
+
+    field(2, 0, data["additional_position"])
+    field(2, 1, data["additional_rank"])
+    field(3, 4, data["formulation"])
+    field(3, 5, " · ".join(filter(None, (data["goals"], data["indicators"]))))
+    for row, key in enumerate(
+        ("reviews", "coordination", "outcome", "tracking", "supervision", "referrals")
+    ):
+        field(5, row, data.get(key))
+    body = doc.getElementsByTagName("w:body")[0]
+    paragraph = doc.createElement("w:p")
+    run = paragraph.appendChild(doc.createElement("w:r"))
+    run.appendChild(doc.createElement("w:t")).appendChild(
+        doc.createTextNode(data["draft_note"])
+    )
+    body.insertBefore(paragraph, body.firstChild)
+    signatures = [
+        p
+        for p in body.childNodes
+        if p.nodeName == "w:p"
+        and re.fullmatch(
+            r"_+\s+_+\s+_+",
+            "".join(
+                t.firstChild.data for t in p.getElementsByTagName("w:t") if t.firstChild
+            ).strip(),
+        )
+    ]
+    for paragraph, role, rank, person in zip(
+        signatures,
+        (data["staff_position"], data["additional_position"]),
+        (data["staff_rank"], data["additional_rank"]),
+        (data["responsible"], data["additional_specialist"]),
+        strict=True,
+    ):
+        if person:
+            # Keep long names inside their printed column and the signature line clear.
+            table = doc.createElement("w:tbl")
+            props = table.appendChild(doc.createElement("w:tblPr"))
+            width = props.appendChild(doc.createElement("w:tblW"))
+            width.setAttribute("w:w", "9900")
+            width.setAttribute("w:type", "dxa")
+            props.appendChild(doc.createElement("w:tblLayout")).setAttribute(
+                "w:type", "fixed"
+            )
+            grid = table.appendChild(doc.createElement("w:tblGrid"))
+            line = table.appendChild(doc.createElement("w:tr"))
+            for size, value in zip(
+                ("4650", "2500", "2750"),
+                (" ".join(filter(None, (role, rank))), "__________", person),
+                strict=True,
+            ):
+                grid.appendChild(doc.createElement("w:gridCol")).setAttribute(
+                    "w:w", size
+                )
+                cell = line.appendChild(doc.createElement("w:tc"))
+                width = cell.appendChild(doc.createElement("w:tcPr")).appendChild(
+                    doc.createElement("w:tcW")
+                )
+                width.setAttribute("w:w", size)
+                width.setAttribute("w:type", "dxa")
+                para = cell.appendChild(doc.createElement("w:p"))
+                run = para.appendChild(doc.createElement("w:r"))
+                run.appendChild(doc.createElement("w:t")).appendChild(
+                    doc.createTextNode(value)
+                )
+            body.replaceChild(table, paragraph)
+    for row in tables[3].getElementsByTagName("w:tr"):
+        props = row.getElementsByTagName("w:trPr")
+        props = (
+            props[0]
+            if props
+            else row.insertBefore(doc.createElement("w:trPr"), row.firstChild)
+        )
+        if not props.getElementsByTagName("w:cantSplit"):
+            props.appendChild(doc.createElement("w:cantSplit"))
+
+
 def render(form, data, template=None):
-    template = template or files("app.api.modules.care").joinpath("data", f"care_G_{form}.docx")
+    template = template or files("app.api.modules.care").joinpath(
+        "data", f"care_G_{form}.docx"
+    )
     output = BytesIO()
     with (
         template.open("rb") as file,
         ZipFile(file) as src,
         ZipFile(output, "w", ZIP_DEFLATED) as dst,
     ):
-        for path in src.namelist():
-            content = src.read(path)
-            if path == "word/document.xml":
+        for member in src.infolist():
+            content = src.read(member)
+            if member.filename == "word/document.xml":
                 doc = parseString(content)
                 if form == "XI":
                     # Unsigned or declined permissions must not appear as affirmative declarations.
@@ -213,10 +302,12 @@ def render(form, data, template=None):
                         )
                 if form in ("VIII", "X"):
                     populate_rows(doc, form, data)
+                if form == "VIII":
+                    fill_plan_sections(doc, data)
                 content = re.sub(
                     r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]", "", doc.toxml()
                 ).encode("utf-8")
-            dst.writestr(path, content)
+            dst.writestr(member, content)
     return output.getvalue()
 
 

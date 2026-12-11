@@ -1,0 +1,507 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { workspace, users } from "../api/index.js";
+import { ACTIVITY_TYPES, TASK_STATUSES } from "../data.js";
+import { kyivDateTime } from "../lib/dates.js";
+import { safeReturn } from "../lib/clinical-workflow.jsx";
+import { EVENT_STATUSES, formatPlanningDate } from "../lib/planning-calendar.js";
+import { useProcessWorkspace } from "../lib/use-process-workspace.js";
+import WorkQueue from "../components/WorkQueue.jsx";
+import {
+  AdaptationQueue,
+  AdaptationRegister,
+} from "../components/Adaptation.jsx";
+import { CareRegistrationQueue } from "../components/CareCertificates.jsx";
+import BrowserNotes from "../components/BrowserNotes.jsx";
+import BasisFields from "../components/BasisFields.jsx";
+import { fmtDate } from "../lib/people.js";
+
+const todayInKyiv = () => kyivDateTime(new Date().toISOString()).slice(0, 10);
+
+function useRead(read, enabled = true) {
+  const [result, setResult] = useState(null),
+    [version, retry] = useState(0);
+  useEffect(() => {
+    if (!enabled) return;
+    let current = true;
+    read()
+      .then((data) => {
+        if (current) setResult({ read, version, data });
+      })
+      .catch((err) => {
+        if (current) setResult({ read, version, error: err.message });
+      });
+    return () => {
+      current = false;
+    };
+  }, [read, version, enabled]);
+  const reload = useCallback(() => retry((v) => v + 1), []);
+  return {
+    ...(enabled && result?.read === read && result.version === version
+      ? result
+      : {}),
+    retry: reload,
+  };
+}
+function ReadState({ state }) {
+  return state.error ? (
+    <p className="ef-error" role="alert">
+      {state.error}{" "}
+      <button className="text-btn" onClick={state.retry}>
+        Повторити
+      </button>
+    </p>
+  ) : (
+    <p className="hint" role="status">
+      Завантаження…
+    </p>
+  );
+}
+const scopes = {
+  mine: "Закріплені за мною",
+  unit: "Активні КПС підрозділу",
+  centre: "Активні КПС центру",
+};
+const queues = {
+  day: "День",
+  week: "Тиждень",
+  overdue: "Прострочені",
+  tasks: "Поручення",
+  basis: "Підставу не внесено",
+};
+function useFilters() {
+  const [params, setParams] = useSearchParams();
+  function patch(fields) {
+    setParams(
+      (old) => {
+        const next = new URLSearchParams(old);
+        for (const [k, v] of Object.entries(fields)) {
+          if (v) next.set(k, v);
+          else next.delete(k);
+        }
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  }
+  return [params, patch];
+}
+function Birthdays() {
+  const read = useCallback(() => users.birthdays(30), []);
+  const state = useRead(read);
+  return (
+    <details className="care-card day-disclosure">
+      <summary>Дні народження · найближчі 30 днів</summary>
+      {state.data ? (
+        state.data.length ? (
+          <ul>
+            {state.data.map((p) => (
+              <li key={p.id}>
+                {[p.last_name, p.first_name].filter(Boolean).join(" ") ||
+                  p.username}{" "}
+                ·{" "}
+                {p.days_until === 0
+                  ? "сьогодні"
+                  : fmtDate(p.birth_date).slice(0, 5)}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="hint">На цей період дат немає.</p>
+        )
+      ) : (
+        <ReadState state={state} />
+      )}
+    </details>
+  );
+}
+export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
+  const [params, patch] = useFilters(),
+    location = useLocation(),
+    navigate = useNavigate();
+  const view = Object.hasOwn(queues, params.get("view"))
+      ? params.get("view")
+      : "day",
+    date = params.get("date") || todayInKyiv(),
+    page = Math.max(1, Number(params.get("page")) || 1);
+  const read = useCallback(
+    () => workspace.day({ date, view, page, limit: 12 }),
+    [date, view, page],
+  );
+  const state = useRead(read);
+  const retry = state.retry;
+  useEffect(() => {
+    window.addEventListener("oscar:day-updated", retry);
+    return () => window.removeEventListener("oscar:day-updated", retry);
+  }, [retry]);
+  const today = todayInKyiv();
+  const getCount = useCallback(
+    () => workspace.caseload({ as_of: today, limit: 1 }),
+    [today],
+  );
+  const count = useRead(getCount);
+  const returnTo = location.pathname + location.search;
+  function open(row) {
+    if (row.kind === "task") onOpenTask(row.id);
+    else if (row.kind === "event") onOpenEvent(row.id);
+    else
+      navigate(
+        "/care/visits/" + row.id + (row.kind === "basis" ? "/basis" : ""),
+        { state: { returnTo } },
+      );
+  }
+  return (
+    <div className="page process-day">
+      <header className="process-page-head">
+        <div>
+          <h1>Робочий стіл</h1>
+          <p className="hint">
+            {currentUser.first_name} {currentUser.last_name}
+          </p>
+        </div>
+        <Link className="btn primary" to="/respondents" state={{ returnTo }}>
+          Знайти респондента
+        </Link>
+      </header>
+      <div className="day-layout">
+        <div className="day-main">
+          <section className="care-card day-agenda">
+            <div className="workspace-section-head">
+              <h2>Моя робота</h2>
+              <label className="field">
+                <span className="sr-only">Дата робочого дня</span>
+                <input
+                  aria-label="Дата робочого дня"
+                  className="input"
+                  type="date"
+                  value={date}
+                  onChange={(e) => patch({ date: e.target.value, page: null })}
+                />
+              </label>
+            </div>
+            <div className="workspace-segments" aria-label="Робочі черги">
+              {Object.entries(queues)
+                .filter(
+                  ([k]) =>
+                    k !== "basis" ||
+                    state.data?.can_register_basis ||
+                    view === "basis",
+                )
+                .map(([k, v]) => (
+                  <button
+                    key={k}
+                    aria-pressed={view === k}
+                    className={view === k ? "active" : ""}
+                    onClick={() => patch({ view: k, page: null })}
+                  >
+                    {v}
+                  </button>
+                ))}
+            </div>
+            {state.data ? (
+              <>
+                {state.data.items.length ? (
+                  <ul className="day-rows">
+                    {state.data.items.map((row) => (
+                      <li key={row.kind + row.id}>
+                        <button className="day-row" onClick={() => open(row)}>
+                          <span className="day-when">
+                            {row.start ||
+                              (row.due_on ? formatPlanningDate(row.due_on) : "Без строку")}
+                            {row.start && view !== "day" && (
+                              <small>{formatPlanningDate(row.due_on)}</small>
+                            )}
+                          </span>
+                          <span className="day-subject">
+                            <strong>
+                              {row.label ||
+                                ACTIVITY_TYPES.find(
+                                  (a) => a.value === row.source,
+                                )?.label ||
+                                "Захід"}
+                            </strong>
+                            <small>
+                              {row.kind === "basis"
+                                ? "Зареєструвати підставу"
+                                : row.kind === "visit"
+                                  ? "Індивідуальний прийом"
+                                  : (row.kind === "task"
+                                      ? TASK_STATUSES
+                                      : EVENT_STATUSES
+                                    ).find((s) => s.value === row.state)
+                                      ?.label || ""}
+                            </small>
+                          </span>
+                          <span aria-hidden="true">›</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="workspace-empty">У цій черзі записів немає.</p>
+                )}
+                {(page > 1 || state.data.total > 12) && (
+                  <div className="care-actions">
+                    <button
+                      className="btn small"
+                      disabled={page === 1}
+                      onClick={() => patch({ page: page - 1 })}
+                    >
+                      Попередня
+                    </button>
+                    <span>
+                      {page} / {Math.ceil(state.data.total / 12) || 1}
+                    </span>
+                    <button
+                      className="btn small"
+                      disabled={page * 12 >= state.data.total}
+                      onClick={() => patch({ page: page + 1 })}
+                    >
+                      Наступна
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <ReadState state={state} />
+            )}
+          </section>
+          <WorkQueue compact />
+          <AdaptationQueue />
+          <AdaptationRegister />
+          <CareRegistrationQueue />
+        </div>
+        <aside className="day-aside">
+          <section className="care-card">
+            <h2>Поточний супровід</h2>
+            {count.data ? (
+              <Link
+                className="caseload-count"
+                to={"/workspace/caseload?as_of=" + today}
+                state={{ returnTo }}
+              >
+                <span>{scopes[count.data.scope]}</span>
+                <b>{count.data.total}</b>
+                <span aria-hidden="true">›</span>
+              </Link>
+            ) : (
+              <ReadState state={count} />
+            )}
+          </section>
+          <BrowserNotes userId={currentUser.id} />
+          <Birthdays />
+        </aside>
+      </div>
+    </div>
+  );
+}
+export function CaseloadPage({ currentUser }) {
+  const pilot = useProcessWorkspace(currentUser);
+  const [params, patch] = useFilters(),
+    location = useLocation(),
+    date = params.get("as_of") || todayInKyiv(),
+    search = params.get("search") || "",
+    mine = params.get("mine") === "1",
+    cursor = params.get("cursor") || "";
+  const read = useCallback(
+    () =>
+      workspace.caseload({
+        as_of: date,
+        search,
+        mine,
+        cursor: cursor || undefined,
+        limit: 30,
+      }),
+    [date, search, mine, cursor],
+  );
+  const state = useRead(read, pilot === true);
+  const home = safeReturn(location.state?.returnTo, "/");
+  if (pilot === null) return <p role="status">Завантаження…</p>;
+  if (!pilot)
+    return (
+      <div className="page">
+        <Link to="/respondents">Відкрити особовий склад</Link>
+      </div>
+    );
+  return (
+    <div className="page process-day">
+      <Link className="report-back" to={home}>
+        ← До робочого столу
+      </Link>
+      <header className="process-page-head">
+        <h1>{scopes[state.data?.scope] || "Поточний супровід"}</h1>
+        {state.data?.total != null && (
+          <span className="page-counter">{state.data.total} КПС</span>
+        )}
+      </header>
+      <div className="day-filters">
+        <label className="field">
+          Станом на
+          <input
+            className="input"
+            type="date"
+            value={date}
+            max={todayInKyiv()}
+            onChange={(e) => patch({ as_of: e.target.value, cursor: null })}
+          />
+        </label>
+        <label className="field">
+          Пошук
+          <input
+            className="input"
+            type="search"
+            value={search}
+            placeholder="Прізвище або логін"
+            onChange={(e) => patch({ search: e.target.value, cursor: null })}
+          />
+        </label>
+        {(mine || state.data?.scope !== "mine") && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={mine}
+              onChange={(e) =>
+                patch({ mine: e.target.checked ? "1" : null, cursor: null })
+              }
+            />
+            Закріплені за мною
+          </label>
+        )}
+      </div>
+      {state.data ? (
+        <>
+          {state.data.coverage_status === "current_only" ? (
+            <p className="workspace-empty">
+              Для минулої дати бракує історії складу КПС.{" "}
+              <button
+                className="text-btn"
+                onClick={() => patch({ as_of: todayInKyiv(), cursor: null })}
+              >
+                Показати на сьогодні
+              </button>
+            </p>
+          ) : (
+            <>
+              {state.data.coverage_status === "confirmed_postings" && (
+                <p className="hint">
+                  Враховано закріплення фахівців із підтвердженим місцем роботи.
+                </p>
+              )}
+              {state.data.items.length ? (
+                <ul className="day-rows">
+                  {state.data.items.map((p) => (
+                    <li key={p.id}>
+                      <Link
+                        to={"/respondents/" + p.id}
+                        state={{
+                          returnTo: location.pathname + location.search,
+                        }}
+                        className="day-row"
+                      >
+                        <strong>{p.label}</strong>
+                        <span aria-hidden="true">›</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="workspace-empty">За цими умовами карток немає.</p>
+              )}
+              {(cursor || state.data.next_cursor) && (
+                <div className="care-actions">
+                  {cursor && (
+                    <button
+                      className="btn small"
+                      onClick={() => patch({ cursor: null })}
+                    >
+                      На початок
+                    </button>
+                  )}
+                  {state.data.next_cursor && (
+                    <button
+                      className="btn small"
+                      onClick={() => patch({ cursor: state.data.next_cursor })}
+                    >
+                      Наступна сторінка
+                    </button>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </>
+      ) : (
+        <ReadState state={state} />
+      )}
+    </div>
+  );
+}
+export function BasisPage() {
+  const { id } = useParams(),
+    navigate = useNavigate(),
+    location = useLocation();
+  const read = useCallback(() => workspace.basis(id), [id]),
+    state = useRead(read);
+  const [draft, setDraft] = useState(null),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState("");
+  const back = safeReturn(location.state?.returnTo, "/?view=basis");
+  async function save(e) {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      await workspace.registerBasis(id, {
+        ...draft,
+        revision: state.data.revision,
+      });
+      navigate(back, { replace: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="page process-day">
+      <Link className="report-back" to={back}>
+        ← До черги
+      </Link>
+      <header className="process-page-head">
+        <h1>Підстава прийому</h1>
+      </header>
+      {state.data ? (
+        <form className="care-card basis-form" onSubmit={save}>
+          <h2>
+            {state.data.person} · {fmtDate(state.data.date)}
+          </h2>
+          <BasisFields
+            notes={draft || state.data.basis}
+            setNotes={(apply) =>
+              setDraft((old) => apply(old || state.data.basis))
+            }
+            disabled={busy || !!state.data.basis.basis}
+          />
+          {error && (
+            <p className="ef-error" role="alert">
+              {error}
+            </p>
+          )}
+          {!state.data.basis.basis && (
+            <button className="btn primary" disabled={busy || !draft?.basis}>
+              Зареєструвати підставу
+            </button>
+          )}
+        </form>
+      ) : (
+        <ReadState state={state} />
+      )}
+    </div>
+  );
+}

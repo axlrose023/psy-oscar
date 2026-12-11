@@ -48,6 +48,8 @@ class RecordRequest(Strict):
     actual_units: Decimal | None = Field(
         default=None, ge=0, le=100000, max_digits=8, decimal_places=2
     )
+    session_kind: Literal["training", "lesson", "other"] | None = None
+    civilian_count: int | None = Field(None, ge=0, le=100000)
     attendance: list[Attendance] = Field(default_factory=list, max_length=1000)
 
     @model_validator(mode="after")

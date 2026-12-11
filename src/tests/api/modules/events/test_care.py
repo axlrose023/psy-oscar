@@ -1,7 +1,8 @@
 import base64
+import time
 from datetime import date, timedelta
 from io import BytesIO
-from uuid import uuid4
+from uuid import UUID, uuid4
 from zipfile import ZipFile
 
 import pytest
@@ -28,15 +29,190 @@ def headers(token):
     return {"Authorization": "Bearer " + token["access_token"]}
 
 
+async def test_named_registrar_and_field_limited_transfer(
+    client,
+    uow,
+    assignment_head,
+    authenticated_psychologist,
+    psychologist_user,
+    care_person,
+    monkeypatch,
+):
+    from sqlalchemy import select
+
+    from app.api.common.dates import kyiv_day
+    from app.api.modules.events.models import EventAssignee
+    from app.api.modules.users.enums import UserRole
+    from app.settings import get_config
+    from tests.fixtures.users.admin import _create_user
+
+    day = kyiv_day().isoformat()
+    person = str(care_person.id)
+    owner = headers(authenticated_psychologist)
+    recipient = await _create_user(
+        uow, "care-successor", "only-for-test", UserRole.psychologist
+    )
+    substitute = headers(
+        (
+            await client.post(
+                "/auth/login",
+                json={"username": recipient.username, "password": "only-for-test"},
+            )
+        ).json()
+    )
+    monkeypatch.setattr(get_config(), "care_registrars", {recipient.id})
+    assigned = await client.post(
+        "/assignments",
+        headers=assignment_head,
+        json={
+            "respondent_id": person,
+            "psychologist_id": str(psychologist_user.id),
+            "scopes": ["pss"],
+            "start_date": day,
+        },
+    )
+    assert assigned.status_code == 201
+    options = (
+        await client.get(f"/reports/people/{person}/options", headers=owner)
+    ).json()
+    assert (
+        options["can_view_summary"]
+        and not options["can_view_testing_report"]
+        and "tests" not in options["sections"]
+    )
+    v = (
+        await client.post(
+            f"/care/people/{person}/visits",
+            headers=owner,
+            json={"request_id": str(uuid4()), "date": day},
+        )
+    ).json()
+    visit_url = "/care/visits/" + v["event_id"]
+    notes = {
+        "request": "Навчальна зустріч",
+        "goals": "Мета",
+        "indicators": "Ознаки",
+        "consent": "given",
+        "consent_date": day,
+        "formulation": "Авторська формуляція",
+        "diagnostics_status": "not_performed",
+    }
+    plan = (
+        await client.put(
+            visit_url + "/plan", headers=owner, json={"revision": 0, "notes": notes}
+        )
+    ).json()
+    root = "/care/plans/" + plan["id"]
+    completed = await client.put(
+        visit_url,
+        headers=owner,
+        json={
+            "revision": v["revision"],
+            "complete": True,
+            "notes": {
+                "observation": "Конфіденційний опис",
+                "conclusion": "Погоджений підсумок",
+            },
+        },
+    )
+    assert completed.status_code == 200
+    revision = completed.json()["revision"]
+    request = {"registrar_id": str(recipient.id), "revision": revision}
+    for _ in range(2):
+        assert (
+            await client.post(visit_url + "/registration", headers=owner, json=request)
+        ).status_code == 200
+    pending = (
+        await client.get("/care/registrations/pending", headers=substitute)
+    ).json()
+    assert [r["event_id"] for r in pending] == [v["event_id"]]
+    assert not await uow.session.scalar(
+        select(EventAssignee.event_id).where(EventAssignee.user_id == recipient.id)
+    )
+    assert (await client.get(visit_url, headers=substitute)).status_code == 403
+    copy = {
+        "request_id": str(uuid4()),
+        "revision": revision,
+        "recipient": "Навчальна установа",
+        "number": "Г-1",
+        "registered_on": day,
+        "scan": base64.b64encode(b"%PDF-1.4\nDemo\n%%EOF").decode(),
+    }
+    issued = await client.post(
+        visit_url + "/certificates", headers=substitute, json=copy
+    )
+    assert issued.status_code == 200, issued.text
+    cert_url = visit_url + "/certificates/" + issued.json()["id"]
+    originals = [
+        (await client.get(cert_url + "/" + kind, headers=substitute)).json()["data"]
+        for kind in ("document", "scan")
+    ]
+    assert (
+        await client.get("/care/registrations/pending", headers=substitute)
+    ).json() == []
+    hand = {
+        "revision": plan["revision"],
+        "recipient_id": str(recipient.id),
+        "request_id": str(uuid4()),
+        "contacts": [
+            {"event_id": v["event_id"], "revision": revision, "fields": ["conclusion"]}
+        ],
+    }
+    packet = await client.post(root + "/handover", headers=owner, json=hand)
+    assert packet.status_code == 200, packet.text
+    assert (
+        await client.post(root + "/handover", headers=owner, json=hand)
+    ).json() == packet.json()
+    cmd = {
+        "recipient_id": str(recipient.id),
+        "request_id": str(uuid4()),
+        "expected_revision": packet.json()["revision"],
+        "start_date": day,
+        "end_date": day,
+        "basis": "Навчальна передача",
+    }
+    response = await client.post(
+        "/assignments/mandates/plans/" + plan["id"], headers=assignment_head, json=cmd
+    )
+    assert response.status_code == 200, response.text
+    material = await client.get(root + "/documents/VIII", headers=substitute)
+    assert material.status_code == 200, material.text
+    with ZipFile(BytesIO(base64.b64decode(material.json()["data"]))) as z:
+        xml = z.read("word/document.xml").decode()
+        assert "Погоджений підсумок" in xml and "Конфіденційний опис" not in xml
+        assert "Авторська формуляція" in xml and "Не проводилась" in xml
+        assert (
+            recipient.username in xml
+            or recipient.last_name
+            and recipient.last_name in xml
+        )
+    record = (await client.get(root, headers=substitute)).json()["schedule"]
+    assert len(record) == 1 and record[0]["released"] and "observation" not in record[0]
+    assert not (
+        await client.get(f"/reports/people/{person}/options", headers=substitute)
+    ).json()["can_view_summary"]
+    # Repeat the download beyond ZIP's two-second timestamp resolution.
+    later = time.time() + 10
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert originals == [
+        (await client.get(cert_url + "/" + kind, headers=substitute)).json()["data"]
+        for kind in ("document", "scan")
+    ]
+
+
 @pytest.mark.asyncio
 async def test_private_consultation_plan_return_and_documents(
+    assignment_head,
     client,
+    uow,
     authenticated_user,
     authenticated_psychologist,
     authenticated_respondent,
     psychologist_user,
     care_person,
 ):
+    from app.api.modules.events.models import Event
+
     admin = headers(authenticated_user)
     psych = headers(authenticated_psychologist)
     visitor = headers(authenticated_respondent)
@@ -44,7 +220,7 @@ async def test_private_consultation_plan_return_and_documents(
     base = f"/care/people/{person}"
     assign = await client.post(
         "/assignments",
-        headers=admin,
+        headers=assignment_head,
         json={
             "respondent_id": person,
             "psychologist_id": str(psychologist_user.id),
@@ -95,9 +271,27 @@ async def test_private_consultation_plan_return_and_documents(
     assert calendar.status_code == 200
     entry = next(item for item in calendar.json()["items"] if item["id"] == key)
     assert entry["respondent_name"] == "Навчальний Респондент"
+    name_filter = {"respondent_id": person, "search": entry["respondent_name"]}
+    matches = (await client.get("/events", headers=psych, params=name_filter)).json()
+    assert key in {item["id"] for item in matches["items"]}
+    assert matches["status_counts"][entry["status"]] >= 1
+    hidden = (await client.get("/events", headers=admin, params=name_filter)).json()
+    assert hidden["total"] == 0 and not any(hidden["status_counts"].values())
     assert (await client.get("/events/" + key, headers=psych)).json()[
         "respondent_name"
     ] == entry["respondent_name"]
+    assert (await client.get("/events/" + key, headers=admin)).json()[
+        "respondent_name"
+    ] is None
+    # Older events can carry the name recorded at the time of the visit.
+    event = await uow.session.get(Event, UUID(key))
+    event.respondent_name = "Історичне прізвище"
+    await uow.commit()
+    name_filter = {"respondent_id": person, "search": event.respondent_name}
+    historic = (await client.get("/events", headers=psych, params=name_filter)).json()
+    assert historic["total"] == 1 and historic["items"][0]["id"] == key
+    hidden = (await client.get("/events", headers=admin, params=name_filter)).json()
+    assert hidden["total"] == 0 and not any(hidden["status_counts"].values())
     assert (await client.get("/events/" + key, headers=admin)).json()[
         "respondent_name"
     ] is None
@@ -155,14 +349,39 @@ async def test_private_consultation_plan_return_and_documents(
     assert (await client.get("/care/visits/" + b["event_id"], headers=psych)).json()[
         "plan"
     ]["notes"]["state"] == "completed"
+    direct = "/care/plans/" + plan.json()["id"]
+    assert (await client.get(direct, headers=psych)).json()["notes"][
+        "outcome"
+    ] == "Досягнуто мети"
+    assert (await client.get(direct, headers=admin)).status_code == 403
+    appointment = {
+        "request_id": str(uuid4()),
+        "date": (date.today() + timedelta(days=5)).isoformat(),
+        "plan_id": plan.json()["id"],
+    }
+    assert (
+        await client.post(base + "/visits", headers=psych, json=appointment)
+    ).status_code == 422
+    appointment["control_reason"] = "Домовлений контроль"
+    control = await client.post(base + "/visits", headers=psych, json=appointment)
+    assert control.is_success, control.text
+    assert control.json()["control_reason"] == appointment["control_reason"]
+    assert (
+        await client.post(base + "/visits", headers=psych, json=appointment)
+    ).json()["event_id"] == control.json()["event_id"]
+    assert (await client.get(direct, headers=psych)).json()["notes"][
+        "state"
+    ] == "completed"
     assert (
         await client.patch(
             "/assignments/" + assign.json()["id"],
-            headers=admin,
+            headers=assignment_head,
             json={"scopes": ["ppv"]},
         )
     ).status_code == 200
     assert not (await client.get(dossier, headers=psych)).json()["can_view_care"]
+    hidden = (await client.get("/events", headers=psych, params=name_filter)).json()
+    assert hidden["total"] == 0 and not any(hidden["status_counts"].values())
     assert (await client.get("/events/" + key, headers=psych)).json()[
         "respondent_name"
     ] is None
@@ -172,8 +391,8 @@ async def test_private_consultation_plan_return_and_documents(
 
 @pytest.mark.asyncio
 async def test_registration_needs_named_clerk_and_preserves_signed_copy(
+    assignment_head,
     client,
-    authenticated_user,
     authenticated_psychologist,
     psychologist_user,
     care_person,
@@ -183,13 +402,12 @@ async def test_registration_needs_named_clerk_and_preserves_signed_copy(
 
     from app.api.modules.care import routes
 
-    admin = headers(authenticated_user)
     psych = headers(authenticated_psychologist)
     person = str(care_person.id)
     day = date.today().isoformat()
     a = await client.post(
         "/assignments",
-        headers=admin,
+        headers=assignment_head,
         json={
             "respondent_id": person,
             "psychologist_id": str(psychologist_user.id),
@@ -327,3 +545,98 @@ async def test_separate_clerk_sees_registration_only(
     assert (await client.get(url, headers=admin)).status_code == 200
     config.care_leaders = set()
     assert (await client.get(url, headers=admin)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_person_timeline_and_referral_preserve_context(
+    client,
+    assignment_head,
+    authenticated_psychologist,
+    authenticated_user,
+    psychologist_user,
+    care_person,
+):
+    from app.api.common.dates import kyiv_day
+
+    person = str(care_person.id)
+    psych = headers(authenticated_psychologist)
+    admin = headers(authenticated_user)
+    day = kyiv_day().isoformat()
+    created = await client.post(
+        "/assignments",
+        headers=assignment_head,
+        json={
+            "respondent_id": person,
+            "psychologist_id": str(psychologist_user.id),
+            "scopes": ["pss"],
+            "start_date": "2020-01-01",
+        },
+    )
+    assert created.is_success, created.text
+    work = f"/testing/respondents/{person}"
+    start = f"/care/people/{person}/visits"
+    visits = []
+    for hour in ("16", "09"):
+        v = await client.post(
+            start,
+            headers=psych,
+            json={
+                "request_id": str(uuid4()),
+                "date": day,
+                "start_time": hour + ":00",
+                "end_time": hour + ":30",
+            },
+        )
+        assert v.is_success, v.text
+        visits.append(v.json()["event_id"])
+    first = await client.get(work + "/work", headers=psych, params={"limit": 1})
+    assert first.is_success, first.text
+    page = first.json()
+    assert page["items"][0]["id"] == visits[1]
+    second = await client.get(
+        work + "/work", headers=psych, params={"limit": 1, "cursor": page["next"]}
+    )
+    assert (
+        second.json()["items"][0]["id"] == visits[0] and second.json()["next"] is None
+    )
+    unrelated = await client.get(work + "/history", headers=admin)
+    assert unrelated.is_success and unrelated.json()["items"] == []
+    visit = "/care/visits/" + visits[1]
+    notes = {
+        "conclusion": "Проведено навчальний прийом",
+        "outgoing_referral": {
+            "kind": "other",
+            "issued_on": day,
+            "recipient": "Навчальна служба",
+            "reason": "Узгоджено консультацію",
+        },
+    }
+    payload = {"notes": notes, "revision": 1, "complete": True}
+    saved = await client.put(visit, headers=psych, json=payload)
+    assert saved.is_success, saved.text
+    record = saved.json()
+    assert record["notes"]["outgoing_referral"]["id"]
+    again = await client.put(visit, headers=psych, json=payload)
+    assert again.is_success and again.json()["revision"] == record["revision"]
+    corrected = await client.put(
+        visit,
+        headers=psych,
+        json={
+            "revision": record["revision"],
+            "notes": {"conclusion": "Уточнено підсумок"},
+            "correction": "Уточнено автором",
+        },
+    )
+    assert corrected.is_success, corrected.text
+    assert (
+        corrected.json()["notes"]["outgoing_referral"]
+        == record["notes"]["outgoing_referral"]
+    )
+    history = await client.get(
+        work + "/history", headers=psych, params={"direction": "pss", "kind": "visit"}
+    )
+    assert [r["id"] for r in history.json()["items"]] == visits
+    assert [
+        r["id"]
+        for r in (await client.get(work + "/work", headers=psych)).json()["items"]
+    ] == visits[:1]

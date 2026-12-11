@@ -91,6 +91,8 @@ class UpdateTestResultRequest(BaseModel):
 
 
 class TestResultResponse(BaseModel):
+    source_mode: str | None = None
+    questionnaire_version: str | None = None
     scan_type: str | None = None
     attempt_id: UUID | None = None
     model_config = ConfigDict(from_attributes=True)
@@ -121,6 +123,7 @@ class TestResultResponse(BaseModel):
 
 
 class TestResultsPaginationParams(PaginationParams):
+    for_report: bool = False
     respondent_id: UUID | None = None
     psychologist_id: UUID | None = None
     methodic_id: UUID | None = None
@@ -302,6 +305,8 @@ class RespondentDossierResponse(BaseModel):
     days_until_ppv_expiry: int | None = None
     ppv_locked: bool = False
     can_view_care: bool = False
+    can_view_summary: bool = False
+    can_view_testing_report: bool = False
     can_assign_questionnaires: bool = False
 
 

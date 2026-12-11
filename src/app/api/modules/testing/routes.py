@@ -1,3 +1,4 @@
+from datetime import date
 from uuid import UUID
 
 from dishka import FromDishka
@@ -41,9 +42,11 @@ from app.api.modules.testing.services.certificate import PpvCertificateService
 from app.api.modules.testing.services.dossier import RespondentDossierService
 from app.api.modules.testing.services.interview import InterviewProtocolService
 from app.api.modules.testing.services.methodic import MethodicService
+from app.api.modules.testing.services.person_work import timeline
 from app.api.modules.testing.services.protocol import PpvProtocolService
 from app.api.modules.testing.services.test_result import TestResultService
 from app.api.modules.users.models import User
+from app.database.uow import UnitOfWork
 
 methodics_router = APIRouter(route_class=DishkaRoute)
 results_router = APIRouter(route_class=DishkaRoute)
@@ -90,6 +93,43 @@ async def get_respondent_dossier(
     respondent_id: UUID = Path(...),
 ) -> RespondentDossierResponse:
     return await service.get_dossier(respondent_id, current_user)
+
+
+@respondents_router.get("/{respondent_id}/work")
+async def person_work(
+    respondent_id: UUID,
+    uow: FromDishka[UnitOfWork],
+    current_user: User = Depends(AuthenticatePsychologist()),
+    cursor: str | None = None,
+    limit: int = Query(30, ge=1, le=100),
+):
+    return await timeline(uow, respondent_id, current_user, cursor=cursor, limit=limit)
+
+
+@respondents_router.get("/{respondent_id}/history")
+async def person_history(
+    respondent_id: UUID,
+    uow: FromDishka[UnitOfWork],
+    current_user: User = Depends(AuthenticatePsychologist()),
+    kind: str | None = None,
+    direction: str | None = None,
+    since: date | None = Query(None, alias="from"),
+    until: date | None = Query(None, alias="to"),
+    cursor: str | None = None,
+    limit: int = Query(30, ge=1, le=100),
+):
+    return await timeline(
+        uow,
+        respondent_id,
+        current_user,
+        history=True,
+        kind=kind,
+        direction=direction,
+        since=since,
+        until=until,
+        cursor=cursor,
+        limit=limit,
+    )
 
 
 @results_router.post("", response_model=TestResultResponse, status_code=201)

@@ -59,6 +59,13 @@ def label(person):
     )
 
 
+def plan_in_use(plan_id):
+    return or_(
+        exists().where(ScheduledTopic.plan_id == plan_id),
+        exists().where(TrainingRecord.plan_id == plan_id),
+    )
+
+
 class TrainingService:
     def __init__(self, questionnaires):
         self.q = questionnaires
@@ -74,8 +81,8 @@ class TrainingService:
 
     async def plans(self, year, user):
         rows = (
-            await self.db.scalars(
-                select(TrainingPlan)
+            await self.db.execute(
+                select(TrainingPlan, plan_in_use(TrainingPlan.id))
                 .where(TrainingPlan.year == year)
                 .order_by(TrainingPlan.unit, TrainingPlan.topic)
             )
@@ -91,12 +98,13 @@ class TrainingService:
                 "unit_minutes": r.unit_minutes,
                 "revision": r.revision,
                 "can_schedule": get_config().training_extras_enabled,
+                "details_locked": bool(used),
                 "can_read_materials": user.role == UserRole.admin
                 or r.owner_id == user.id
                 or r.id in assigned_plans,
                 "can_edit": user.role == UserRole.admin or r.owner_id == user.id,
             }
-            for r in rows
+            for r, used in rows
         ]
 
     async def create_plan(self, body, user):
@@ -172,12 +180,19 @@ class TrainingService:
             "start_time": event.start_time,
             "end_time": event.end_time,
             "event_status": event.status,
+            "can_write": not event.is_archived
+            and event.status != EventStatus.CANCELLED,
             "planned_count": event.planned_count,
             "actual_count": event.actual_count,
             "needs_update": bool(record and record.session_date != event.date),
             "revision": record.revision if record else 0,
             "recorded": record is not None,
-            "plan_review": bool(scheduled and not matches),
+            "plan_review": bool(scheduled and not matches)
+            or bool(
+                record
+                and record.plan_id
+                and record.session_date.year != event.date.year
+            ),
             "plan_id": record.plan_id if record else scheduled.id if matches else None,
             "unit": record.unit if record else event.target_unit or "",
             "topic": record.topic if record else event.content or "",
@@ -200,6 +215,8 @@ class TrainingService:
             else None,
             "planned_units": record.planned_units if record else None,
             "actual_units": record.actual_units if record else None,
+            "session_kind": record.session_kind if record else None,
+            "civilian_count": record.civilian_count if record else None,
             "attendance": [
                 {**a, "invited": a["respondent_id"] in invited}
                 for a in attendance.values()
@@ -211,9 +228,13 @@ class TrainingService:
         event = await self.event(id, user)
         if event.is_archived:
             raise HTTPException(409, "Архівне заняття доступне для перегляду")
+        if event.status == EventStatus.CANCELLED:
+            raise HTTPException(
+                409, "Облік скасованого заняття доступний для перегляду"
+            )
         record = await self.db.get(TrainingRecord, id)
         if body.plan_id:
-            plan = await self.db.get(TrainingPlan, body.plan_id)
+            plan = await self.db.get(TrainingPlan, body.plan_id, with_for_update=True)
             if not plan or (
                 plan.year,
                 plan.unit.casefold(),
@@ -251,6 +272,10 @@ class TrainingService:
         supplied = {a["respondent_id"] for a in attendance}
         attendance.extend(a for key, a in old_rows.items() if key not in supplied)
         values = body.model_dump(exclude={"revision", "attendance"})
+        if record and "session_kind" not in body.model_fields_set:
+            values["session_kind"] = record.session_kind
+        if record and "civilian_count" not in body.model_fields_set:
+            values["civilian_count"] = record.civilian_count
         if body.leader_id:
             if record and record.leader_id == body.leader_id:
                 values["leader_name"] = record.leader_name
@@ -281,7 +306,9 @@ class TrainingService:
         if (
             event.status == EventStatus.COMPLETED
             and event.actual_count is not None
-            and sum(a["status"] == "present" for a in attendance) > event.actual_count
+            and sum(a["status"] == "present" for a in attendance)
+            + (values.get("civilian_count") or 0)
+            > event.actual_count
         ):
             raise HTTPException(422, "Перевірте фактичну кількість учасників у заході")
         feedback = await self.db.get(TrainingFeedback, id) if record else None
@@ -391,20 +418,12 @@ class TrainingService:
         }
 
     async def edit_plan(self, id, body, user):
-        row = await self.db.get(TrainingPlan, id)
+        row = await self.db.get(TrainingPlan, id, with_for_update=True)
         if not row:
             raise HTTPException(404, "План не знайдено")
         if user.role != UserRole.admin and row.owner_id != user.id:
             raise HTTPException(403, "План змінює його автор або адміністратор")
-        used = await self.db.scalar(
-            select(func.count())
-            .select_from(TrainingRecord)
-            .where(TrainingRecord.plan_id == id)
-        )
-        scheduled = await self.db.scalar(
-            select(ScheduledTopic.event_id).where(ScheduledTopic.plan_id == id).limit(1)
-        )
-        if (used or scheduled) and (
+        if await self.db.scalar(select(plan_in_use(id))) and (
             row.year,
             row.unit,
             row.topic,
@@ -503,7 +522,7 @@ class TrainingService:
                     "topic": p.topic,
                     "unit_minutes": p.unit_minutes,
                     "planned": p.planned_units,
-                    "actual": actual,
+                    "actual": None if missing and not records else actual,
                     "limited": not visible,
                     "missing_hours": missing,
                     "remaining": max(Decimal(0), p.planned_units - actual)
@@ -527,7 +546,11 @@ class TrainingService:
         limited = {str(p["id"]): p["limited"] for p in plan_rows}
         for r, _event in rows:
             for person in r.attendance:
-                key = (r.plan_id or r.topic, person["respondent_id"], r.unit_minutes)
+                key = (
+                    r.plan_id or (r.unit, r.topic),
+                    person["respondent_id"],
+                    r.unit_minutes,
+                )
                 p = plan_map.get(r.plan_id)
                 entry = individual.setdefault(
                     key,
@@ -538,18 +561,22 @@ class TrainingService:
                         "topic": r.topic,
                         "unit_minutes": r.unit_minutes,
                         "planned": p.planned_units if p else None,
-                        "credited": Decimal(0),
+                        "credited": None,
                         "missing": False,
                         "limited": limited.get(str(r.plan_id), False),
                     },
                 )
                 if person["status"] == "planned":
                     entry["missing"] = True
-                if person["status"] == "present":
+                elif person["status"] == "absent" and entry["credited"] is None:
+                    entry["credited"] = Decimal(0)
+                elif person["status"] == "present":
                     if person["credited_units"] is None:
                         entry["missing"] = True
                     else:
-                        entry["credited"] += Decimal(str(person["credited_units"]))
+                        entry["credited"] = (entry["credited"] or Decimal(0)) + Decimal(
+                            str(person["credited_units"])
+                        )
         for entry in individual.values():
             entry["remaining"] = (
                 max(Decimal(0), entry["planned"] - entry["credited"])
@@ -613,7 +640,16 @@ class TrainingService:
                     for a in record.attendance
                     if a["status"] == "present"
                 )
-            return [{**v, "people": len(v["people"])} for v in groups.values()]
+            return [
+                {
+                    **v,
+                    "people": len(v["people"]),
+                    "hours": None
+                    if v["missing_hours"] == v["sessions"]
+                    else v["hours"],
+                }
+                for v in groups.values()
+            ]
 
         location_coverage = {}
         for r, _ in rows:

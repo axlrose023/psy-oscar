@@ -405,6 +405,8 @@ async def test_bundle_refusal_closes_future_attempts_and_preserves_visit(
     respondent_user,
     psychologist_user,
     session,
+    user,
+    monkeypatch,
 ):
     admin, resp = headers(authenticated_user), headers(authenticated_respondent)
     _, draft = await version(client, admin)
@@ -440,6 +442,10 @@ async def test_bundle_refusal_closes_future_attempts_and_preserves_visit(
         "items": [{"version_id": v} for v in versions],
     }
     url = "/testing/workflow/assessments"
+    from app.settings import get_config
+
+    assert (await client.post(url, headers=admin, json=body)).status_code == 403
+    monkeypatch.setattr(get_config(), "care_leaders", {user.id})
     r = await client.post(url, headers=admin, json=body)
     assert r.status_code == 201, r.text
     assert (

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useId } from "react";
+import { useState, useEffect, useRef, useId, useMemo } from "react";
 import { users } from "../api/index.js";
 import { pickerLabel as respondentLabel } from "../lib/people.js";
 import { PERSONNEL_CATEGORIES } from "../data.js";
@@ -8,6 +8,11 @@ const EMPTY_RESULTS = [];
 export default function RespondentPicker({
   value,
   onChange,
+  onSelectPerson,
+  onClear,
+  focusOnMount = false,
+  excludeIds = EMPTY_RESULTS,
+  pageSize = 20,
   disabled,
   activeOnly = false,
   required = true,
@@ -31,7 +36,10 @@ export default function RespondentPicker({
     selection && selection.value === value ? selection.error : "";
   const current = response?.query === normalized ? response : null;
   const loading = !!normalized && !current;
-  const results = current?.items || EMPTY_RESULTS;
+  const results = useMemo(
+    () => current?.items.filter((person) => !excludeIds.includes(person.id)) || EMPTY_RESULTS,
+    [current, excludeIds],
+  );
   const expanded = open && !!normalized && !disabled;
 
   useEffect(() => {
@@ -58,7 +66,7 @@ export default function RespondentPicker({
         .list({
           role: "respondent",
           search: normalized,
-          page_size: 20,
+          page_size: pageSize,
           is_active: activeOnly ? true : undefined,
           is_archived: activeOnly ? false : undefined,
         })
@@ -82,7 +90,7 @@ export default function RespondentPicker({
       active = false;
       clearTimeout(timer);
     };
-  }, [normalized, retry, activeOnly, disabled, value]);
+  }, [normalized, retry, activeOnly, disabled, value, pageSize]);
 
   useEffect(() => {
     const close = (e) => {
@@ -105,7 +113,8 @@ export default function RespondentPicker({
     setQuery("");
     setResponse(null);
     setOpen(false);
-    onChange(person.id);
+    if (onSelectPerson) onSelectPerson(person);
+    else onChange(person.id);
   }
 
   function clear() {
@@ -170,7 +179,7 @@ export default function RespondentPicker({
               )}
             </span>
             {!disabled && (
-              <button type="button" className="btn ghost small" onClick={clear}>
+              <button type="button" className="btn ghost small" onClick={onClear || clear}>
                 Змінити
               </button>
             )}
@@ -195,7 +204,7 @@ export default function RespondentPicker({
               </button>
             )}
             {!disabled && (
-              <button type="button" className="btn ghost small" onClick={clear}>
+              <button type="button" className="btn ghost small" onClick={onClear || clear}>
                 Змінити
               </button>
             )}
@@ -220,6 +229,7 @@ export default function RespondentPicker({
         <input
           id={`${id}-input`}
           ref={inputRef}
+          autoFocus={focusOnMount}
           className="input picker-input"
           role="combobox"
           aria-autocomplete="list"
@@ -295,13 +305,14 @@ export default function RespondentPicker({
           )}
           {!loading && !current?.error && !results.length && (
             <div className="picker-empty" role="status">
-              Нікого не знайдено. Уточніть пошук або додайте людину в розділі
-              «Особовий склад».
+              {current?.items.length
+                ? "Усіх знайдених людей уже додано до заходу."
+                : "Нікого не знайдено. Уточніть пошук або додайте людину в розділі «Особовий склад»."}
             </div>
           )}
-          {current?.total > results.length && (
+          {current?.total > current?.items.length && (
             <div className="picker-count" role="status">
-              Показано {results.length} із {current.total}. Уточніть ПІБ або
+              Показано {results.length} із {current.total - (current.items.length - results.length)}. Уточніть ПІБ або
               ІПН.
             </div>
           )}

@@ -63,14 +63,6 @@
   min-width: min(160px, 100%);
 }
 
-.report-dates {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  flex: 0 1 320px;
-  min-width: min(275px, 100%);
-  gap: 10px;
-}
-
 .report-filter-tools,
 .report-periods,
 .report-row-actions,
@@ -322,7 +314,7 @@
 
 @media (max-width: 640px) {
   .report-filter-grid > .field,
-  .report-dates,
+  .report-filter-grid > .filter-date-range,
   .report-unit {
     flex-basis: 100%;
   }
@@ -344,9 +336,17 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
-@media (max-width: 375px) {
-  .report-dates {
-    grid-template-columns: minmax(0, 1fr);
+@media (max-width: 480px) {
+  .report-periods {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+  .report-metric {
+    display: grid;
+    align-content: space-between;
+    justify-content: stretch;
+    gap: 4px;
   }
 }
 

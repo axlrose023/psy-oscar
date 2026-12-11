@@ -1,11 +1,10 @@
 """Individual consultations share the calendar event, but keep private notes apart."""
 
 import base64
-import datetime
 import hashlib
 import json
 from typing import Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
@@ -14,15 +13,26 @@ from sqlalchemy import or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import defer
 
+from app.api.common.dates import kyiv_day
 from app.api.common.scans import decode_scan
 from app.api.modules.auth.services.auth import AuthenticatePsychologist
+from app.api.modules.care import plan_document
 from app.api.modules.care.access import has_care_scope
 from app.api.modules.care.documents import download, name, snapshot
-from app.api.modules.care.models import CareCertificate, CareChange, CarePlan, CareVisit
+from app.api.modules.care.models import (
+    CareCertificate,
+    CareChange,
+    CarePlan,
+    CareRegistrationRequest,
+    CareVisit,
+)
 from app.api.modules.care.schema import (
-    Appointment,
+    CareAppointment,
     PlanUpdate,
+    PrepareHandover,
+    RegisterBasis,
     Registration,
+    SendCertificate,
     VisitNotes,
     VisitUpdate,
 )
@@ -30,8 +40,12 @@ from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.events.schema import CreateEventRequest
 from app.api.modules.events.services.event import EventService
+from app.api.modules.testing.workflow.service import visit_tests
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
+from app.api.modules.users.services import mandates
+from app.api.modules.users.services.professional_access import may_manage_staff
+from app.api.modules.workspace.models import discard_submitted_draft
 from app.database.uow import UnitOfWork
 from app.settings import get_config
 
@@ -68,6 +82,157 @@ async def person_access(uow, person_id, user, lock=False):
         raise HTTPException(403, detail)
 
 
+async def plan_access(uow, plan, person_id, user):
+    if not plan or plan.respondent_id != person_id:
+        raise HTTPException(404, "План не знайдено")
+    if await mandates.active_grant(uow.session, plan, user):
+        person = await uow.session.get(User, person_id)
+        if person and not person.is_archived:
+            return
+    await person_access(uow, person_id, user)
+    if user.role != UserRole.admin and plan.primary_id != user.id:
+        raise HTTPException(403, "План веде інший психолог")
+
+
+@router.get("/plans/{plan_id}")
+async def read_plan(plan_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff):
+    plan = await uow.session.get(CarePlan, plan_id)
+    if plan is None:
+        raise HTTPException(404, "План не знайдено")
+    await plan_access(uow, plan, plan.respondent_id, user)
+    person = await uow.session.get(User, plan.respondent_id)
+    history = await plan_document.changes_for(uow.session, plan)
+    schedule = await plan_document.actual_contacts(uow.session, plan, user, history)
+    results = await plan_document.results_for(uow.session, plan, user)
+    result_ids = {row["id"] for row in results}.intersection(
+        plan.details.get("result_ids", [])
+    )
+    notes = pack_plan(plan)["notes"]
+    if result_ids:
+        notes = {
+            **notes,
+            "diagnostics_status": "selected",
+            "result_ids": sorted(result_ids),
+        }
+    may_prepare = (
+        plan.state == "active"
+        and plan.primary_id == user.id
+        and not person.is_archived
+        and get_config().care_writes_enabled
+    )
+    return {
+        **pack_plan(plan),
+        "notes": notes,
+        "schedule": schedule,
+        "results": results,
+        "handover_options": await mandates.candidates(uow, plan, user, preparing=True)
+        if may_prepare and schedule
+        else [],
+        **(
+            await mandates.controls(uow, plan, user)
+            if plan.state == "active" and not person.is_archived
+            else {}
+        ),
+        "respondent_id": plan.respondent_id,
+        "person": name(person),
+        "can_write": get_config().care_writes_enabled and not person.is_archived,
+    }
+
+
+@router.get("/plans/{plan_id}/documents/VIII")
+async def plan_form(plan_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff):
+    plan = await uow.session.get(CarePlan, plan_id)
+    if not plan:
+        raise HTTPException(404, "План не знайдено")
+    await plan_access(uow, plan, plan.respondent_id, user)
+    data, gaps = await plan_document.assemble(uow, plan, user)
+    return {**download("VIII", data), "incomplete": gaps}
+
+
+@router.post("/plans/{plan_id}/transfer", dependencies=[Depends(require_writes)])
+async def transfer_plan(
+    plan_id: UUID,
+    body: mandates.MandateRequest,
+    uow: FromDishka[UnitOfWork],
+    user: User = staff,
+):
+    if not get_config().assignment_writes_enabled:
+        raise HTTPException(409, "Зміни закріплень призупинено")
+    return await mandates.issue(uow, "plans", plan_id, body, user)
+
+
+@router.post("/plans/{plan_id}/handover", dependencies=[Depends(require_writes)])
+async def prepare_handover(
+    plan_id: UUID,
+    body: PrepareHandover,
+    uow: FromDishka[UnitOfWork],
+    user: User = staff,
+):
+    plan = await mandates.subject(uow.session, "plans", plan_id)
+    await plan_access(uow, plan, plan.respondent_id, user)
+    if plan.primary_id != user.id:
+        raise HTTPException(403, "Пакет готує відповідальний психолог")
+    history = await plan_document.changes_for(uow.session, plan)
+    command = body.model_dump(mode="json")
+    for row in command["contacts"]:
+        row["fields"].sort()
+    for change in reversed(history):
+        packet = change.snapshot.get("prepared_contacts")
+        if packet and packet["command"]["request_id"] == str(body.request_id):
+            if change.author_id != user.id or packet["command"] != command:
+                raise HTTPException(409, conflict)
+            return {"revision": change.revision}
+    if plan.state != "active" or plan.revision != body.revision:
+        raise HTTPException(409, conflict)
+    recipient = await uow.session.get(User, body.recipient_id)
+    if (
+        not recipient
+        or recipient.id == user.id
+        or recipient.role != UserRole.psychologist
+        or not recipient.is_active
+        or recipient.is_archived
+    ):
+        raise HTTPException(422, "Оберіть іншого активного психолога")
+    contacts = {
+        row["event_id"]: row
+        for row in await plan_document.actual_contacts(uow.session, plan, user, history)
+    }
+    released = []
+    seen = set()
+    for selection in body.contacts:
+        row = contacts.get(str(selection.event_id))
+        if (
+            not row
+            or row.get("released")
+            or row["staff_id"] != str(user.id)
+            or row["revision"] != selection.revision
+            or selection.event_id in seen
+        ):
+            raise HTTPException(409, "Перевірте склад та редакції власних прийомів")
+        seen.add(selection.event_id)
+        released.append(plan_document.release_contact(row, selection.fields))
+    plan.revision += 1
+    uow.session.add(
+        CareChange(
+            plan_id=plan.id,
+            revision=plan.revision,
+            author_id=user.id,
+            reason="Підготовлено матеріали передачі",
+            snapshot={
+                "notes": plan.details,
+                "primary_id": str(plan.primary_id),
+                "prepared_contacts": {
+                    "command": command,
+                    "recipient_id": str(recipient.id),
+                    "contacts": released,
+                },
+            },
+        )
+    )
+    await commit(uow)
+    return {"revision": plan.revision}
+
+
 async def visit_context(uow, event_id, user, lock=False):
     service = EventService(uow)
     event = await (
@@ -78,8 +243,17 @@ async def visit_context(uow, event_id, user, lock=False):
     service._ensure_can_modify(event, user)
     if event.activity_type != ActivityType.AID or not event.respondent_id:
         raise HTTPException(409, "Оберіть індивідуальний захід психологічної допомоги")
-    await person_access(uow, event.respondent_id, user)
     visit = await uow.session.get(CareVisit, event_id)
+    if visit and visit.plan_id and event.psychologist_id == user.id:
+        plan = await uow.session.get(CarePlan, visit.plan_id)
+        if (
+            plan
+            and plan.respondent_id == event.respondent_id
+            and await mandates.active_grant(uow.session, plan, user)
+        ):
+            await plan_access(uow, plan, event.respondent_id, user)
+            return event, visit
+    await person_access(uow, event.respondent_id, user)
     return event, visit
 
 
@@ -89,7 +263,12 @@ def pack_plan(plan):
             "id": plan.id,
             "primary_id": plan.primary_id,
             "revision": plan.revision,
-            "notes": plan.details,
+            "notes": {
+                k: v
+                for k, v in plan.details.items()
+                if k != "result_ids"
+                and not (k == "diagnostics_status" and v == "selected")
+            },
         }
         if plan
         else None
@@ -109,21 +288,26 @@ def pack_visit(event, visit):
         "notes": visit.details if visit else VisitNotes().model_dump(mode="json"),
         "previous_id": visit.previous_id if visit else None,
         "plan_id": visit.plan_id if visit else None,
+        "control_reason": (visit.initial_request or {}).get("control_reason")
+        if visit
+        else None,
     }
 
 
-async def linked_plan(uow, visit, user):
+async def linked_plan(uow, visit, user, *, read_only=False):
     plan = (
         await uow.session.get(CarePlan, visit.plan_id)
         if visit and visit.plan_id
         else None
     )
     if plan and user.role != UserRole.admin and plan.primary_id != user.id:
+        if read_only:
+            return None
         raise HTTPException(403, "План веде інший психолог")
     return plan
 
 
-def add_change(uow, row, user, reason):
+def add_change(uow, row, user, reason, *, contact_goals=None):
     is_plan = isinstance(row, CarePlan)
     uow.session.add(
         CareChange(
@@ -135,6 +319,7 @@ def add_change(uow, row, user, reason):
                 {"notes": row.details, "primary_id": str(row.primary_id)}
                 if is_plan
                 else {
+                    **({"contact_goals": contact_goals} if contact_goals else {}),
                     "notes": row.details,
                     "plan_id": str(row.plan_id) if row.plan_id else None,
                     "occurred": row.occurred.isoformat() if row.occurred else None,
@@ -195,7 +380,7 @@ async def care_history(
         .mappings()
         .all()
     )
-    today = datetime.date.today()
+    today = kyiv_day()
     upcoming = (
         (
             await uow.session.execute(
@@ -233,11 +418,22 @@ async def care_history(
 
 @router.post("/people/{person_id}/visits", dependencies=[Depends(require_writes)])
 async def start_visit(
-    person_id: UUID, body: Appointment, uow: FromDishka[UnitOfWork], user: User = staff
+    person_id: UUID,
+    body: CareAppointment,
+    uow: FromDishka[UnitOfWork],
+    user: User = staff,
 ):
-    await person_access(uow, person_id, user, lock=True)
     db = uow.session
-    data = body.model_dump(mode="json")
+    plan = None
+    if body.plan_id:
+        plan = await db.get(CarePlan, body.plan_id, with_for_update=True)
+        await plan_access(uow, plan, person_id, user)
+    else:
+        await person_access(uow, person_id, user, lock=True)
+    omitted = {
+        name for name in ("plan_id", "control_reason") if not getattr(body, name)
+    }
+    data = body.model_dump(mode="json", exclude=omitted)
     existing = await db.scalar(
         select(CareVisit).where(CareVisit.request_id == body.request_id)
     )
@@ -250,7 +446,19 @@ async def start_visit(
             raise HTTPException(409, conflict)
         event, _ = await visit_context(uow, existing.event_id, user)
         return pack_visit(event, existing)
-    plan = None
+    if plan:
+        if plan.state != "active" and not body.control_reason:
+            raise HTTPException(
+                422, "Вкажіть підставу контрольного прийому після завершення плану"
+            )
+        if not await has_care_scope(
+            uow, person_id, user
+        ) and not await mandates.active_grant(db, plan, user, on=body.date):
+            raise HTTPException(403, "На дату прийому допуск не діє")
+    if body.control_reason and (not plan or plan.state == "active"):
+        raise HTTPException(
+            422, "Підстава контрольного прийому стосується завершеного плану"
+        )
     if body.previous_id:
         prior_event, prior = await visit_context(uow, body.previous_id, user)
         if (
@@ -270,13 +478,31 @@ async def start_visit(
             raise HTTPException(
                 409, "Наступну зустріч уже створено. Відкрийте її з прийому."
             )
-        plan = await linked_plan(uow, prior, user)
+        previous_plan = await linked_plan(uow, prior, user)
+        if (
+            previous_plan
+            and previous_plan.state != "active"
+            and not body.control_reason
+        ):
+            if body.plan_id:
+                raise HTTPException(422, "Вкажіть підставу контрольного прийому")
+            previous_plan = None
+        if plan and previous_plan != plan:
+            raise HTTPException(409, "Попередній прийом належить іншому плану")
+        plan = previous_plan
     event = await EventService(uow).prepare_event(
         CreateEventRequest(
             date=body.date,
             start_time=body.start_time,
             end_time=body.end_time,
             activity_type=ActivityType.AID,
+            target_unit=(
+                await uow.session.scalar(
+                    select(User.department).where(User.id == person_id)
+                )
+            )
+            if body.date >= kyiv_day()
+            else None,
             respondent_id=person_id,
             status=EventStatus.PLANNED,
             psychologist_id=prior_event.psychologist_id
@@ -292,7 +518,9 @@ async def start_visit(
         created_by=user.id,
         respondent_id=person_id,
         previous_id=body.previous_id,
-        plan_id=plan.id if plan and plan.state == "active" else None,
+        plan_id=plan.id
+        if plan and (plan.state == "active" or body.control_reason)
+        else None,
         revision=1,
         details=VisitNotes().model_dump(mode="json"),
         initial_request=data,
@@ -302,6 +530,66 @@ async def start_visit(
     add_change(uow, row, user, "Створено прийом")
     await commit(uow)
     return pack_visit(event, row)
+
+
+async def basis_subject(uow, event_id, user, lock=False):
+    svc = EventService(uow)
+    event = await (
+        svc._get_event_for_update(event_id) if lock else svc._get_event_or_404(event_id)
+    )
+    if not await may_manage_staff(uow.session, user, event.psychologist_id):
+        raise HTTPException(403, "Підставу реєструє керівник відповідальної групи")
+    row = await uow.session.get(CareVisit, event_id)
+    if (
+        not row
+        or event.activity_type != ActivityType.AID
+        or event.is_archived
+        or event.status == EventStatus.CANCELLED
+    ):
+        raise HTTPException(404, "Прийом недоступний")
+    person = await uow.session.get(User, row.respondent_id)
+    if not person or person.is_archived:
+        raise HTTPException(404, "Картку закрито")
+    return event, row, person
+
+
+def basis_record(event, row, person):
+    return {
+        "event_id": event.id,
+        "date": event.date,
+        "person": name(person),
+        "revision": row.revision,
+        "basis": {
+            key: row.details.get(key, default)
+            for key, default in VisitNotes().model_dump(mode="json").items()
+            if key in BASIS_FIELDS
+        },
+    }
+
+
+@router.get("/visits/{event_id}/basis")
+async def read_basis(event_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff):
+    return basis_record(*await basis_subject(uow, event_id, user))
+
+
+@router.put("/visits/{event_id}/basis", dependencies=[Depends(require_writes)])
+async def register_basis(
+    event_id: UUID, body: RegisterBasis, uow: FromDishka[UnitOfWork], user: User = staff
+):
+    event, row, person = await basis_subject(uow, event_id, user, lock=True)
+    data = body.model_dump(mode="json", exclude={"revision"})
+    if not data["basis"]:
+        raise HTTPException(422, "Оберіть підставу")
+    previous = basis_record(event, row, person)
+    if previous["basis"] == data:
+        return previous
+    if row.revision != body.revision or previous["basis"]["basis"]:
+        raise HTTPException(409, "Підставу або прийом уже змінено. Оновіть запис")
+    row.details = {**row.details, **data}
+    row.revision += 1
+    add_change(uow, row, user, "Зареєстровано підставу прийому")
+    await commit(uow)
+    return basis_record(event, row, person)
 
 
 @router.get("/visits/{event_id}")
@@ -326,6 +614,9 @@ async def read_visit(event_id: UUID, uow: FromDishka[UnitOfWork], user: User = s
         )
         or event.psychologist.username
     )
+    result["can_set_basis"] = await may_manage_staff(
+        uow.session, user, event.psychologist_id
+    )
     result["available_plan"] = None
     if visit and not visit.plan_id:
         plan_query = select(CarePlan).where(
@@ -336,13 +627,44 @@ async def read_visit(event_id: UUID, uow: FromDishka[UnitOfWork], user: User = s
         if user.role != UserRole.admin:
             plan_query = plan_query.where(CarePlan.primary_id == user.id)
         result["available_plan"] = pack_plan(await uow.session.scalar(plan_query))
-    result["plan"] = pack_plan(await linked_plan(uow, visit, user))
+    result["plan"] = pack_plan(await linked_plan(uow, visit, user, read_only=True))
     result["next_id"] = await uow.session.scalar(
         select(CareVisit.event_id).where(CareVisit.previous_id == event_id)
     )
     result["certificates"] = await issued_list(uow, event_id)
     result["can_write"] = get_config().care_writes_enabled
     result["can_register"] = get_config().care_writes_enabled and can_register(user)
+    if visit and visit.occurred and not event.is_archived:
+        packet = await current_registration(uow, visit)
+        result["registration_sent"] = await registration_label(uow, packet)
+        if packet:
+            result["can_register"] = (
+                result["can_register"]
+                and packet.registrar_id == user.id
+                and not packet.certificate_id
+            )
+        result["registrars"] = (
+            await available_registrars(uow)
+            if not packet and result["can_write"]
+            else []
+        )
+    result["testing"] = await visit_tests(
+        uow.session, event_id, event.respondent_id, user
+    )
+    result["can_assign_tests"] = not (
+        person.is_archived
+        or not person.is_active
+        or event.is_archived
+        or event.status in (EventStatus.COMPLETED, EventStatus.CANCELLED)
+    ) and (
+        await has_care_scope(uow, event.respondent_id, user)
+        or bool(
+            visit
+            and visit.plan_id
+            and event.psychologist_id == user.id
+            and result["plan"]
+        )
+    )
     result["previous_summary"] = None
     if visit and visit.previous_id:
         try:
@@ -364,20 +686,35 @@ async def save_visit(
 ):
     event, row = await visit_context(uow, event_id, user, lock=True)
     data = body.notes.model_dump(mode="json")
+    if "outgoing_referral" not in body.notes.model_fields_set:
+        if row and "outgoing_referral" in row.details:
+            data["outgoing_referral"] = row.details["outgoing_referral"]
+        elif row:
+            data.pop("outgoing_referral", None)
+    if body.notes.outgoing_referral is not None:
+        referral = data["outgoing_referral"]
+        key = str(uuid5(NAMESPACE_URL, f"oscar/care/{event_id}/outgoing-referral"))
+        if referral.get("id") not in (None, key):
+            raise HTTPException(422, "Направлення належить іншому прийому")
+        if not (event.date <= body.notes.outgoing_referral.issued_on <= kyiv_day()):
+            raise HTTPException(
+                422, "Дата направлення має бути між датою прийому і сьогодні"
+            )
+        referral["id"] = key
     if row and row.details == data and (not body.complete or row.occurred):
         return pack_visit(event, row)
     if event.is_archived or event.status == EventStatus.CANCELLED:
         raise HTTPException(409, "Прийом закрито для змін")
     original = row.details if row else VisitNotes().model_dump(mode="json")
-    if user.role != UserRole.admin and any(
-        original[k] != data[k] for k in BASIS_FIELDS
-    ):
+    if any(
+        original.get(k) != data[k] for k in BASIS_FIELDS
+    ) and not await may_manage_staff(uow.session, user, event.psychologist_id):
         raise HTTPException(403, "Підставу реєструє психолог рівня 1")
     if body.revision != (row.revision if row else 0):
         raise HTTPException(409, conflict)
     if event.status == EventStatus.COMPLETED and not body.correction:
         raise HTTPException(409, "Укажіть причину доповнення завершеного прийому")
-    if body.complete and (not data["conclusion"] or event.date > datetime.date.today()):
+    if body.complete and (not data["conclusion"] or event.date > kyiv_day()):
         raise HTTPException(
             422, "Для завершення потрібні висновок та фактична дата прийому"
         )
@@ -389,8 +726,23 @@ async def save_visit(
             revision=0,
         )
         uow.session.add(row)
+    await discard_submitted_draft(uow.session, user, event_id, "visit")
     row.details = data
     row.revision += 1
+    contact_goals = None
+    if body.complete and not row.occurred and row.plan_id:
+        attached = await uow.session.get(CarePlan, row.plan_id)
+        history = plan_document.goal_history(
+            await plan_document.changes_for(uow.session, attached)
+        )
+        value, goal_version = plan_document.goals_at(
+            history, event.date, event.start_time
+        )
+        contact_goals = {
+            "plan_id": str(attached.id),
+            "goals": value,
+            "revision": goal_version,
+        }
     if body.complete or event.status == EventStatus.COMPLETED:
         row.occurred = row.occurred or event.date
         if event.status != EventStatus.COMPLETED:
@@ -404,9 +756,60 @@ async def save_visit(
         row,
         user,
         body.correction or ("Завершено прийом" if body.complete else "Запис прийому"),
+        contact_goals=contact_goals,
     )
     await commit(uow)
     return pack_visit(event, row)
+
+
+async def update_existing_plan(uow, plan, body, user):
+    data = body.notes.model_dump(mode="json")
+    for key in (
+        "formulation",
+        "prevention",
+        "supervision",
+        "supervision_on",
+        "diagnostics_status",
+        "result_ids",
+    ):
+        if key not in body.notes.model_fields_set and key in plan.details:
+            data[key] = plan.details[key]
+    if {"diagnostics_status", "result_ids"} & body.notes.model_fields_set:
+        permitted = {
+            r["id"] for r in await plan_document.results_for(uow.session, plan, user)
+        }
+        if set(data["result_ids"]) - permitted:
+            raise HTTPException(422, "Оберіть результати прийомів цього плану")
+        if set(plan.details.get("result_ids", [])) - permitted:
+            raise HTTPException(
+                403, "Зміна складу діагностики потребує доступу до її джерел"
+            )
+    person = await uow.session.get(User, plan.respondent_id)
+    if person.is_archived:
+        raise HTTPException(409, "Картку респондента архівовано")
+    if plan.details == data:
+        return pack_plan(plan)
+    if plan.state != "active" or plan.revision != body.revision:
+        raise HTTPException(
+            409, "План завершено або його редакцію змінено. Оновіть сторінку."
+        )
+    await discard_submitted_draft(uow.session, user, plan.id, "plan")
+    plan.details, plan.state = data, data["state"]
+    plan.revision += 1
+    add_change(uow, plan, user, "Зміни плану допомоги")
+    await commit(uow)
+    return pack_plan(plan)
+
+
+@router.put("/plans/{plan_id}", dependencies=[Depends(require_writes)])
+async def edit_direct_plan(
+    plan_id: UUID, body: PlanUpdate, uow: FromDishka[UnitOfWork], user: User = staff
+):
+    plan = await uow.session.get(CarePlan, plan_id, with_for_update=True)
+    if not plan:
+        raise HTTPException(404, "План не знайдено")
+    await plan_access(uow, plan, plan.respondent_id, user)
+    return await update_existing_plan(uow, plan, body, user)
 
 
 @router.put("/visits/{event_id}/plan", dependencies=[Depends(require_writes)])
@@ -414,17 +817,16 @@ async def save_plan(
     event_id: UUID, body: PlanUpdate, uow: FromDishka[UnitOfWork], user: User = staff
 ):
     event, row = await visit_context(uow, event_id, user, lock=True)
-    await person_access(uow, event.respondent_id, user, lock=True)
+    if not (row and row.plan_id):
+        await person_access(uow, event.respondent_id, user, lock=True)
     if not row or event.is_archived or event.status == EventStatus.CANCELLED:
         raise HTTPException(409, "Спочатку збережіть прийом")
     plan = await linked_plan(uow, row, user)
     data = body.notes.model_dump(mode="json")
     if plan:
         await uow.session.refresh(plan, with_for_update=True)
-        if plan.details == data:
-            return pack_plan(plan)
-        if plan.state != "active":
-            raise HTTPException(409, "Цей план завершено")
+        await plan_access(uow, plan, event.respondent_id, user)
+        return await update_existing_plan(uow, plan, body, user)
     if body.revision != (plan.revision if plan else 0):
         raise HTTPException(409, conflict)
     if not plan and body.notes.state == "active":
@@ -441,6 +843,10 @@ async def save_plan(
                 "Для цього психолога вже є чинний план. Приєднайте до нього прийом.",
             )
     if not plan:
+        if data.get("result_ids"):
+            raise HTTPException(
+                422, "Спочатку збережіть план і приєднайте відповідний прийом"
+            )
         plan = CarePlan(
             respondent_id=event.respondent_id,
             primary_id=event.psychologist_id,
@@ -452,6 +858,7 @@ async def save_plan(
     plan.revision += 1
     await uow.flush()
     row.plan_id = plan.id
+    await discard_submitted_draft(uow.session, user, event_id, "new-plan")
     add_change(uow, plan, user, "Зміни плану допомоги")
     await commit(uow)
     return pack_plan(plan)
@@ -466,6 +873,8 @@ async def preview_document(
 ):
     event, visit = await visit_context(uow, event_id, user)
     plan = await linked_plan(uow, visit, user)
+    if form == "VIII" and plan:
+        return await plan_form(plan.id, uow, user)
     return download(form, await snapshot(uow, event, visit, plan, user, form))
 
 
@@ -473,6 +882,96 @@ def can_register(user):
     return (
         user.role == UserRole.psychologist and user.id in get_config().care_registrars
     )
+
+
+async def available_registrars(uow, ids=None):
+    if ids is None:
+        ids = get_config().care_registrars
+    rows = await uow.session.scalars(
+        select(User)
+        .where(
+            User.id.in_(ids),
+            User.role == UserRole.psychologist,
+            User.is_active.is_(True),
+            User.is_archived.is_(False),
+        )
+        .order_by(User.last_name, User.username)
+    )
+    return [{"id": row.id, "name": name(row)} for row in rows]
+
+
+async def current_registration(uow, visit):
+    return await uow.session.scalar(
+        select(CareRegistrationRequest).where(
+            CareRegistrationRequest.event_id == visit.event_id,
+            CareRegistrationRequest.revision == visit.revision,
+        )
+    )
+
+
+async def registration_label(uow, row):
+    if row:
+        return {
+            "registrar": name(await uow.session.get(User, row.registrar_id)),
+            "issued": row.certificate_id is not None,
+        }
+    return None
+
+
+@router.post("/visits/{event_id}/registration", dependencies=[Depends(require_writes)])
+async def request_registration(
+    event_id: UUID,
+    body: SendCertificate,
+    uow: FromDishka[UnitOfWork],
+    user: User = staff,
+):
+    event, visit = await visit_context(uow, event_id, user, lock=True)
+    if (
+        not visit
+        or not visit.occurred
+        or event.is_archived
+        or visit.revision != body.revision
+    ):
+        raise HTTPException(409, conflict)
+    row = await current_registration(uow, visit)
+    if row:
+        if row.registrar_id != body.registrar_id:
+            raise HTTPException(409, "Цю редакцію вже адресовано іншому діловоду")
+        return await registration_label(uow, row)
+    if body.registrar_id not in {r["id"] for r in await available_registrars(uow)}:
+        raise HTTPException(422, "Оберіть призначеного діловода")
+    row = CareRegistrationRequest(
+        event_id=event_id,
+        revision=visit.revision,
+        sender_id=user.id,
+        registrar_id=body.registrar_id,
+    )
+    uow.session.add(row)
+    await commit(uow)
+    return await registration_label(uow, row)
+
+
+@router.get("/registrations/pending")
+async def pending_registrations(uow: FromDishka[UnitOfWork], user: User = staff):
+    if not can_register(user):
+        return []
+    query = (
+        select(CareRegistrationRequest, User, CareVisit.occurred)
+        .join(CareVisit, CareVisit.event_id == CareRegistrationRequest.event_id)
+        .join(Event, Event.id == CareVisit.event_id)
+        .join(User, User.id == CareVisit.respondent_id)
+        .where(
+            CareRegistrationRequest.registrar_id == user.id,
+            CareRegistrationRequest.revision == CareVisit.revision,
+            CareRegistrationRequest.certificate_id.is_(None),
+            Event.is_archived.is_(False),
+        )
+        .order_by(CareRegistrationRequest.created_at, CareRegistrationRequest.id)
+    )
+    return [
+        {"event_id": r.event_id, "date": day, "person": name(p)}
+        for r, p, day in await uow.session.execute(query)
+    ]
 
 
 async def registry_context(uow, event_id, user, lock=False):
@@ -484,21 +983,27 @@ async def registry_context(uow, event_id, user, lock=False):
         if lock
         else service._get_event_or_404(event_id)
     )
-    # Explicit inclusion in this event allows only the certificate and its registration.
-    service._ensure_can_modify(event, user)
     visit = await uow.session.get(CareVisit, event_id)
     if not visit or not visit.occurred or event.activity_type != ActivityType.AID:
         raise HTTPException(404, "Завершений прийом не знайдено")
+    packet = await current_registration(uow, visit)
+    if packet:
+        if packet.registrar_id != user.id:
+            raise HTTPException(403, "Цю редакцію адресовано іншому діловоду")
+    else:
+        service._ensure_can_modify(event, user)
     return event, visit
 
 
-async def issued_list(uow, event_id):
+async def issued_list(uow, event_id, registrar_id=None):
     stmt = (
         select(CareCertificate)
         .options(defer(CareCertificate.scan), defer(CareCertificate.snapshot))
         .where(CareCertificate.event_id == event_id)
         .order_by(CareCertificate.registered_on.desc(), CareCertificate.id.desc())
     )
+    if registrar_id:
+        stmt = stmt.where(CareCertificate.registrar_id == registrar_id)
     return [certificate_info(c) for c in await uow.session.scalars(stmt)]
 
 
@@ -508,14 +1013,17 @@ async def registration_context(
 ):
     event, visit = await registry_context(uow, event_id, user)
     person = await uow.users.get_by_id(event.respondent_id)
+    packet = await current_registration(uow, visit)
     return {
         "event_id": event_id,
         "person": name(person),
         "revision": visit.revision,
         "occurred": visit.occurred,
         "archived": event.is_archived,
-        "certificates": await issued_list(uow, event_id),
-        "can_register": get_config().care_writes_enabled,
+        "certificates": await issued_list(uow, event_id, user.id),
+        "can_register": get_config().care_writes_enabled
+        and not (packet and packet.certificate_id),
+        "registration_sent": await registration_label(uow, packet),
     }
 
 
@@ -553,7 +1061,7 @@ async def register_certificate(
         return certificate_info(prior)
     if body.revision != visit.revision or event.is_archived:
         raise HTTPException(409, conflict)
-    if not visit.occurred <= body.registered_on <= datetime.date.today():
+    if not visit.occurred <= body.registered_on <= kyiv_day():
         raise HTTPException(422, "Перевірте дату реєстрації")
     doc = await snapshot(uow, event, visit, None, user, "IX")
     # Store only the fields used by the issued certificate. Private journal data stays in the visit.
@@ -586,6 +1094,12 @@ async def register_certificate(
         fingerprint=digest,
     )
     uow.session.add(row)
+    await uow.flush()
+    packet = await current_registration(uow, visit)
+    if packet:
+        if packet.certificate_id:
+            raise HTTPException(409, "Цю передачу на реєстрацію вже виконано")
+        packet.certificate_id = row.id
     await commit(uow)
     return certificate_info(row)
 
@@ -598,13 +1112,11 @@ async def issued_document(
     uow: FromDishka[UnitOfWork],
     user: User = staff,
 ):
-    if can_register(user):
-        await registry_context(uow, event_id, user)
-    else:
-        await visit_context(uow, event_id, user)
     item = await uow.session.get(CareCertificate, certificate_id)
     if not item or item.event_id != event_id:
         raise HTTPException(404, "Довідку не знайдено")
+    if not (can_register(user) and item.registrar_id == user.id):
+        await visit_context(uow, event_id, user)
     if kind == "document":
         return download("IX", item.snapshot)
     return {
@@ -658,7 +1170,7 @@ async def transfer(
     items = await uow.assignments.get_all(
         respondent_id=event.respondent_id, active_only=True
     )
-    today = datetime.date.today()
+    today = kyiv_day()
     eligible = {
         a.psychologist_id
         for a in items
@@ -673,9 +1185,9 @@ async def transfer(
         return pack_plan(plan)
     if plan.revision != revision or plan.state != "active":
         raise HTTPException(409, conflict)
-    plan.primary_id = primary
-    plan.revision += 1
-    add_change(uow, plan, user, "Передано чинному закріпленому психологу")
+    await mandates.transfer_owner(
+        uow.session, plan, primary, user.id, "Передано чинному закріпленому психологу"
+    )
     await commit(uow)
     return pack_plan(plan)
 

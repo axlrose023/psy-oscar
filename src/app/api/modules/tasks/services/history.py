@@ -10,5 +10,5 @@ class HistoryService(TaskManager):
         self, task_id: UUID, current_user: User
     ) -> list[TaskHistory]:
         task = await self._get_task_or_404(task_id)
-        self._ensure_has_access(task, current_user)
+        await self._ensure_has_access(task, current_user)
         return list(await self.uow.task_history.get_by_task_id(task_id))

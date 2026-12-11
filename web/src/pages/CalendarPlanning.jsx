@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import PlanningFilters from "../components/PlanningFilters.jsx";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
@@ -11,7 +12,6 @@ import "@fullcalendar/react/themes/classic/theme.css";
 import "@fullcalendar/react/themes/classic/palette.css";
 import { events as eventsApi, users } from "../api/index.js";
 import { ACTIVITY_TYPES } from "../data.js";
-import { calendarDate } from "../lib/dates.js";
 import {
   calendarEvent,
   EVENT_STATUSES,
@@ -27,35 +27,39 @@ const plugins = [
   listPlugin,
   interactionPlugin,
 ];
-const initialView = () =>
-  window.matchMedia?.("(max-width: 700px)").matches
-    ? "listWeek"
-    : "dayGridMonth";
+const mobileViews = {
+  timeGridWeek: { dayHeaderFormat: { day: "numeric", weekday: "short" } },
+};
 export default function CalendarPlanning({
+  mobile,
+  calendar,
+  calendarView,
+  cursor,
+  setCursor,
+  calendarMoved,
+  statuses,
+  setStatuses,
+  revision,
+  search,
+  setSearch,
+  psychologist,
+  setPsychologist,
   onOpenEvent,
   onNewEvent,
   onUseLegacy,
   isAdmin,
   activity,
+  objectKind,
+  unit,
+  calendarScope,
+  subjectFilters,
+  activityFilter,
   onActivityChange,
 }) {
-  const ref = useRef(null);
   const [range, setRange] = useState(null);
-  const [mobile, setMobile] = useState(() =>
-    Boolean(window.matchMedia?.("(max-width: 700px)").matches),
-  );
-  const [view, setView] = useState(initialView);
-  useEffect(() => {
-    const media = window.matchMedia?.("(max-width: 700px)");
-    const changed = () => setMobile(Boolean(media?.matches));
-    media?.addEventListener("change", changed);
-    return () => media?.removeEventListener("change", changed);
-  }, []);
-  const [jump, setJump] = useState(calendarDate());
-  const [psychologist, setPsychologist] = useState("all"),
-    [people, setPeople] = useState([]);
-  const [statuses, setStatuses] = useState(["planned"]),
-    [search, setSearch] = useState("");
+  const [typedDate, setTypedDate] = useState(null);
+  const jump = typedDate?.anchor === cursor ? typedDate.value : cursor;
+  const [people, setPeople] = useState([]);
   const [loaded, setLoaded] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(true),
@@ -65,8 +69,14 @@ export default function CalendarPlanning({
     range?.to,
     activity,
     psychologist,
+    objectKind,
+    unit,
+    calendarScope,
+    statuses,
+    search,
     isAdmin,
     retry,
+    revision,
   ]);
   useEffect(() => {
     if (!isAdmin) return;
@@ -87,17 +97,32 @@ export default function CalendarPlanning({
     const timer = setTimeout(() => {
       setBusy(true);
       setError("");
-      loadCalendarEvents(eventsApi.list, {
-        date__gte: range.from,
-        date__lte: range.to,
-        is_archived: false,
-        ...(activity !== "all" ? { activity_type: activity } : {}),
-        ...(isAdmin && psychologist !== "all"
-          ? { psychologist_id: psychologist }
-          : {}),
-      })
+      let counts = {};
+      loadCalendarEvents(
+        async (params) => {
+          const r = await eventsApi.list(params);
+          if (params.page === 1) counts = r.status_counts || {};
+          return r;
+        },
+        {
+          date__gte: range.from,
+          date__lte: range.to,
+          is_archived: false,
+          statuses,
+          search,
+          calendar_scope: calendarScope || undefined,
+          unit: unit || undefined,
+          object_kind: objectKind || undefined,
+          ...(activity !== "all"
+            ? { activity_types: activity.split(",") }
+            : {}),
+          ...(isAdmin && psychologist !== "all"
+            ? { psychologist_id: psychologist }
+            : {}),
+        },
+      )
         .then((items) => {
-          if (active) setLoaded({ key: queryKey, items });
+          if (active) setLoaded({ key: queryKey, items, counts });
         })
         .catch((e) => {
           if (active) {
@@ -113,35 +138,20 @@ export default function CalendarPlanning({
       active = false;
       clearTimeout(timer);
     };
-  }, [range, activity, psychologist, isAdmin, queryKey]);
-  useEffect(() => {
-    window.__planningReload = (event) => {
-      if (event?.status === "postponed" && !event.is_archived) {
-        ref.current?.getApi().gotoDate(event.date);
-        setJump(event.date);
-        setStatuses((previous) =>
-          previous.length && !previous.includes("postponed")
-            ? [...previous, "postponed"]
-            : previous,
-        );
-      }
-      setRetry((n) => n + 1);
-    };
-    return () => {
-      window.__planningReload = null;
-    };
-  }, []);
+  }, [
+    range,
+    activity,
+    psychologist,
+    isAdmin,
+    queryKey,
+    objectKind,
+    unit,
+    calendarScope,
+    statuses,
+    search,
+  ]);
   const items = loaded?.key === queryKey ? loaded.items : [];
-  const filtered = items.filter(
-    (event) =>
-      (!statuses.length || statuses.includes(event.status)) &&
-      (!search ||
-        [event.content, event.target_unit, event.respondent_name]
-          .filter(Boolean)
-          .join(" ")
-          .toLocaleLowerCase()
-          .includes(search.toLocaleLowerCase())),
-  );
+  const filtered = items;
   const calendarEvents = useMemo(
     () =>
       filtered.map((event) =>
@@ -153,16 +163,24 @@ export default function CalendarPlanning({
       ),
     [filtered],
   );
-  const datesSet = useCallback((info) => {
-    setView(info.view.type);
-    const next = {
-      from: info.startStr.slice(0, 10),
-      to: inclusiveRangeEnd(info.endStr),
-    };
-    setRange((old) =>
-      old?.from === next.from && old?.to === next.to ? old : next,
-    );
-  }, []);
+  const datesSet = useCallback(
+    (info) => {
+      const date = info.view.calendar.formatIso(
+        info.view.calendar.getDate(),
+        true,
+      );
+      setTypedDate(null);
+      const next = {
+        from: info.startStr.slice(0, 10),
+        to: inclusiveRangeEnd(info.endStr),
+      };
+      calendarMoved(date, info.view.type, next);
+      setRange((old) =>
+        old?.from === next.from && old?.to === next.to ? old : next,
+      );
+    },
+    [calendarMoved],
+  );
   return (
     <div className="list-page calendar-planning">
       <div className="list-toolbar">
@@ -177,49 +195,36 @@ export default function CalendarPlanning({
           <button className="btn ghost" onClick={onUseLegacy}>
             Перелік за період
           </button>
-          <button className="btn primary" onClick={() => onNewEvent()}>
+          <button className="btn primary" onClick={() => onNewEvent(cursor)}>
             ＋ Новий захід
           </button>
         </div>
       </div>
-      <details className="calendar-filter-group" open={!mobile}>
-        <summary>
-          Фільтри ·{" "}
-          {statuses.length
-            ? statuses
-                .map((id) => EVENT_STATUSES.find((s) => s.value === id)?.label)
-                .join(", ")
-            : "Усі статуси"}
-        </summary>
+      <PlanningFilters mobile={mobile} statuses={statuses}>
         <div className="filterbar ready-filterbar">
-          <label className="field">
-            <span className="field-label">Перейти до дати</span>
+          <div className="field">
+            <label className="field-label" htmlFor="planning-jump">
+              Перейти до дати
+            </label>
             <div className="calendar-jump">
-              <DateField value={jump} onChange={setJump} />
+              <DateField
+                id="planning-jump"
+                value={jump}
+                onChange={(value) => setTypedDate({ anchor: cursor, value })}
+              />
               <button
                 className="btn ghost small"
-                disabled={!jump}
-                onClick={() => ref.current?.getApi().gotoDate(jump)}
+                disabled={!jump || !range}
+                onClick={() => {
+                  calendar.current?.getApi().gotoDate(jump);
+                  setCursor(jump);
+                }}
               >
                 Перейти
               </button>
             </div>
-          </label>
-          <label className="field">
-            <span className="field-label">Вид заходу</span>
-            <select
-              className="select"
-              value={activity}
-              onChange={(e) => onActivityChange(e.target.value)}
-            >
-              <option value="all">Усі види</option>
-              {ACTIVITY_TYPES.map((a) => (
-                <option key={a.value} value={a.value}>
-                  {a.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          </div>
+          {activityFilter}
           {isAdmin && (
             <label className="field">
               <span className="field-label">Психолог</span>
@@ -238,6 +243,7 @@ export default function CalendarPlanning({
               </select>
             </label>
           )}
+          {subjectFilters}
           <label className="field grow">
             <span className="field-label">Пошук у періоді</span>
             <input
@@ -251,7 +257,7 @@ export default function CalendarPlanning({
             className="btn ghost"
             onClick={() => {
               setSearch("");
-              onActivityChange("all");
+              onActivityChange("all", true);
               setPsychologist("all");
               setStatuses(["planned"]);
             }}
@@ -276,19 +282,17 @@ export default function CalendarPlanning({
             >
               <span className="dot" style={{ background: s.color }} />
               {s.label}
-              <span className="cnt">
-                {items.filter((e) => e.status === s.value).length}
-              </span>
+              <span className="cnt">{loaded?.counts?.[s.value] ?? 0}</span>
             </button>
           ))}
         </div>
-      </details>
+      </PlanningFilters>
       <div className="calendar-load-status" role="status">
         {busy || (!error && loaded?.key !== queryKey)
           ? "Завантаження всіх заходів видимого періоду…"
           : error
             ? "Період не завантажено"
-            : `Показано ${filtered.length} із ${items.length} заходів періоду`}
+            : `Заходів за вибраними умовами · ${filtered.length}`}
       </div>
       {error && (
         <p className="ef-error" role="alert">
@@ -304,8 +308,11 @@ export default function CalendarPlanning({
             <span className="field-label">Вигляд календаря</span>
             <select
               className="select"
-              value={view}
-              onChange={(e) => ref.current?.getApi().changeView(e.target.value)}
+              aria-label="Вигляд календаря"
+              value={calendarView}
+              onChange={(e) =>
+                calendar.current?.getApi().changeView(e.target.value)
+              }
             >
               <option value="dayGridMonth">Місяць</option>
               <option value="timeGridWeek">Тиждень</option>
@@ -315,19 +322,26 @@ export default function CalendarPlanning({
           </label>
         )}
         <FullCalendar
-          ref={ref}
+          ref={calendar}
           plugins={plugins}
           locale={ukLocale}
           timeZone="Europe/Kyiv"
-          initialView={initialView()}
-          initialDate={calendarDate()}
+          initialView={calendarView}
+          initialDate={cursor}
           headerToolbar={{
             start: "prev,next today",
             center: "title",
             end: mobile ? "" : "dayGridMonth,timeGridWeek,timeGridDay,listWeek",
           }}
           firstDay={1}
-          height={mobile ? "auto" : 680}
+          height={
+            mobile
+              ? calendarView.startsWith("timeGrid")
+                ? "65dvh"
+                : "auto"
+              : 680
+          }
+          views={mobile ? mobileViews : undefined}
           fixedWeekCount={false}
           dayMaxEvents={3}
           nowIndicator

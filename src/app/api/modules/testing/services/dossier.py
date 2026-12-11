@@ -1,8 +1,10 @@
 import datetime
 from uuid import UUID
 
+from app.api.common.dates import kyiv_day
 from app.api.common.utils import build_filters
 from app.api.modules.care.access import has_care_scope
+from app.api.modules.selection import annual
 from app.api.modules.testing.interactive.service import result_visibility
 from app.api.modules.testing.manager import TestingManager
 from app.api.modules.testing.models import (
@@ -19,12 +21,10 @@ from app.api.modules.testing.schema import (
     TestResultResponse,
     TestResultUserResponse,
 )
+from app.api.modules.testing.services.report_access import report_access
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
 from app.api.modules.users.services.assignment import is_assigned_psychologist
-
-# Інструкція: направлення на ППВ не здійснюється протягом терміну дії довідки (1 рік)
-PPV_VALIDITY_DAYS = 365
 
 _MAX_ITEMS = 500
 
@@ -67,14 +67,17 @@ class RespondentDossierService(TestingManager):
             certificates, key=lambda c: c.certificate_date, default=None
         )
 
-        days_until_expiry = None
-        if last_certificate is not None:
-            expires_on = last_certificate.certificate_date + datetime.timedelta(
-                days=PPV_VALIDITY_DAYS
-            )
-            days_until_expiry = (expires_on - datetime.date.today()).days
+        records = await annual.sources(self.uow.session, respondent_id)
+        latest_day = max(
+            (datetime.date.fromisoformat(r[1]) for r in records),
+            default=last_certificate.certificate_date if last_certificate else None,
+        )
+        days_until_expiry = (
+            (annual.anniversary(latest_day) - kyiv_day()).days if latest_day else None
+        )
 
         return RespondentDossierResponse(
+            **await report_access(self.uow.session, current_user, respondent_id),
             respondent=TestResultUserResponse.model_validate(respondent),
             test_results=[TestResultResponse.model_validate(r) for r in test_results],
             interviews=[
@@ -84,15 +87,13 @@ class RespondentDossierService(TestingManager):
                 PpvCertificateResponse.model_validate(c) for c in certificates
             ],
             protocols=[PpvProtocolResponse.model_validate(p) for p in protocols],
-            last_certificate_date=last_certificate.certificate_date
-            if last_certificate
-            else None,
+            last_certificate_date=latest_day,
             last_certificate_verdict=last_certificate.verdict
-            if last_certificate
+            if last_certificate and latest_day == last_certificate.certificate_date
             else None,
             days_until_ppv_expiry=days_until_expiry,
             # висновок ще діє → повторне ППВ потребує окремої підстави
-            ppv_locked=days_until_expiry is not None and days_until_expiry > 0,
+            ppv_locked=bool(records),
             can_view_care=await has_care_scope(self.uow, respondent_id, current_user),
             can_assign_questionnaires=(
                 respondent.is_active

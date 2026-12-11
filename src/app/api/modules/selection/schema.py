@@ -20,6 +20,7 @@ FileKind = Literal[
     "certificate",
     "signed_final",
     "signed_stage",
+    "external_conclusion",
     "protocol",
     "other",
 ]
@@ -60,6 +61,8 @@ class Decision(Command):
         "transfer",
         "minutes",
         "repeat_basis",
+        "annual_review",
+        "outgoing_referral",
     ]
     occurred: date
     basis: Short = ""
@@ -67,6 +70,12 @@ class Decision(Command):
     document_id: UUID | None = None
     signatories: list[Short] = Field(default_factory=list, max_length=30)
     conflicts_checked: bool = False
+    review_outcome: Literal["allow", "stop"] | None = None
+    review_note: str = Field("", max_length=100)
+    checked_version: str | None = Field(None, pattern="^[a-f0-9]{64}$")
+    documents_checked: bool = False
+    activity_checked: bool = False
+    recipient: Short = ""
 
 
 class Attach(Command):
@@ -91,10 +100,22 @@ class Upload(Command):
     issued: date
     recipient: Short = ""
     registrar_id: UUID | None = None
+    source_certificate_id: UUID | None = None
+    origin_unit: Short = ""
+    examined_activity: Short = ""
+    issued_by: Short = ""
     scan: str = Field(min_length=1, max_length=13981016)
 
     @model_validator(mode="after")
     def check_issue(self):
+        if self.kind == "external_conclusion" and not self.origin_unit:
+            raise ValueError("Для попереднього висновку вкажіть джерело")
+        if self.kind != "external_conclusion" and (
+            self.origin_unit or self.issued_by or self.examined_activity
+        ):
+            raise ValueError(
+                "Джерело попереднього висновку стосується зовнішнього документа"
+            )
         if self.kind in REGISTERED_FORMS and not (
             self.registrar_id and self.recipient and not self.number
         ):

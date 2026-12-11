@@ -6,6 +6,8 @@ import bcrypt
 from fastapi import HTTPException, status
 from sqlalchemy import func, or_, select
 
+from app.api.common.dates import kyiv_day
+from app.api.common.scans import decode_scan
 from app.api.common.utils import build_filters
 from app.api.modules.auth.manager import AuthService
 from app.api.modules.events.enums import ActivityType
@@ -13,7 +15,9 @@ from app.api.modules.events.models import Event
 from app.api.modules.testing.models import InterviewProtocol, PpvCertificate, TestResult
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import (
+    CardDeletionRecord,
     RespondentAssignment,
+    StaffAccessEvent,
     User,
     UserCourse,
     UserDiscipline,
@@ -33,21 +37,17 @@ from app.api.modules.users.schema import (
     WorkloadParams,
     WorkloadResponse,
 )
+from app.api.modules.users.services.open_work import outstanding
+from app.api.modules.users.services.personnel import apply_fact
+from app.api.modules.users.services.professional_access import (
+    current_assignment,
+    is_centre_leader,
+    may_manage_staff,
+    subordinate_ids,
+)
 from app.database.uow import UnitOfWork
 
 _WORKLOAD_LIMIT = 1000
-
-
-def current_assignment():
-    today = datetime.date.today()
-    return (
-        RespondentAssignment.is_active.is_(True),
-        RespondentAssignment.start_date <= today,
-        or_(
-            RespondentAssignment.end_date.is_(None),
-            RespondentAssignment.end_date >= today,
-        ),
-    )
 
 
 def _person_label(user: "User | None") -> str | None:
@@ -130,6 +130,7 @@ class UserService:
     async def get_users(
         self,
         params: UsersPaginationParams,
+        current_user: User,
     ) -> UsersPaginationResponse:
         pagination_data = params.model_dump(exclude_unset=True)
         pagination_data.pop("page_size", None)
@@ -138,7 +139,13 @@ class UserService:
         for key in ("departments", "psychologist_ids", "without_psychologist"):
             pagination_data.pop(key, None)
 
+        managed = pagination_data.pop("managed_staff", False)
         filters = build_filters(User, pagination_data)
+        if managed:
+            area = await subordinate_ids(self.uow.session, current_user, kyiv_day())
+            filters.append(User.role == UserRole.psychologist)
+            if area is not None:
+                filters.append(User.id.in_(area))
         if params.departments or params.psychologist_ids or params.without_psychologist:
             filters.append(User.role == UserRole.respondent)
         if params.departments:
@@ -228,7 +235,9 @@ class UserService:
             psychologists=[
                 DirectoryOption(
                     value=str(user.id),
-                    label=(f"{name} ({user.username})" if name_counts[name] > 1 else name)
+                    label=(
+                        f"{name} ({user.username})" if name_counts[name] > 1 else name
+                    )
                     + (
                         " · архів"
                         if user.is_archived
@@ -267,7 +276,7 @@ class UserService:
     # --- Birthdays ---
 
     async def get_birthdays(self, days: int = 30) -> list:
-        today = datetime.date.today()
+        today = kyiv_day()
         results = []
         stmt = select(User).where(
             User.birth_date.isnot(None),
@@ -303,9 +312,27 @@ class UserService:
     async def update_profile(
         self, user_id: UUID, request: UpdateUserProfileRequest, current_user: User
     ) -> User:
-        await self._ensure_can_edit(user_id, current_user)
         user = await self._get_user_or_404(user_id)
         data = request.model_dump(exclude_unset=True)
+        rating_only = set(data) == {"rating"} and user.role != UserRole.respondent
+        if not (
+            rating_only
+            and await may_manage_staff(self.uow.session, current_user, user.id)
+        ):
+            await self._ensure_can_edit(user_id, current_user)
+        if "rating" in data:
+            # The previous client sends the entire profile even when only a phone changed.
+            if data["rating"] == user.rating:
+                data.pop("rating")
+            elif user.role == UserRole.respondent or not await may_manage_staff(
+                self.uow.session, current_user, user.id
+            ):
+                raise HTTPException(
+                    403, "Рейтинг психолога змінює керівник його підрозділу"
+                )
+        await apply_fact(
+            self.uow.session, user, current_user, data, request.category_fact
+        )
         if "department" in data:
             if (
                 user.role != UserRole.respondent
@@ -377,9 +404,63 @@ class UserService:
         return entity
 
     async def delete_related(
-        self, entity_name: str, user_id: UUID, entity_id: UUID, current_user: User
+        self,
+        entity_name: str,
+        user_id: UUID,
+        entity_id: UUID,
+        current_user: User,
+        protocol=None,
     ) -> None:
         await self._ensure_can_edit(user_id, current_user)
+        target = await self._get_user_or_404(user_id)
+        if target.role == UserRole.respondent:
+            if not is_centre_leader(current_user):
+                raise HTTPException(
+                    403, "Видалення запису КПС оформлює уповноважений керівник"
+                )
+            if not protocol or protocol.signed_on > kyiv_day():
+                raise HTTPException(
+                    422, "Потрібні номер, дата, склад комісії та підписаний протокол"
+                )
+            scan, mime = decode_scan(protocol.scan)
+            await self.uow.session.refresh(target, with_for_update=True)
+            prior = await self.uow.session.scalar(
+                select(CardDeletionRecord).where(
+                    CardDeletionRecord.person_id == user_id,
+                    CardDeletionRecord.collection == entity_name,
+                    CardDeletionRecord.entry_id == entity_id,
+                )
+            )
+            if prior:
+                await self.uow.session.refresh(prior, ["scan"])
+                if (
+                    prior.actor_id,
+                    prior.signed_on,
+                    prior.number,
+                    prior.commission,
+                    prior.scan,
+                ) == (
+                    current_user.id,
+                    protocol.signed_on,
+                    protocol.number,
+                    protocol.commission,
+                    scan,
+                ):
+                    return
+                raise HTTPException(409, "Запис уже вилучено за іншим протоколом")
+            self.uow.session.add(
+                CardDeletionRecord(
+                    person_id=user_id,
+                    actor_id=current_user.id,
+                    collection=entity_name,
+                    entry_id=entity_id,
+                    signed_on=protocol.signed_on,
+                    number=protocol.number,
+                    commission=protocol.commission,
+                    scan=scan,
+                    mime=mime,
+                )
+            )
         entity = await self._get_related_or_404(entity_name, entity_id, user_id)
         await self.uow.session.delete(entity)
         await self.uow.commit()
@@ -396,6 +477,23 @@ class UserService:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="User is already archived",
             )
+        await self.uow.session.refresh(user, with_for_update=True)
+        if user.role == UserRole.respondent:
+            preview = await outstanding(self.uow, user, current_user)
+            if not preview["can_archive"]:
+                raise HTTPException(
+                    409,
+                    "Є відкрита робота. Перевірте прийоми, плани й справи перед архівуванням КПС.",
+                )
+        self.uow.session.add(
+            StaffAccessEvent(
+                user_id=user.id,
+                actor_id=current_user.id,
+                action="archived",
+                occurred_at=datetime.datetime.now(datetime.UTC),
+            )
+        )
+        user.session_version += 1
         user.is_archived = True
         user.is_active = False
         await self.uow.commit()

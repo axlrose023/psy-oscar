@@ -3,7 +3,6 @@ import calendar
 import datetime
 from typing import Literal
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
@@ -11,7 +10,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.orm import load_only
 
+from app.api.common.dates import kyiv_day
 from app.api.common.scans import decode_scan
+from app.api.modules.adaptation.access import visible_period
 from app.api.modules.adaptation.models import (
     AdaptationDocument,
     AdaptationMeeting,
@@ -29,6 +30,7 @@ from app.api.modules.adaptation.schema import (
 )
 from app.api.modules.care.documents import name
 from app.api.modules.care.routes import (
+    available_registrars,
     commit,
     conflict,
     person_access,
@@ -41,7 +43,12 @@ from app.api.modules.events.models import Event
 from app.api.modules.events.schema import CreateEventRequest
 from app.api.modules.events.services.event import EventService
 from app.api.modules.users.enums import UserRole
-from app.api.modules.users.models import RespondentAssignment, User
+from app.api.modules.users.models import (
+    PersonnelCategoryFact,
+    User,
+)
+from app.api.modules.users.services import mandates
+from app.api.modules.workspace.models import discard_submitted_draft
 from app.database.uow import UnitOfWork
 from app.settings import get_config
 
@@ -76,7 +83,7 @@ def window(period, stage):
 
 
 def status(start, end, complete, *, standard=True, today=None):
-    today = today or datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    today = today or kyiv_day()
     if complete:
         return "completed"
     if not start:
@@ -100,7 +107,7 @@ def audit(actor, fields):
 
 async def assigned_id(uow, pid):
     current = await uow.assignments.get_all(respondent_id=pid, active_only=True)
-    today = datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    today = kyiv_day()
     ids = {
         a.psychologist_id
         for a in current
@@ -117,10 +124,30 @@ async def access(uow, period_id, user, lock=False):
     p = await uow.session.get(AdaptationPeriod, period_id, with_for_update=lock)
     if not p:
         raise HTTPException(404, "Період не знайдено")
+    if await mandates.active_grant(uow.session, p, user):
+        person = await uow.session.get(User, p.respondent_id)
+        if person and not person.is_archived:
+            return p
     await person_access(uow, p.respondent_id, user)
     if user.role != UserRole.admin and p.psychologist_id != user.id:
         raise HTTPException(403, "Етап веде призначений психолог")
     return p
+
+
+@router.get("/periods/{period_id}")
+async def read_period(period_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff):
+    p = await access(uow, period_id, user)
+    return {
+        **await detail(uow, p),
+        "person": name(await uow.users.get_by_id(p.respondent_id)),
+        **(
+            await mandates.controls(uow, p, user)
+            if not p.closed and get_config().adaptation_writes_enabled
+            else {}
+        ),
+        "registrars": await available_registrars(uow, get_config().care_registrars),
+        "can_write": get_config().adaptation_writes_enabled,
+    }
 
 
 async def stages(uow, p, *, include_notes=True):
@@ -248,26 +275,24 @@ async def periods(pid: UUID, uow: FromDishka[UnitOfWork], user: User = staff):
             q.order_by(AdaptationPeriod.created_at.desc(), AdaptationPeriod.id.desc())
         )
     ).all()
-    ids = get_config().care_registrars
-    clerks = (
-        (
-            await uow.session.scalars(
-                select(User)
-                .where(
-                    User.id.in_(ids),
-                    User.role == UserRole.psychologist,
-                    User.is_active.is_(True),
-                    User.is_archived.is_(False),
-                )
-                .order_by(User.last_name, User.username)
+    first = (
+        await uow.session.scalar(
+            select(PersonnelCategoryFact)
+            .where(
+                PersonnelCategoryFact.person_id == pid,
+                PersonnelCategoryFact.first_contract.is_(True),
             )
-        ).all()
-        if ids
-        else []
+            .limit(1)
+        )
+        if user.role == UserRole.admin
+        else None
     )
     return {
         "items": [await detail(uow, p) for p in rows],
-        "registrars": [{"id": c.id, "name": name(c)} for c in clerks],
+        "first_contract": {"enrolled": first.effective, "basis": first.basis}
+        if first
+        else None,
+        "registrars": await available_registrars(uow, get_config().care_registrars),
         "can_create": user.role == UserRole.admin
         and get_config().adaptation_writes_enabled,
         "can_write": get_config().adaptation_writes_enabled,
@@ -282,8 +307,10 @@ async def save_period(
     uow: FromDishka[UnitOfWork],
     user: User = staff,
 ):
-    await person_access(uow, pid, user, lock=True)
     p = await uow.session.get(AdaptationPeriod, period_id, with_for_update=True)
+    if not p:
+        await person_access(uow, pid, user, lock=True)
+        p = await uow.session.get(AdaptationPeriod, period_id, with_for_update=True)
     data = body.model_dump(mode="json", exclude={"revision"})
     if p:
         if p.respondent_id != pid:
@@ -299,7 +326,8 @@ async def save_period(
         if p.closed or p.revision != body.revision:
             raise HTTPException(409, conflict)
         if body.closed and any(
-            not s.completed and (p.first_contract or s.ordinal > 2)
+            not s.completed
+            and (p.first_contract or body.first_contract or s.ordinal > 2)
             for s in await stages(uow, p)
         ):
             raise HTTPException(409, "Спочатку завершіть відкриті етапи")
@@ -390,12 +418,12 @@ async def edit(
             not body.notes.verdict
             or not body.notes.first_day
             or not body.notes.last_day
-            or body.notes.last_day
-            > datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
+            or body.notes.last_day > kyiv_day()
         ):
             raise HTTPException(422, "Потрібні фактичні дати та висновок психолога")
         s.starts, s.ends = window(p, s)
         s.completed = body.notes.last_day
+    await discard_submitted_draft(uow.session, user, sid, "stage")
     s.notes = data
     s.revision += 1
     s.history = [*s.history, audit(user, data)]
@@ -494,7 +522,7 @@ async def queue(
     view: Literal["all", "due", "overdue", "future", "provisional"] = "all",
     offset: int = Query(0, ge=0),
 ):
-    today = datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    today = kyiv_day()
     q = (
         select(AdaptationPeriod, AdaptationStage, User)
         .options(
@@ -518,30 +546,9 @@ async def queue(
         .join(User, User.id == AdaptationPeriod.respondent_id)
         .where(AdaptationPeriod.closed.is_(False), AdaptationStage.completed.is_(None))
     )
-    if user.role == UserRole.admin:
-        if user.id not in get_config().care_leaders:
-            return {"items": [], "more": False}
-    else:
-        q = (
-            q.join(
-                RespondentAssignment,
-                (RespondentAssignment.respondent_id == User.id)
-                & (RespondentAssignment.psychologist_id == user.id),
-            )
-            .add_columns(RespondentAssignment.scopes)
-            .where(
-                AdaptationPeriod.psychologist_id == user.id,
-                RespondentAssignment.is_active.is_(True),
-                RespondentAssignment.start_date <= today,
-                (RespondentAssignment.end_date.is_(None))
-                | (RespondentAssignment.end_date >= today),
-            )
-        )
+    q = q.where(visible_period(user, today))
     matches = []
-    for row in await uow.session.execute(q):
-        p, s, person = row[:3]
-        if len(row) > 3 and "pss" not in row[3]:
-            continue
+    for p, s, person in await uow.session.execute(q):
         start, end = window(p, s)
         if s.ordinal <= 2 and not p.first_contract:
             continue
@@ -860,9 +867,7 @@ async def issue_form(
         prior
         or scan.revision != body.revision
         or body.recipient != scan.recipient
-        or not stage.completed
-        <= body.issued
-        <= datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
+        or not stage.completed <= body.issued <= kyiv_day()
     ):
         raise HTTPException(409, "Перевірте редакцію, отримувача й дату видачі")
     frozen = scan.report | {
@@ -922,11 +927,8 @@ async def transfer_owner(
         return await detail(uow, p)
     if p.closed or p.revision != revision:
         raise HTTPException(409, conflict)
-    p.history = [
-        *p.history,
-        audit(user, {"previous_owner": str(p.psychologist_id), "owner": str(new)}),
-    ]
-    p.psychologist_id = new
-    p.revision += 1
+    await mandates.transfer_owner(
+        uow.session, p, new, user.id, "Передано чинному закріпленому психологу"
+    )
     await commit(uow)
     return await detail(uow, p)

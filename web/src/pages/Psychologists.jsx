@@ -1,10 +1,14 @@
+import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
 import { useState, useEffect } from "react";
 import { users } from "../api/index.js";
 import { MILITARY_RANKS, ACTIVITY_TYPES } from "../data.js";
+import { Link } from "react-router-dom";
+import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 import WorkloadView from "../components/WorkloadView.jsx";
 import DateField from "../components/DateField.jsx";
 import Icon from "../components/Icon.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
+import ArchiveDialog from "../components/ArchiveDialog.jsx";
 import StaffAccessDrawer from "../components/StaffAccessDrawer.jsx";
 import { fmtKyivDateTime } from "../lib/people.js";
 
@@ -384,14 +388,17 @@ function PsychologistForm({ user, onClose, onSaved }) {
   );
 }
 
-export default function PsychologistsPage() {
-  const [data, setData] = useState(null),
-    [search, setSearch] = useState(""),
-    [query, setQuery] = useState(""),
-    [page, setPage] = useState(1),
-    [refresh, setRefresh] = useState(0);
-  const [showInactive, setShowInactive] = useState(false),
-    [accessUser, setAccessUser] = useState(null),
+export default function PsychologistsPage({ accountAdmin = true }) {
+  const { enabled: reportsEnabled } = useClinicalWorkflow();
+  const [ratingFor, setRatingFor] = useState(null);
+  const [rating, setRating] = useState("");
+  const [ratingError, setRatingError] = useState("");
+  const [view, setView] = useListView("", { q: "", inactive: false, page: 1 });
+  const { q: search, inactive: showInactive, page } = view;
+  const query = useDebouncedSearch(search);
+  const [data, setData] = useState(null);
+  const [refresh, setRefresh] = useState(0);
+  const [accessUser, setAccessUser] = useState(null),
     [accessById, setAccessById] = useState({}),
     [accessError, setAccessError] = useState(""),
     [editUser, setEditUser] = useState(undefined),
@@ -401,19 +408,13 @@ export default function PsychologistsPage() {
     [busy, setBusy] = useState(false),
     [loading, setLoading] = useState(true);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setQuery(search);
-      setPage(1);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [search]);
-  useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
       setLoading(true);
       users
         .list({
           role: "psychologist",
+          managed_staff: accountAdmin ? undefined : true,
           page,
           page_size: 20,
           search: query || undefined,
@@ -451,7 +452,7 @@ export default function PsychologistsPage() {
       active = false;
       clearTimeout(timer);
     };
-  }, [page, query, showInactive, refresh]);
+  }, [page, query, showInactive, refresh, accountAdmin]);
   async function archive() {
     setBusy(true);
     try {
@@ -473,10 +474,12 @@ export default function PsychologistsPage() {
             {data ? `Психологів: ${data.total}` : "Завантаження…"}
           </span>
         </div>
-        <button className="btn primary" onClick={() => setEditUser(null)}>
-          <Icon name="plus" />
-          Додати психолога
-        </button>
+        {accountAdmin && (
+          <button className="btn primary" onClick={() => setEditUser(null)}>
+            <Icon name="plus" />
+            Додати психолога
+          </button>
+        )}
       </div>
       <div className="filterbar">
         <label className="field grow">
@@ -486,7 +489,7 @@ export default function PsychologistsPage() {
             placeholder="ПІБ, логін або ІПН"
             maxLength={200}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => setView({ q: e.target.value, page: 1 })}
           />
         </label>
         <label className="respondent-archive-filter">
@@ -494,8 +497,7 @@ export default function PsychologistsPage() {
             type="checkbox"
             checked={showInactive}
             onChange={(e) => {
-              setShowInactive(e.target.checked);
-              setPage(1);
+              setView({ inactive: e.target.checked, page: 1 });
             }}
           />
           Показати архівних та неактивних
@@ -587,36 +589,67 @@ export default function PsychologistsPage() {
                     </td>
                     <td>
                       <div className="respondent-row-actions">
-                        <button
-                          className="btn ghost small"
-                          onClick={() => setWorkloadUser(u)}
-                        >
-                          Навантаження
-                        </button>
-                        <button
-                          className="btn ghost small"
-                          disabled={!accessById[u.id]}
-                          onClick={() => setAccessUser(u)}
-                        >
-                          Доступ
-                        </button>
-                        <button
-                          className="row-icon-button"
-                          aria-label={`Редагувати: ${fullName(u) || u.username}`}
-                          title="Редагувати"
-                          onClick={() => setEditUser(u)}
-                        >
-                          <Icon name="edit" size={17} />
-                        </button>
-                        {!u.is_archived && (
+                        {accessById[u.id]?.can_view_workload &&
+                          (reportsEnabled ? (
+                            <Link
+                              className="btn ghost small"
+                              to={"/reports?scope=psychologist&staff=" + u.id}
+                            >
+                              Звіт психолога
+                            </Link>
+                          ) : (
+                            <button
+                              className="btn ghost small"
+                              onClick={() => setWorkloadUser(u)}
+                            >
+                              Навантаження
+                            </button>
+                          ))}
+                        {accessById[u.id]?.can_view_workload && (
                           <button
-                            className="row-icon-button"
-                            aria-label={`Архівувати: ${fullName(u) || u.username}`}
-                            title="Архівувати"
-                            onClick={() => setArchiveTarget(u)}
+                            className="btn ghost small"
+                            onClick={async () => {
+                              setRatingError("");
+                              try {
+                                const profile = await users.get(u.id);
+                                setRating(profile.rating || "");
+                                setRatingFor(u);
+                              } catch (e) {
+                                setError(e.message);
+                              }
+                            }}
                           >
-                            <Icon name="archive" size={17} />
+                            Рейтинг
                           </button>
+                        )}
+                        {accountAdmin && (
+                          <>
+                            <button
+                              className="btn ghost small"
+                              disabled={!accessById[u.id]}
+                              onClick={() => setAccessUser(u)}
+                            >
+                              Доступ
+                            </button>
+                            <button
+                              className="row-icon-button"
+                              aria-label={`Редагувати: ${fullName(u) || u.username}`}
+                              title="Редагувати"
+                              onClick={() => setEditUser(u)}
+                            >
+                              <Icon name="edit" size={17} />
+                            </button>
+                            {!u.is_archived && (
+                              <button
+                                className="row-icon-button"
+                                aria-label={`Архівувати: ${fullName(u) || u.username}`}
+                                title="Архівувати"
+                                onClick={() => setArchiveTarget(u)}
+                              >
+                                <Icon name="archive" size={17} />
+                              </button>
+                            )}
+                          </>
                         )}
                       </div>
                     </td>
@@ -636,14 +669,14 @@ export default function PsychologistsPage() {
               <button
                 className="btn ghost small"
                 disabled={page === 1 || loading}
-                onClick={() => setPage((p) => p - 1)}
+                onClick={() => setView({ page: page - 1 })}
               >
                 ← Попередня
               </button>
               <button
                 className="btn ghost small"
                 disabled={page * 20 >= data.total || loading}
-                onClick={() => setPage((p) => p + 1)}
+                onClick={() => setView({ page: page + 1 })}
               >
                 Наступна →
               </button>
@@ -679,8 +712,42 @@ export default function PsychologistsPage() {
           }}
         />
       )}
-      {archiveTarget && (
+      {ratingFor && (
         <ConfirmDialog
+          title="Рейтинг психолога"
+          message={fullName(ratingFor) || ratingFor.username}
+          disabled={busy}
+          onCancel={() => setRatingFor(null)}
+          confirmText="Зберегти"
+          onConfirm={async () => {
+            setBusy(true);
+            try {
+              await users.update(ratingFor.id, {
+                rating: rating.trim() || null,
+              });
+              setRatingFor(null);
+            } catch (e) {
+              setRatingError(e.message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <label className="field">
+            <span className="field-label">Рейтинг</span>
+            <input
+              className="input"
+              value={rating}
+              maxLength={5}
+              onChange={(e) => setRating(e.target.value)}
+            />
+          </label>
+          {ratingError && <p role="alert">{ratingError}</p>}
+        </ConfirmDialog>
+      )}
+      {archiveTarget && (
+        <ArchiveDialog
+          user={archiveTarget}
           title="Архівувати психолога?"
           message={`${fullName(archiveTarget) || archiveTarget.username}. Доступ буде заблоковано, історія роботи збережеться.`}
           confirmText="Архівувати"

@@ -53,7 +53,7 @@ class EventGateway:
                 joinedload(Event.participants).joinedload(EventParticipant.user),
             )
             .filter(*filters)
-            .order_by(Event.date.desc(), Event.start_time.desc())
+            .order_by(Event.date.desc(), Event.start_time.desc(), Event.id.desc())
             .offset(offset)
             .limit(limit)
         )

@@ -23,21 +23,32 @@ export function isLoggedIn() {
 
 let _refreshing = null;
 
+function expiredSession() {
+  clearTokens();
+  window.dispatchEvent(new CustomEvent("psy:unauthorized"));
+  return new Error("Сесія закінчилась. Будь ласка, увійдіть знову.");
+}
+
 async function refreshTokens() {
   const r = getRefresh();
-  if (!r) throw new Error("no_refresh");
+  if (!r) throw expiredSession();
   if (_refreshing) return _refreshing;
   _refreshing = (async () => {
-    const res = await fetch(BASE + "/auth/refresh", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: r }),
-    });
-    if (!res.ok) {
-      clearTokens();
-      throw new Error("session_expired");
+    const unavailable = "Не вдалося перевірити сесію. Спробуйте ще раз.";
+    let res;
+    try {
+      res = await fetch(BASE + "/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: r }),
+      });
+    } catch {
+      throw new Error(unavailable);
     }
-    const data = await res.json();
+    const data = res.ok ? await res.json() : null;
+    if (getRefresh() !== r) throw new Error("Сесію змінено. Повторіть дію.");
+    if (res.status === 401 || res.status === 403) throw expiredSession();
+    if (!data?.access_token) throw new Error(unavailable);
     setTokens(data.access_token, data.refresh_token || r);
   })();
   try {
@@ -76,20 +87,12 @@ async function request(method, path, body, params, _retry = true) {
   });
 
   if (res.status === 401 && path !== "/auth/login" && _retry) {
-    try {
-      await refreshTokens();
-      return request(method, path, body, params, false);
-    } catch {
-      clearTokens();
-      window.dispatchEvent(new CustomEvent("psy:unauthorized"));
-      throw new Error("Сесія закінчилась. Будь ласка, увійдіть знову.");
-    }
+    await refreshTokens();
+    return request(method, path, body, params, false);
   }
 
   if (res.status === 401 && path !== "/auth/login") {
-    clearTokens();
-    window.dispatchEvent(new CustomEvent("psy:unauthorized"));
-    throw new Error("Сесія закінчилась. Будь ласка, увійдіть знову.");
+    throw expiredSession();
   }
 
   if (res.status === 204) return null;
@@ -126,6 +129,7 @@ export function logout() {
 }
 
 export const users = {
+  categoryFacts: (id) => get("/users/" + id + "/category-facts"),
   me: () => get("/users/me"),
   updateMe: (body) => patch("/users/me", body),
   changePassword: (body) => request("PUT", "/users/me/password", body),
@@ -140,6 +144,7 @@ export const users = {
   get: (id) => get(`/users/${id}`),
   create: (body) => post("/users", body),
   update: (id, body) => patch(`/users/${id}`, body),
+  openWork: (id) => get(`/users/${id}/open-work`),
   archive: (id) => post(`/users/${id}/archive`),
   addFamilyMember: (id, body) => post(`/users/${id}/family-members`, body),
   updateFamilyMember: (uid, eid, body) =>
@@ -186,6 +191,13 @@ export const users = {
 
 // Закріплення психолога за респондентом (створює/змінює лише рівень доступу 1)
 export const assignments = {
+  mandateContext: (kind, id) => get(`/assignments/mandates/${kind}/${id}`),
+  issueMandate: (kind, id, body) =>
+    post(`/assignments/mandates/${kind}/${id}`, body),
+  revokeMandate: (kind, id, key) =>
+    del(`/assignments/mandates/${kind}/${id}/${key}`),
+  options: (respondentId) =>
+    get("/assignments/options", { respondent_id: respondentId }),
   list: (params) => get("/assignments", params),
   create: (body) => post("/assignments", body),
   update: (id, body) => patch(`/assignments/${id}`, body),
@@ -203,7 +215,11 @@ async function wellbeingRequest(action, body) {
   });
   const result = await response.json();
   if (!response.ok)
-    throw new Error(typeof result.detail === "string" ? result.detail : "Не вдалося надіслати запит");
+    throw new Error(
+      typeof result.detail === "string"
+        ? result.detail
+        : "Не вдалося надіслати запит",
+    );
   return result;
 }
 
@@ -214,7 +230,8 @@ export const groupWellbeing = {
 
 export const groupStudies = {
   climate: (id) => get(`/testing/group-studies/${id}/climate`),
-  issueClimate: (id, digests) => post(`/testing/group-studies/${id}/climate/passes`, { digests }),
+  issueClimate: (id, digests) =>
+    post(`/testing/group-studies/${id}/climate/passes`, { digests }),
   closeClimate: (id) => post(`/testing/group-studies/${id}/climate/close`, {}),
   document: (id, method, form, year) =>
     get(`/testing/group-studies/${id}/${method}/documents/${form}`, { year }),
@@ -224,14 +241,26 @@ export const groupStudies = {
 };
 
 export const recovery = {
-  options: (person)=>request("GET","/recovery/options",undefined,{person}),
+  options: (person) =>
+    request("GET", "/recovery/options", undefined, { person }),
   get: (id) => request("GET", "/recovery/" + id),
   history: (id) => request("GET", "/recovery/people/" + id),
   save: (id, body) => request("PUT", "/recovery/" + id, body),
 };
 
+export const workspace = {
+  draft: (kind, id) => get(`/workspace/drafts/${kind}/${id}`),
+  saveDraft: (kind, id, fields) => request("PUT", `/workspace/drafts/${kind}/${id}`, fields),
+  day: params => get("/workspace/day",params),
+  caseload: params => get("/workspace/caseload",params),
+  basis: id=>get(`/care/visits/${id}/basis`),
+  registerBasis:(id,body)=>request("PUT",`/care/visits/${id}/basis`,body),
+};
+
 export const events = {
-  warnings:(day,person)=>request("GET","/events/date-warnings",undefined,{day,person}),
+  schedulingStaff: (params) => get("/events/scheduling-staff", params),
+  warnings: (day, person) =>
+    request("GET", "/events/date-warnings", undefined, { day, person }),
   list: (params) => get("/events", params),
   get: (id) => get(`/events/${id}`),
   create: (body) => post("/events", body),
@@ -239,13 +268,15 @@ export const events = {
   complete: (id, body) => post(`/events/${id}/complete`, body || {}),
   postpone: (id, body) => post(`/events/${id}/postpone`, body),
   cancel: (id, body) => post(`/events/${id}/cancel`, body),
-  archive: (id,body={}) => post(`/events/${id}/archive`, body),
+  archive: (id, body = {}) => post(`/events/${id}/archive`, body),
   delete: (id) => del(`/events/${id}`),
   history: (id) => get(`/events/${id}/history`),
   hrOfficers: () => get("/events/hr-officers"),
 };
 
 export const testing = {
+  work: (id, params) => get(`/testing/respondents/${id}/work`, params),
+  history: (id, params) => get(`/testing/respondents/${id}/history`, params),
   dossier: (respondentId) =>
     get(`/testing/respondents/${respondentId}/dossier`),
   listMethodics: (params) => get("/testing/methodics", params),
@@ -307,7 +338,8 @@ export const questionnaires = {
   manualDraft: (id) => get(`/testing/questionnaires/${id}/authoring`),
   saveManualDraft: (id, body) =>
     request("PUT", `/testing/questionnaires/${id}/authoring`, body),
-  checkManualDraft: (id, body) => post(`/testing/questionnaires/${id}/check`, body),
+  checkManualDraft: (id, body) =>
+    post(`/testing/questionnaires/${id}/check`, body),
   definition: (id) => get(`/testing/questionnaires/${id}/definition`),
   updateDraft: (id, body) =>
     request("PUT", `/testing/questionnaires/${id}`, body),
@@ -402,7 +434,8 @@ export const supervised = {
     } catch (error) {
       // Recover a successful handoff when its network response was lost.
       try {
-        await handoffRequest("GET", "current");
+        const current = await handoffRequest("GET", "current");
+        if (current.id !== id) throw error;
       } catch {
         throw error;
       }
@@ -413,7 +446,13 @@ export const supervised = {
     const data = await handoffRequest("POST", "return", { password });
     setTokens(data.access_token, data.refresh_token);
     localStorage.removeItem(HANDOFF_MARKER);
-    window.location.replace(`/questionnaires/${data.attempt_id}`);
+    window.location.replace(
+      data.assessment_id
+        ? `/assessments/${data.assessment_id}`
+        : data.attempt_id
+          ? `/questionnaires/${data.attempt_id}`
+          : "/",
+    );
   },
   loginForPsychologist() {
     localStorage.removeItem(HANDOFF_MARKER);
@@ -423,6 +462,10 @@ export const supervised = {
 };
 
 export const care = {
+  planDocument: (id) => get(`/care/plans/${id}/documents/VIII`),
+  handover: (id, body) => post(`/care/plans/${id}/handover`, body),
+  getPlan: (id) => get(`/care/plans/${id}`),
+  updatePlan: (id, body) => request("PUT", `/care/plans/${id}`, body),
   changes: (id, offset = 0) => get(`/care/visits/${id}/changes`, { offset }),
   attach: (id, plan) => post(`/care/visits/${id}/attach/${plan}`),
   transfer: (id, revision) => post(`/care/visits/${id}/transfer/${revision}`),
@@ -434,12 +477,15 @@ export const care = {
   document: (id, form) => get(`/care/visits/${id}/documents/${form}`),
 };
 export const careCertificates = {
+  pending: () => get("/care/registrations/pending"),
+  send: (id, body) => post(`/care/visits/${id}/registration`, body),
   context: (id) => get(`/care/visits/${id}/registration`),
   register: (id, data) => post(`/care/visits/${id}/certificates`, data),
   download: (id, certificate, kind) =>
     get(`/care/visits/${id}/certificates/${certificate}/${kind}`),
 };
 export const adaptation = {
+  getPeriod: (id) => get(`/adaptation/periods/${id}`),
   notes: (p, s) => get(`/adaptation/${p}/stages/${s}/notes`),
   transfer: (id, revision) => post(`/adaptation/${id}/transfer/${revision}`),
   pending: () => get("/adaptation/registrations/pending"),
@@ -506,6 +552,9 @@ export const trainingExtras = {
 };
 
 export const reporting = {
+  personOptions: (id) => get(`/reports/people/${id}/options`),
+  printPerson: (fmt, filters, version) =>
+    post(`/reports/personal-print/${fmt}`, { filters, version }),
   options: () => get("/reports/options"),
   preview: (filters, section, offset = 0) =>
     request("POST", "/reports/preview", filters, { section, offset }),

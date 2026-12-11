@@ -10,6 +10,7 @@ from xml.sax.saxutils import escape
 from fastapi import HTTPException
 
 from app.api.modules.reports.schema import LABELS
+from app.api.modules.reports.workload import workload_value
 from app.settings import get_config
 
 
@@ -24,19 +25,42 @@ def paragraph(text, style="Standard"):
 def source(data):
     part = [
         paragraph(
-            "Витяг з облікових записів"
+            "Картка психологічного супроводу"
+            if "number" not in data
+            else "Витяг з облікових записів"
             if data["filters"]["scope"] == "person"
             else "Зведений робочий звіт",
             "Title",
         ),
         paragraph(data["title"]),
+        *(
+            [paragraph("Родинний зв’язок — " + data["family_relation"])]
+            if data.get("family_relation")
+            else []
+        ),
         paragraph(f"{data['filters']['start']} — {data['filters']['end']}"),
-        paragraph(f"№ {data['number']} · {data['issued']}"),
-        paragraph("Отримувач — " + data["recipient"]),
+        *(
+            [
+                paragraph(f"№ {data['number']} · {data['issued']}"),
+                paragraph("Отримувач — " + data["recipient"]),
+            ]
+            if "number" in data
+            else []
+        ),
         paragraph(f"Підтверджено осіб за обраними розділами — {data['people']}"),
     ]
     from app.api.modules.reports.service import STATES
 
+    if work := data.get("workload"):
+        part.append(
+            paragraph(
+                f"Контроль службового навантаження за {work['year']} рік", "Heading"
+            )
+        )
+        for row in work["lines"]:
+            value = workload_value(row["amount"], row["unit"])
+            part.append(paragraph(row["label"] + " — " + value))
+        part.append(paragraph("Річну чисельність для розрахунку відсотків не вказано."))
     if visits := data.get("recovery_attendance"):
         part.append(
             paragraph(
@@ -58,6 +82,8 @@ def source(data):
             )
         )
     for volume in data.get("training_hours", {}).values():
+        amount = volume["sum"]
+        hours = "Години не вказано" if amount is None else workload_value(float(amount), "навч. год")
         unit = (
             f"{volume['minutes']} хв / год"
             if volume["minutes"]
@@ -65,12 +91,12 @@ def source(data):
         )
         part.append(
             paragraph(
-                f"ППсП · {volume['sum']} навч. год · {unit}"
-                + (" · є незаповнені години" if volume["missing"] else "")
+                f"ППсП · {hours} · {unit}"
+                + (" · є незаповнені години" if amount is not None and volume["missing"] else "")
             )
         )
     if data.get("named_screening"):
-        part.append(paragraph(f"Іменний скринінг · {data['named_screening']} осіб"))
+        part.append(paragraph(f"Іменний скринінг · кількість осіб — {data['named_screening']}"))
     if data["filters"]["direction"]:
         part.append(paragraph("Напрям — " + data["direction_label"]))
     if data.get("reason"):
@@ -122,7 +148,7 @@ def source(data):
     ).encode()
 
 
-def render(data):
+def render(data, formats=("docx", "pdf", "doc")):
     binary = get_config().report_converter or shutil.which("soffice")
     if not binary:
         binary = next(
@@ -146,6 +172,8 @@ def render(data):
                 ("pdf", "writer_pdf_Export"),
                 ("doc", "MS Word 97"),
             ]:
+                if ext not in formats:
+                    continue
                 subprocess.run(
                     [
                         str(binary),

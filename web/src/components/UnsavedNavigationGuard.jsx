@@ -22,7 +22,7 @@ export default function UnsavedNavigationGuard({ when }) {
   return (
     <ConfirmDialog
       title="Є незбережені зміни"
-      message="Збережіть зміни, щоб повернутися до них пізніше. Якщо залишити сторінку зараз, незбережений текст буде втрачено."
+      message="Якщо залишити сторінку зараз, зміни, які ще не збережено, буде втрачено."
       confirmText="Залишити без збереження"
       cancelText="Продовжити редагування"
       danger

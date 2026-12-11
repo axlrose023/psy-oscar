@@ -1,8 +1,18 @@
+import { useState } from "react";
+import {
+  preferProcessWorkspace,
+  useProcessCapability,
+} from "../lib/use-process-workspace.js";
+import { accountKey } from "../lib/clinical-workflow.jsx";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import { UI_FEATURES, useUiFeatures } from "../lib/ui-features.js";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 
-export default function UiPreferencesDialog({ onClose }) {
+export default function UiPreferencesDialog({ onClose, currentUser }) {
+  const [pilot, setPilot] = useState(
+    () => localStorage.getItem(accountKey("processes")) !== "off",
+  );
+  const eligible = useProcessCapability(currentUser, "preferences", true);
   const workspace = useClinicalWorkflow();
   const { features, availability, setFeature, setAll, storageError } =
     useUiFeatures();
@@ -16,6 +26,10 @@ export default function UiPreferencesDialog({ onClose }) {
       onConfirm={() => {
         setAll(true);
         workspace.setEnabled(true);
+        if (eligible) {
+          preferProcessWorkspace(true);
+          setPilot(true);
+        }
       }}
     >
       <div className="ui-preferences">
@@ -34,6 +48,25 @@ export default function UiPreferencesDialog({ onClose }) {
             </small>
           </span>
         </label>
+        {eligible && workspace.enabled && (
+          <label className="ui-feature-option">
+            <input
+              type="checkbox"
+              checked={pilot}
+              onChange={(e) => {
+                preferProcessWorkspace(e.target.checked);
+                setPilot(e.target.checked);
+              }}
+            />
+            <span>
+              <strong>Робочий день і процеси КПС</strong>
+              <small>
+                Календар дня, черги роботи й історія людини. Вимкніть для
+                попереднього вигляду.
+              </small>
+            </span>
+          </label>
+        )}
         {workspace.error && (
           <p className="ef-error" role="alert">
             {workspace.error}

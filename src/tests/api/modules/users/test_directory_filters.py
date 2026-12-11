@@ -3,10 +3,13 @@ from uuid import uuid4
 
 import pytest
 
+from app.settings import get_config
+
 
 async def test_departments_and_current_psychologists_intersect_before_pagination(
-    client, authenticated_user, psychologist_user
+    client, authenticated_user, psychologist_user, user, monkeypatch
 ):
+    monkeypatch.setattr(get_config(), "care_leaders", frozenset({user.id}))
     admin = {"Authorization": f"Bearer {authenticated_user['access_token']}"}
     prefix = f"directory-{uuid4().hex[:8]}"
     unit = f"{prefix} Підрозділ"

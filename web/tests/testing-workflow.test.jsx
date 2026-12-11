@@ -785,6 +785,20 @@ it("requires a psychologist to explicitly select the PПВ verdict", async () =>
   expect(testing.createCertificate).not.toHaveBeenCalled();
 });
 
+it("keeps a certificate when respondent change is cancelled and clears it after confirmation", async () => {
+  const user = userEvent.setup();
+  memory(<PpvCertificateForm initialRespondentId="person" currentUser={{ role: "psychologist" }} />);
+  const recommendation = await screen.findByPlaceholderText(/Рекомендації керівникам/);
+  await user.type(recommendation, "Перший запис");
+  await user.click(await screen.findByRole("button", { name: "Змінити", exact: true }));
+  await user.click(within(screen.getByRole("dialog", { name: "Змінити респондента?" })).getByText("Скасувати"));
+  expect(recommendation.value).toBe("Перший запис");
+  await user.click(screen.getByRole("button", { name: "Змінити", exact: true }));
+  await user.click(within(screen.getByRole("dialog", { name: "Змінити респондента?" })).getByText("Змінити респондента"));
+  expect(screen.getByPlaceholderText(/Рекомендації керівникам/).value).toBe("");
+  expect(screen.getByPlaceholderText(/Знайти людину/)).toBe(document.activeElement);
+});
+
 it("allows psychologist recovery when an expired session rejects a pending response", async () => {
   const user = userEvent.setup();
   supervised.answer.mockRejectedValue(
@@ -1000,7 +1014,7 @@ it("loads a psychologist's full profile before editing and preserves fields abse
   users.list.mockResolvedValue({ items: [brief], total: 1 });
   users.get.mockResolvedValue(full);
   users.update.mockResolvedValue({});
-  render(<PsychologistsPage />);
+  memory(<PsychologistsPage />);
   await user.click(
     await screen.findByRole("button", { name: "Редагувати: ДЕМО Психолог" }),
   );
@@ -1157,4 +1171,23 @@ it("replaces answer templates without carrying scores to different answers", asy
     { [answerIds[0]]: 0, [answerIds[1]]: null, [answerIds[2]]: -1.5 },
     null,
   ]);
+});
+
+it("opens a paper result for the selected screening even when the event is outside the person's listed events", async () => {
+  testing.listMethodics.mockResolvedValue([]);
+  questionnaires.catalog.mockResolvedValue([]);
+  users.get.mockResolvedValue({ id: "p", last_name: "Навчальна особа" });
+  render(
+    <TestResultForm
+      initialRespondentId="p"
+      sourceEvent={{ id: "screen", activity_type: "screening", date: "2026-03-05", content: "Ранковий скринінг" }}
+      currentUser={{ role: "psychologist" }}
+    />,
+  );
+  expect((await screen.findByDisplayValue("Паперовий бланк · перенести відповіді")).value).toBe("answers");
+  const event = screen.getByDisplayValue(/Ранковий скринінг/);
+  expect(event.value).toBe("screen");
+  expect(event.disabled).toBe(true);
+  expect(screen.getByDisplayValue("Скринінг").disabled).toBe(true);
+  expect(screen.getByDisplayValue("05.03.2026")).toBeTruthy();
 });

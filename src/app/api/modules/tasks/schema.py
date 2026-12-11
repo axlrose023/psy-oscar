@@ -13,6 +13,8 @@ class TaskUserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: UUID
     username: str
+    first_name: str | None = None
+    last_name: str | None = None
 
 
 class TaskAssigneeResponse(BaseModel):
@@ -73,6 +75,7 @@ class CommentRequest(BaseModel):
 
 
 class SubtaskResponse(BaseModel):
+    can_open: bool | None = None
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -82,6 +85,7 @@ class SubtaskResponse(BaseModel):
 
 
 class TaskResponse(BaseModel):
+    can_review: bool = False
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
@@ -122,6 +126,7 @@ class TaskHistoryResponse(BaseModel):
 
 
 class TasksPaginationParams(PaginationParams):
+    include_subtasks: bool = False
     status: TaskStatus | None = None
     status__in: list[TaskStatus] | None = None
     priority: TaskPriority | None = None

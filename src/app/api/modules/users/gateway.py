@@ -6,6 +6,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
 from app.api.modules.users.models import RespondentAssignment, User
+from app.api.modules.users.services.professional_access import (
+    current_assignment,
+)
 
 
 class UserGateway:
@@ -95,6 +98,7 @@ class RespondentAssignmentGateway:
         psychologist_id: UUID | None = None,
         active_only: bool = False,
         respondent_ids: Sequence[UUID] | None = None,
+        allowed_psychologists: set[UUID] | None = None,
     ) -> Sequence[RespondentAssignment]:
         stmt = select(RespondentAssignment).options(
             joinedload(RespondentAssignment.respondent),
@@ -107,19 +111,14 @@ class RespondentAssignmentGateway:
             stmt = stmt.where(RespondentAssignment.respondent_id.in_(respondent_ids))
         if psychologist_id is not None:
             stmt = stmt.where(RespondentAssignment.psychologist_id == psychologist_id)
+        if allowed_psychologists is not None:
+            stmt = stmt.where(
+                RespondentAssignment.psychologist_id.in_(allowed_psychologists)
+            )
         if active_only:
-            stmt = stmt.where(RespondentAssignment.is_active.is_(True))
+            stmt = stmt.where(
+                *current_assignment(),
+            )
         stmt = stmt.order_by(RespondentAssignment.start_date.desc())
         result = await self.session.execute(stmt)
         return result.unique().scalars().all()
-
-    async def deactivate_current(self, respondent_id: UUID) -> None:
-        """Закріплення завжди одне діюче: попереднє закривається новим."""
-        stmt = select(RespondentAssignment).where(
-            RespondentAssignment.respondent_id == respondent_id,
-            RespondentAssignment.is_active.is_(True),
-        )
-        result = await self.session.execute(stmt)
-        for assignment in result.unique().scalars().all():
-            assignment.is_active = False
-        await self.session.flush()

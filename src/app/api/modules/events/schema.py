@@ -29,9 +29,28 @@ class EventAssigneeResponse(BaseModel):
 # --- Requests ---
 
 
+AdditionalKind = Literal[
+    "stress_group",
+    "children",
+    "family_notification",
+    "supervision",
+    "psychologist_training",
+    "other",
+]
+
+
+class AdditionalWork(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    kind: AdditionalKind
+    minutes: int | None = Field(None, ge=0, le=1440)
+    source: str = Field(min_length=1, max_length=300)
+
+
 class CreateEventRequest(BaseModel):
     command_id: UUID | None = None
     recovery: RecoveryInput | None = None
+    extra_work: AdditionalWork | None = None
+    specialist_recipient_id: UUID | None = None
     date: datetime.date
     start_time: datetime.time | None = None
     end_time: datetime.time | None = None
@@ -69,6 +88,9 @@ class ArchiveEventRequest(ScheduleCommand):
 
 
 class UpdateEventRequest(ScheduleCommand):
+    correction_reason: str | None = Field(None, min_length=1, max_length=300)
+    extra_work: AdditionalWork | None = None
+    specialist_recipient_id: UUID | None = None
     recovery: RecoveryInput | None = None
     status: Literal[EventStatus.PLANNED] | None = None
     date: datetime.date | None = None
@@ -101,6 +123,8 @@ class UpdateEventRequest(ScheduleCommand):
 
 
 class CompleteEventRequest(ScheduleCommand):
+    extra_work: AdditionalWork | None = None
+    specialist_recipient_id: UUID | None = None
     recovery: RecoveryInput | None = None
     result: str | None = None
     actual_count: int | None = Field(None, ge=0)
@@ -137,6 +161,11 @@ class EventParticipantResponse(BaseModel):
 
 
 class EventResponse(BaseModel):
+    calendar_only: bool = False
+    received_subtype: AdditionalKind | None = None
+    specialist_recipient_name: str | None = None
+    extra_work: AdditionalWork | None = None
+    specialist_recipient_id: UUID | None = None
     can_delete_draft: bool = False
     schedule_revision: int = 0
     can_archive_professional: bool = False
@@ -192,6 +221,12 @@ class EventHistoryResponse(BaseModel):
 
 
 class EventsPaginationParams(PaginationParams):
+    calendar_scope: Literal["mine", "unit"] | None = None
+    activity_types: list[ActivityType] = Field(default_factory=list, max_length=8)
+    statuses: list[EventStatus] = Field(default_factory=list, max_length=8)
+    object_kind: Literal["group", "person", "specialist"] | None = None
+    search: str | None = Field(None, max_length=160)
+    unit: str | None = Field(None, max_length=200)
     date__gte: datetime.date | None = None
     date__lte: datetime.date | None = None
     activity_type: ActivityType | None = None
@@ -204,4 +239,5 @@ class EventsPaginationParams(PaginationParams):
 
 
 class EventsPaginationResponse(Pagination[EventResponse]):
+    status_counts: dict[str, int] = {}
     model_config = ConfigDict(from_attributes=True)

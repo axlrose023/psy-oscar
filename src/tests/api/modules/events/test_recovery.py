@@ -136,3 +136,118 @@ async def test_single_recovery_attendance_updates_dossier_report_and_history(
     ]
     assert (await client.get(profile, headers=headers)).json()["revision"] == 2
     assert (await client.put(profile, headers=headers, json=body)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_group_recovery_moves_from_invitation_to_named_history(
+    client, authenticated_user, user, respondent_user, monkeypatch
+):
+    from app.settings import get_config
+
+    monkeypatch.setattr(get_config(), "care_leaders", frozenset([user.id]))
+    headers = {"Authorization": "Bearer " + authenticated_user["access_token"]}
+    pid = str(respondent_user.id)
+    journal = "/recovery/people/" + pid
+    history = (
+        f"/testing/respondents/{pid}/history?kind=event&from=2034-04-04&to=2034-04-04"
+    )
+    meeting = {
+        "activity_type": "recovery",
+        "date": "2034-04-04",
+        "status": "planned",
+        "participant_ids": [pid],
+        "target_unit": "Навчальна група",
+        "planned_count": 8,
+    }
+    created = await client.post("/events", headers=headers, json=meeting)
+    created.raise_for_status()
+    eid = created.json()["id"]
+
+    async def ids(path, key="items"):
+        response = await client.get(path, headers=headers)
+        response.raise_for_status()
+        return {r["id"] for r in response.json()[key]}
+
+    assert eid in await ids(journal, "upcoming") and eid not in await ids(journal)
+    assert eid in await ids(history)
+    complete = await client.post(
+        f"/events/{eid}/complete",
+        headers=headers,
+        json={
+            "actual_count": 6,
+            "result": "Групову зустріч проведено.",
+            "recovery": {
+                "revision": 0,
+                "confirmed": [],
+                "observation": "Окрема нотатка",
+            },
+        },
+    )
+    complete.raise_for_status()
+
+    async def summary_ids():
+        result = await client.post(
+            "/reports/preview",
+            headers=headers,
+            json={
+                "scope": "person",
+                "person": pid,
+                "start": "2034-04-04",
+                "end": "2034-04-04",
+                "sections": ["events", "recovery"],
+            },
+        )
+        result.raise_for_status()
+        return {
+            key: {row["id"] for row in rows}
+            for key, rows in result.json()["rows"].items()
+        }
+
+    assert await summary_ids() == {"events": set(), "recovery": set()}
+    assert eid not in await ids(journal, "upcoming")
+    assert eid not in await ids(history) and eid not in await ids(journal)
+    data = {
+        "confirmed": [pid],
+        "reason": "Звірено список",
+        "revision": 1,
+        "observation": "Окрема нотатка",
+    }
+    correction = await client.put("/recovery/" + eid, headers=headers, json=data)
+    correction.raise_for_status()
+    assert eid in await ids(history) and eid in await ids(journal)
+    assert await summary_ids() == {"events": {eid}, "recovery": {eid}}
+    assert "Окрема нотатка" not in (await client.get(history, headers=headers)).text
+
+
+@pytest.mark.asyncio
+async def test_individual_recovery_legacy_completion_with_and_without_profile(
+    client, authenticated_user, user, respondent_user, monkeypatch
+):
+    from app.settings import get_config
+
+    monkeypatch.setattr(get_config(), "care_leaders", frozenset([user.id]))
+    headers = {"Authorization": "Bearer " + authenticated_user["access_token"]}
+    pid = str(respondent_user.id)
+    for extra in ({}, {"recovery": {"revision": 0, "method": "Зустріч"}}):
+        created = await client.post(
+            "/events",
+            headers=headers,
+            json={
+                "activity_type": "recovery",
+                "date": "2034-04-04",
+                "status": "planned",
+                "respondent_id": pid,
+                **extra,
+            },
+        )
+        created.raise_for_status()
+        eid = created.json()["id"]
+        path = f"/events/{eid}/complete"
+        for invalid in ({}, {"actual_count": 2}):
+            assert (
+                await client.post(path, headers=headers, json=invalid)
+            ).status_code == 422
+        done = await client.post(path, headers=headers, json={"actual_count": 1})
+        done.raise_for_status()
+        journal = await client.get("/recovery/people/" + pid, headers=headers)
+        assert eid in [row["id"] for row in journal.json()["items"]]

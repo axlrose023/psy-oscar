@@ -86,6 +86,7 @@ function monthGrid(view) {
  * і ввід із клавіатури у звичному форматі 05.07.2026.
  */
 function LegacyDateField({
+  id,
   value,
   onChange,
   disabled,
@@ -150,6 +151,7 @@ function LegacyDateField({
       }}
     >
       <input
+        id={id}
         className="input datefield-input"
         value={text}
         placeholder={placeholder}

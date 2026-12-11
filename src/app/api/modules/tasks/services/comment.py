@@ -11,7 +11,7 @@ class CommentService(TaskManager):
         self, task_id: UUID, request: CommentRequest, current_user: User
     ) -> TaskComment:
         task = await self._get_task_or_404(task_id)
-        self._ensure_has_access(task, current_user)
+        await self._ensure_has_access(task, current_user)
 
         comment = TaskComment(
             task_id=task.id,
@@ -26,5 +26,5 @@ class CommentService(TaskManager):
         self, task_id: UUID, current_user: User
     ) -> list[TaskComment]:
         task = await self._get_task_or_404(task_id)
-        self._ensure_has_access(task, current_user)
+        await self._ensure_has_access(task, current_user)
         return list(await self.uow.task_comments.get_by_task_id(task_id))

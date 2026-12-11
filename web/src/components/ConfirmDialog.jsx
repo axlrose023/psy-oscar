@@ -2,6 +2,7 @@ import { createPortal } from "react-dom";
 import { useId } from "react";
 export default function ConfirmDialog({
   title,
+  className = "",
   message,
   confirmText = "Підтвердити",
   cancelText = "Скасувати",
@@ -20,7 +21,7 @@ export default function ConfirmDialog({
       onClick={cancelDisabled ? undefined : onCancel}
     >
       <div
-        className="confirm-dialog"
+        className={`confirm-dialog ${className}`.trim()}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

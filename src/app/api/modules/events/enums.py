@@ -22,7 +22,9 @@ class ActivityType(StrEnum):
 
 
 class PersonnelCategory(StrEnum):
+    CANDIDATE = "candidate"
     OFFICER = "officer"
     CONTRACT = "contract"
     EMPLOYEE = "employee"
     FAMILY = "family"
+    DISCHARGED = "discharged"

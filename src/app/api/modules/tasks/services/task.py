@@ -2,8 +2,11 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from sqlalchemy import and_, or_, select
 
+from app.api.common.dates import kyiv_day
 from app.api.common.utils import build_filters
+from app.api.modules.events.models import Event
 from app.api.modules.notifications.service import NotificationService
 from app.api.modules.tasks.enums import TaskStatus
 from app.api.modules.tasks.manager import TaskManager
@@ -19,6 +22,7 @@ from app.api.modules.tasks.schema import (
 )
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
+from app.api.modules.users.services.professional_access import subordinate_ids
 
 TASK_STATUS_LABELS = {
     TaskStatus.CREATED: "Створено",
@@ -31,7 +35,6 @@ TASK_STATUS_LABELS = {
 
 
 class TaskService(TaskManager):
-
     def __init__(self, uow, notification_service: NotificationService | None = None):
         super().__init__(uow)
         self._notifications = notification_service
@@ -43,27 +46,49 @@ class TaskService(TaskManager):
             except Exception:
                 pass  # Notifications are non-critical
 
+    async def has_review_right(self, task, user, extra=()):
+        covered = await subordinate_ids(self.uow.session, user, kyiv_day())
+        ids = {a.user_id for a in task.assignees} | set(extra)
+        if self._reviews_team(covered, ids, user.id):
+            return True
+        if user.role != UserRole.admin:
+            return False
+        return not await self.uow.session.scalar(
+            select(Event.id).where(Event.task_id == task.id).limit(1)
+        )
+
+    @staticmethod
+    def _reviews_team(covered, assignees, actor_id):
+        return covered is None or bool(
+            assignees and assignees <= covered and assignees != {actor_id}
+        )
+
+    async def check_review(self, task, user, extra=()):
+        if not await self.has_review_right(task, user, extra):
+            raise HTTPException(403, "Рішення приймає керівник відповідальної групи")
+
     # --- Task creation/editing ---
 
     async def create_task(self, request: CreateTaskRequest, current_user: User) -> Task:
         if request.parent_task_id:
             parent_task = await self._get_task_or_404(request.parent_task_id)
-            self._ensure_has_access(parent_task, current_user)
+            await self._ensure_has_access(parent_task, current_user)
             if parent_task.parent_task_id is not None:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Subtasks cannot have nested subtasks",
                 )
 
-        assignee_ids = request.assigned_to_ids or []
+        assignee_ids = list(dict.fromkeys(request.assigned_to_ids or []))
         if current_user.role != UserRole.admin:
-            if assignee_ids and any(user_id != current_user.id for user_id in assignee_ids):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Only admins can assign tasks to other users",
+            if assignee_ids and any(key != current_user.id for key in assignee_ids):
+                covered = await subordinate_ids(
+                    self.uow.session, current_user, kyiv_day()
                 )
-            if current_user.id not in assignee_ids:
-                assignee_ids = [current_user.id, *assignee_ids]
+                if covered is not None and not set(assignee_ids) <= covered:
+                    raise HTTPException(403, "Можна доручити роботу лише своїй групі")
+            elif not assignee_ids:
+                assignee_ids = [current_user.id]
 
         assignees = await self._build_assignees(assignee_ids) if assignee_ids else []
 
@@ -78,11 +103,15 @@ class TaskService(TaskManager):
             assignees=assignees,
         )
         await self.uow.tasks.create(task)
-        await self._record_history(task.id, current_user.id, "created", "Задачу створено")
+        await self._record_history(
+            task.id, current_user.id, "created", "Задачу створено"
+        )
         if assignees:
             assigned_users = await self._format_user_ids([a.user_id for a in assignees])
             await self._record_history(
-                task.id, current_user.id, "assigned",
+                task.id,
+                current_user.id,
+                "assigned",
                 f"Призначено виконавців: {assigned_users}",
             )
 
@@ -92,30 +121,32 @@ class TaskService(TaskManager):
     async def update_task(
         self, task_id: UUID, request: UpdateTaskRequest, current_user: User
     ) -> Task:
-        task = await self._get_task_or_404(task_id)
-        self._ensure_has_access(task, current_user)
+        task = await self._get_task_or_404(task_id, lock=True)
+        await self._ensure_has_access(task, current_user)
 
         # Only block field edits on completed tasks; status changes are always allowed
-        fields_changed = any([
-            request.title is not None,
-            request.description is not None,
-            request.priority is not None,
-            request.deadline is not None,
-        ])
-        if fields_changed:
+        edits = request.model_dump(exclude_unset=True, exclude={"status"})
+        for required in ("title", "priority"):
+            if edits.get(required) is None:
+                edits.pop(required, None)
+        if edits:
             self._ensure_not_completed(task)
-            if request.title is not None:
-                task.title = request.title
-            if request.description is not None:
-                task.description = request.description
-            if request.priority is not None:
-                task.priority = request.priority
-            if request.deadline is not None:
-                task.deadline = request.deadline
-            await self._record_history(task.id, current_user.id, "updated", "Задачу оновлено")
+            for field, value in edits.items():
+                setattr(task, field, value)
+            await self._record_history(
+                task.id, current_user.id, "updated", "Задачу оновлено"
+            )
 
         if request.status is not None and request.status != task.status:
-            self._ensure_status_transition_allowed(task, request.status, current_user)
+            if (request.status == TaskStatus.COMPLETED and not task.parent_task_id) or (
+                task.status == TaskStatus.REVISION_REQUESTED
+                and request.status == TaskStatus.UNDER_REVIEW
+            ):
+                await self.check_review(task, current_user)
+            else:
+                self._ensure_status_transition_allowed(
+                    task, request.status, current_user
+                )
             old_status = TASK_STATUS_LABELS.get(task.status, task.status.value)
             new_status = TASK_STATUS_LABELS.get(request.status, request.status.value)
             task.status = request.status
@@ -124,7 +155,9 @@ class TaskService(TaskManager):
             elif request.status != TaskStatus.COMPLETED:
                 task.completed_at = None
             await self._record_history(
-                task.id, current_user.id, "status_changed",
+                task.id,
+                current_user.id,
+                "status_changed",
                 f"Статус змінено: {old_status} → {new_status}",
             )
 
@@ -134,23 +167,23 @@ class TaskService(TaskManager):
     async def assign_task(
         self, task_id: UUID, request: AssignTaskRequest, current_user: User
     ) -> Task:
-        task = await self._get_task_or_404(task_id)
+        task = await self._get_task_or_404(task_id, lock=True)
+        await self.check_review(task, current_user, request.assigned_to_ids)
         self._ensure_not_completed(task)
 
-        await self._add_assignees(task, request.assigned_to_ids, current_user)
+        new_ids = await self._add_assignees(task, request.assigned_to_ids, current_user)
 
         if task.status == TaskStatus.CREATED:
             task.status = TaskStatus.ASSIGNED
 
         tid = task.id
         title = task.title
-        # Notify each new assignee
-        for uid in request.assigned_to_ids:
+        for uid in new_ids:
             await self._notify(
                 user_id=uid,
                 type="task_assigned",
                 title="Вас призначено виконавцем задачі",
-                body=f'«{title}»',
+                body=f"«{title}»",
                 entity_type="task",
                 entity_id=tid,
             )
@@ -162,29 +195,41 @@ class TaskService(TaskManager):
     async def unassign_task(
         self, task_id: UUID, request: UnassignTaskRequest, current_user: User
     ) -> Task:
-        task = await self._get_task_or_404(task_id)
+        task = await self._get_task_or_404(task_id, lock=True)
+        await self.check_review(task, current_user, request.user_ids)
         self._ensure_not_completed(task)
 
-        removed = []
-        for uid in request.user_ids:
-            assignee = next((a for a in task.assignees if a.user_id == uid), None)
-            if assignee:
-                task.assignees.remove(assignee)
-                removed.append(uid)
-
+        requested = set(request.user_ids)
+        removed = [
+            assignee.user_id
+            for assignee in task.assignees
+            if assignee.user_id in requested
+        ]
         if not removed:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="None of the specified users are assigned to this task",
             )
+        if len(removed) == len(task.assignees) and task.status not in (
+            TaskStatus.CREATED,
+            TaskStatus.ASSIGNED,
+        ):
+            raise HTTPException(
+                400, "Спочатку додайте нового виконавця активної задачі"
+            )
+        task.assignees[:] = [
+            assignee for assignee in task.assignees if assignee.user_id not in requested
+        ]
 
         removed_users = await self._format_user_ids(removed)
         await self._record_history(
-            task.id, current_user.id, "unassigned",
+            task.id,
+            current_user.id,
+            "unassigned",
             f"Знято виконавців: {removed_users}",
         )
 
-        if not task.assignees and task.status == TaskStatus.ASSIGNED:
+        if not task.assignees:
             task.status = TaskStatus.CREATED
 
         tid = task.id
@@ -195,7 +240,8 @@ class TaskService(TaskManager):
     async def request_revision(
         self, task_id: UUID, body: RevisionRequestBody, current_user: User
     ) -> Task:
-        task = await self._get_task_or_404(task_id)
+        task = await self._get_task_or_404(task_id, lock=True)
+        await self.check_review(task, current_user)
         if task.status != TaskStatus.UNDER_REVIEW:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -203,7 +249,10 @@ class TaskService(TaskManager):
             )
         task.status = TaskStatus.REVISION_REQUESTED
         await self._record_history(
-            task.id, current_user.id, "revision_requested", f"Потрібні правки: {body.comment}"
+            task.id,
+            current_user.id,
+            "revision_requested",
+            f"Потрібні правки: {body.comment}",
         )
         await self.uow.task_comments.create(
             TaskComment(
@@ -218,7 +267,7 @@ class TaskService(TaskManager):
                 user_id=a.user_id,
                 type="task_revision",
                 title="Задача повернута на доопрацювання",
-                body=f'«{task.title}»' + (f': {body.comment}' if body.comment else ''),
+                body=f"«{task.title}»" + (f": {body.comment}" if body.comment else ""),
                 entity_type="task",
                 entity_id=task.id,
             )
@@ -226,7 +275,8 @@ class TaskService(TaskManager):
         return await self.uow.tasks.get_by_id(task.id)
 
     async def approve_task(self, task_id: UUID, current_user: User) -> Task:
-        task = await self._get_task_or_404(task_id)
+        task = await self._get_task_or_404(task_id, lock=True)
+        await self.check_review(task, current_user)
         if task.status not in (TaskStatus.UNDER_REVIEW, TaskStatus.REVISION_REQUESTED):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -243,7 +293,7 @@ class TaskService(TaskManager):
                 user_id=a.user_id,
                 type="task_approved",
                 title="Задача схвалена та завершена",
-                body=f'«{task.title}»',
+                body=f"«{task.title}»",
                 entity_type="task",
                 entity_id=task.id,
             )
@@ -251,16 +301,19 @@ class TaskService(TaskManager):
         return await self.uow.tasks.get_by_id(task.id)
 
     async def delete_task(self, task_id: UUID, current_user: User) -> None:
-        task = await self._get_task_or_404(task_id)
+        task = await self._get_task_or_404(task_id, lock=True)
+        await self.check_review(task, current_user)
         self._ensure_not_completed(task)
-        await self._record_history(task.id, current_user.id, "deleted", "Задачу видалено")
+        await self._record_history(
+            task.id, current_user.id, "deleted", "Задачу видалено"
+        )
         await self.uow.session.delete(task)
         await self.uow.commit()
 
     # --- Psychologist endpoints ---
 
     async def start_task(self, task_id: UUID, current_user: User) -> Task:
-        task = await self._get_task_or_404(task_id)
+        task = await self._get_task_or_404(task_id, lock=True)
         self._ensure_is_assignee(task, current_user)
         if task.status not in (
             TaskStatus.ASSIGNED,
@@ -283,7 +336,7 @@ class TaskService(TaskManager):
         return await self.uow.tasks.get_by_id(task.id)
 
     async def submit_for_review(self, task_id: UUID, current_user: User) -> Task:
-        task = await self._get_task_or_404(task_id)
+        task = await self._get_task_or_404(task_id, lock=True)
         self._ensure_is_assignee(task, current_user)
         if task.status != TaskStatus.IN_PROGRESS:
             raise HTTPException(
@@ -306,31 +359,58 @@ class TaskService(TaskManager):
         filter_data.pop("page_size", None)
         filter_data.pop("page", None)
 
+        filter_data.pop("include_subtasks", None)
         filters = build_filters(Task, filter_data)
+        if not params.include_subtasks:
+            filters.append(Task.parent_task_id.is_(None))
+        covered = await subordinate_ids(self.uow.session, current_user, kyiv_day())
 
         if current_user.role == UserRole.psychologist:
-            tasks = await self.uow.tasks.get_all_for_assignee(
-                user_id=current_user.id,
-                limit=params.page_size,
-                offset=params.offset,
-                extra_filters=filters,
-            )
-            total = await self.uow.tasks.count_for_assignee(
-                user_id=current_user.id, extra_filters=filters
-            )
-        else:
-            tasks = await self.uow.tasks.get_all(
-                limit=params.page_size, offset=params.offset, filters=filters
-            )
-            total = await self.uow.tasks.get_total_count(filters)
+            allowed = [
+                Task.assignees.any(TaskAssignee.user_id == current_user.id),
+                Task.created_by_id == current_user.id,
+            ]
+            if covered is not None and covered:
+                allowed.append(
+                    and_(
+                        Task.assignees.any(
+                            TaskAssignee.user_id.in_(covered - {current_user.id})
+                        ),
+                        ~Task.assignees.any(TaskAssignee.user_id.not_in(covered)),
+                    )
+                )
+            if covered is not None:
+                filters.append(or_(*allowed))
+        tasks = await self.uow.tasks.get_all(
+            limit=params.page_size, offset=params.offset, filters=filters
+        )
+        total = await self.uow.tasks.get_total_count(filters)
 
+        linked = set()
+        if current_user.role == UserRole.admin and covered is not None and tasks:
+            linked = set(
+                await self.uow.session.scalars(
+                    select(Event.task_id)
+                    .where(Event.task_id.in_([task.id for task in tasks]))
+                    .distinct()
+                )
+            )
+        for task in tasks:
+            task.can_review = self._reviews_team(
+                covered, {a.user_id for a in task.assignees}, current_user.id
+            ) or (current_user.role == UserRole.admin and task.id not in linked)
         return TasksPaginationResponse(
             total=total, items=tasks, page=params.page, page_size=params.page_size
         )
 
     async def get_task(self, task_id: UUID, current_user: User) -> Task:
         task = await self._get_task_or_404(task_id)
-        self._ensure_has_access(task, current_user)
+        await self._ensure_has_access(task, current_user)
+        task.can_review = await self.has_review_right(task, current_user)
+        if task.subtasks:
+            covered = await subordinate_ids(self.uow.session, current_user, kyiv_day())
+            for child in task.subtasks:
+                child.can_open = self._can_read(child, current_user, covered)
         return task
 
     # --- Private helpers ---
@@ -361,11 +441,11 @@ class TaskService(TaskManager):
 
     async def _add_assignees(
         self, task: Task, user_ids: list[UUID], current_user: User
-    ) -> None:
+    ) -> list[UUID]:
         existing_ids = {a.user_id for a in task.assignees}
-        new_ids = [uid for uid in user_ids if uid not in existing_ids]
+        new_ids = [uid for uid in dict.fromkeys(user_ids) if uid not in existing_ids]
         if not new_ids:
-            return
+            return []
 
         new_assignees = await self._build_assignees(new_ids)
         for assignee in new_assignees:
@@ -373,9 +453,12 @@ class TaskService(TaskManager):
             task.assignees.append(assignee)
 
         await self._record_history(
-            task.id, current_user.id, "assigned",
+            task.id,
+            current_user.id,
+            "assigned",
             f"Призначено виконавців: {await self._format_user_ids(new_ids)}",
         )
+        return new_ids
 
     def _ensure_not_completed(self, task: Task) -> None:
         if task.status == TaskStatus.COMPLETED:

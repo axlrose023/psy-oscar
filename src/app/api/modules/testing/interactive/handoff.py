@@ -28,7 +28,7 @@ from app.api.modules.testing.interactive.schema import (
     SaveAnswer,
     StartAttempt,
 )
-from app.api.modules.testing.interactive.service import QuestionnaireService
+from app.api.modules.testing.interactive.service import QuestionnaireService, visibility
 from app.api.modules.testing.workflow.models import AssessmentItem
 from app.api.modules.testing.workflow.schema import AdvanceAssessment
 from app.api.modules.testing.workflow.service import WorkflowService
@@ -154,6 +154,10 @@ async def current(request: Request, service: FromDishka[QuestionnaireService]):
     data = await service.serialize(
         await service.get(handoff.attempt_id, person), person, True
     )
+    if data.get("content") is not None:
+        data["content"] = {**data["content"], "requires_consent": True}
+        if data["status"] == "assigned":
+            data["content"]["questions"] = []
     data.pop("respondent_name", None)
     data.pop("assigned_by_name", None)
     data.pop("respondent_id", None)
@@ -176,7 +180,9 @@ async def start(
 ):
     handoff, person = await session_context(request, service)
     check_step(handoff, body)
-    await service.start(handoff.attempt_id, person, body)
+    if body is not None and body.attempt_id is None:
+        raise HTTPException(400, "Підтвердьте участь саме в поточній методиці")
+    await service.start(handoff.attempt_id, person, body, supervised=True)
     return await current(request, service)
 
 
@@ -186,7 +192,7 @@ async def decline(
 ):
     handoff, person = await session_context(request, service)
     check_step(handoff, body)
-    await service.decline(handoff.attempt_id, body, person)
+    await service.decline(handoff.attempt_id, body, person, supervised=True)
     return await current(request, service)
 
 
@@ -315,4 +321,28 @@ async def return_to_psychologist(
     tokens = jwt_service.create_token_pair(owner)
     await service.db.commit()
     response.delete_cookie(COOKIE, path=COOKIE_PATH, httponly=True, samesite="strict")
-    return {**tokens.model_dump(), "attempt_id": a.id}
+    allowed = await service.db.scalar(
+        select(QuestionnaireAttempt.id).where(
+            QuestionnaireAttempt.id == a.id, visibility(owner)
+        )
+    )
+    assessment_id = None
+    if allowed:
+        member = await service.db.scalar(
+            select(AssessmentItem.assessment_id).where(
+                AssessmentItem.attempt_id == allowed
+            )
+        )
+        if member:
+            try:
+                await WorkflowService(service).get(member, owner)
+            except HTTPException as error:
+                if error.status_code != 404:
+                    raise
+            else:
+                assessment_id = member
+    return {
+        **tokens.model_dump(),
+        "attempt_id": allowed,
+        "assessment_id": assessment_id,
+    }

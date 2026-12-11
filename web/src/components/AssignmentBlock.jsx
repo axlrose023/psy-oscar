@@ -1,13 +1,13 @@
-import { useState, useEffect, useCallback } from "react";
-import { assignments as assignmentsApi, users } from "../api/index.js";
+import { Temporal } from "temporal-polyfill";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { assignments as assignmentsApi } from "../api/index.js";
 import { ASSIGNMENT_SCOPES } from "../data.js";
 import { fmtDate, shortName } from "../lib/people.js";
+import { kyivDateTime } from "../lib/dates.js";
 import DateField from "./DateField.jsx";
 
 function todayIso() {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 10);
+  return kyivDateTime(new Date().toISOString()).slice(0, 10);
 }
 
 function scopeLabels(scopes) {
@@ -22,13 +22,15 @@ function scopeLabels(scopes) {
  * із зазначенням строку та напрямів заходів. Психолог лише переглядає.
  */
 export default function AssignmentBlock({ respondentId, currentUser }) {
-  const isHead = currentUser?.role === "admin";
-
   const [list, setList] = useState(null);
   const [psychologists, setPsychologists] = useState([]);
   const [error, setError] = useState(null);
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [ending, setEnding] = useState(null);
+  const [endBasis, setEndBasis] = useState("");
+  const [notice, setNotice] = useState("");
+  const launch = useRef(null);
 
   const [psychologistId, setPsychologistId] = useState("");
   const [startDate, setStartDate] = useState(todayIso());
@@ -36,33 +38,85 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
   const [scopes, setScopes] = useState(["ppv"]);
   const [reason, setReason] = useState("");
 
-  const load = useCallback(() => {
-    assignmentsApi
-      .list({ respondent_id: respondentId })
-      .then((res) => setList(res || []))
-      .catch((err) => setError(err.message));
-  }, [respondentId]);
-
+  const pendingRequest = useRef(null);
+  const [refresh, setRefresh] = useState(0);
+  const load = useCallback(() => setRefresh((n) => n + 1), []);
   useEffect(() => {
-    const t = window.setTimeout(load, 0);
-    return () => window.clearTimeout(t);
-  }, [load]);
-
-  useEffect(() => {
-    if (!isHead) return;
-    users
-      .list({ role: "psychologist", page_size: 100 })
-      .then((res) => setPsychologists(res.items || []))
-      .catch(() => setPsychologists([]));
-  }, [isHead]);
-
-  const active = (list || []).find((a) => a.is_active);
-  const history = (list || []).filter((a) => !a.is_active);
+    let live = true;
+    Promise.allSettled([
+      assignmentsApi.list({ respondent_id: respondentId }),
+      assignmentsApi.options(respondentId),
+    ]).then(([records, options]) => {
+      if (!live) return;
+      setList(records.status === "fulfilled" ? records.value : null);
+      setPsychologists(options.status === "fulfilled" ? options.value : []);
+      if (records.status === "rejected") setError(records.reason.message);
+    });
+    return () => { live = false; };
+  }, [respondentId, currentUser?.id, refresh]);
+  const isHead = psychologists.length > 0;
+  const today = todayIso();
+  const active = (list || []).filter(a => a.is_active && a.start_date <= today && (!a.end_date || today <= a.end_date));
+  const future = (list || []).filter(a => a.is_active && a.start_date > today);
+  const history = (list || []).filter(a => !a.is_active || (a.end_date && a.end_date < today));
 
   function toggleScope(value) {
     setScopes((prev) =>
       prev.includes(value) ? prev.filter((s) => s !== value) : [...prev, value],
     );
+  }
+
+  const affected = (list || []).filter(a =>
+    a.is_active && (!a.end_date || a.end_date >= startDate) &&
+    (!endDate || a.start_date <= endDate) && a.scopes.some(s => scopes.includes(s))
+  );
+
+  const selectedPsychologist = psychologists.find(person => person.id === psychologistId);
+
+  function startEditing() {
+    setStartDate(active.length ? Temporal.PlainDate.from(today).add({ days: 1 }).toString() : today);
+    setEndDate("");
+    setPsychologistId("");
+    setScopes(["ppv"]);
+    setReason("");
+    setError(null);
+    setNotice("");
+    setEnding(null);
+    setOpen(true);
+  }
+
+  function closeForm() {
+    setOpen(false);
+    setEnding(null);
+    setError(null);
+    requestAnimationFrame(() => launch.current?.focus());
+  }
+
+  function saved(message) {
+    closeForm();
+    setNotice(message);
+    load();
+    window.__dossierReload?.();
+  }
+
+  async function endPeriod() {
+    if (!endBasis.trim()) {
+      setError("Вкажіть підставу");
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      await assignmentsApi.update(ending.id, {
+        is_active: false, reason: endBasis.trim(), expected_revision: ending.revision,
+      });
+      saved(ending.start_date > today ? "Заплановане закріплення скасовано" : "Закріплення завершено");
+    } catch (err) {
+      setError(err.message);
+      load();
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function save() {
@@ -74,31 +128,43 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
       setError("Оберіть хоча б один напрям");
       return;
     }
+    if (!startDate || (endDate && endDate < startDate)) {
+      setError("Перевірте дати закріплення");
+      return;
+    }
+    if (affected.length && !reason.trim()) {
+      setError("Вкажіть підставу зміни");
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await assignmentsApi.create({
+      const expected = Object.fromEntries(affected.map(a => [a.id, a.revision]));
+      const payload = {
+        expected,
         respondent_id: respondentId,
         psychologist_id: psychologistId,
         start_date: startDate,
         end_date: endDate || null,
         scopes,
         reason: reason.trim() || null,
-      });
-      setOpen(false);
-      setReason("");
-      setPsychologistId("");
-      load();
-      window.__dossierReload?.();
+      };
+      const signature = JSON.stringify(payload);
+      if (pendingRequest.current?.signature !== signature)
+        pendingRequest.current = { signature, id: crypto.randomUUID() };
+      await assignmentsApi.create({ ...payload, request_id: pendingRequest.current.id });
+      pendingRequest.current = null;
+      saved("Закріплення збережено");
     } catch (err) {
       setError(err.message);
+      load();
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <div className="ef-block">
+    <div className="ef-block assignment-block">
       <div
         className="ef-block-label"
         style={{
@@ -108,47 +174,49 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
         }}
       >
         <span>Закріплений психолог</span>
-        {isHead && !open && (
-          <button className="text-btn" onClick={() => setOpen(true)}>
-            {active ? "Змінити закріплення" : "＋ Закріпити"}
+        {isHead && !open && !ending && (
+          <button className="text-btn" ref={launch} onClick={startEditing}>
+            {active.length ? "Змінити закріплення" : "＋ Закріпити"}
           </button>
         )}
       </div>
 
-      {error && <div className="ef-error">{error}</div>}
-      {list === null && <div className="hint">Завантаження…</div>}
+      {notice && <div role="status" className="hint">{notice}</div>}
+      {error && !open && !ending && <div role="alert" className="ef-error">{error}</div>}
+      {list === null && !error && <div className="hint">Завантаження…</div>}
 
-      {list !== null && !active && !open && (
+      {list !== null && !active.length && !open && (
         <div className="hint">
-          Психолога не закріплено.{" "}
-          {isHead
-            ? "Закріплення визначає керівництво підрозділу."
-            : "Закріплення визначає керівництво підрозділу психологічного забезпечення."}
+          Немає доступних чинних закріплень.
         </div>
       )}
 
-      {active && (
-        <div style={{ fontSize: 13, lineHeight: 1.6 }}>
-          <b>{shortName(active.psychologist)}</b>
-          {" · "}
-          <span style={{ color: "var(--text-faint)" }}>
-            з {fmtDate(active.start_date)}
-            {active.end_date
-              ? ` по ${fmtDate(active.end_date)}`
-              : ", безстроково"}
-          </span>
-          <div style={{ color: "var(--text-faint)" }}>
-            Напрями: {scopeLabels(active.scopes)}
-            {active.assigned_by && (
-              <> · відмітку зробив {shortName(active.assigned_by)}</>
-            )}
+      {[...active, ...future].map((entry) => (
+        <div className="assignment-period" key={entry.id}>
+          <div className="assignment-period-heading">
+            <strong>{shortName(entry.psychologist)}</strong>
+            <span>{entry.start_date > today ? "Заплановано" : "Чинне"}</span>
           </div>
-          {active.reason && (
-            <div style={{ color: "var(--text-faint)" }}>{active.reason}</div>
-          )}
+          <div>{scopeLabels(entry.scopes)} · з {fmtDate(entry.start_date)}{entry.end_date ? ` до ${fmtDate(entry.end_date)}` : ", безстроково"}</div>
+          {entry.assigned_by && <small>Закріплення оформив(-ла) {shortName(entry.assigned_by)}</small>}
+          {entry.reason && <div>{entry.reason}</div>}
+          {isHead && !open && !ending && <button className="text-btn period-action" onClick={() => {
+            setEnding(entry); setEndBasis(""); setNotice(""); setError(null);
+          }}>{entry.start_date > today ? "Скасувати заплановане" : "Завершити закріплення"}</button>}
         </div>
-      )}
-
+      ))}
+      {ending && <div className="assignment-actions">
+        <strong>{ending.start_date > today ? "Скасувати майбутнє закріплення" : "Завершити чинне закріплення"}</strong>
+        <span>{shortName(ending.psychologist)} · {scopeLabels(ending.scopes)}</span>
+        <label className="field"><span className="field-label">Підстава</span>
+          <textarea className="textarea" rows={2} maxLength={1000} value={endBasis} onChange={e => setEndBasis(e.target.value)} />
+        </label>
+        {error && <div role="alert" className="ef-error">{error}</div>}
+        <div className="assignment-buttons">
+          <button type="button" className="btn ghost small" onClick={closeForm} disabled={saving}>Назад</button>
+          <button type="button" className="btn primary small" onClick={endPeriod} disabled={saving}>Підтвердити</button>
+        </div>
+      </div>}
       {history.length > 0 && (
         <details style={{ marginTop: 8 }}>
           <summary
@@ -180,7 +248,7 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
                   paddingLeft: 10,
                 }}
               >
-                {shortName(a.psychologist)} · з {fmtDate(a.start_date)}
+                {a.is_active ? "Завершено" : "Припинено"} · {shortName(a.psychologist)} · з {fmtDate(a.start_date)}
                 {a.end_date ? ` по ${fmtDate(a.end_date)}` : ""} ·{" "}
                 {scopeLabels(a.scopes)}
                 {a.reason && <div>{a.reason}</div>}
@@ -269,24 +337,25 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
           </div>
 
           <label className="field">
-            <span className="field-label">Підстава / причина зміни</span>
+            <span className="field-label">Підстава зміни</span>
             <textarea
               className="textarea"
               rows={2}
               maxLength={1000}
-              placeholder="Напр.: заміна за зверненням військовослужбовця…"
               value={reason}
               onChange={(e) => setReason(e.target.value)}
             />
           </label>
 
-          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+          {affected.length > 0 && startDate && <div className="assignment-preview" aria-live="polite">
+            <strong>Зміни з {fmtDate(startDate)}</strong>
+            {affected.map(a => <span key={a.id}>{scopeLabels(a.scopes.filter(s => scopes.includes(s)))} · {shortName(a.psychologist)} → {selectedPsychologist ? shortName(selectedPsychologist) : "оберіть психолога"}</span>)}
+          </div>}
+          {error && <div role="alert" className="ef-error">{error}</div>}
+          <div className="assignment-buttons">
             <button
               className="btn ghost small"
-              onClick={() => {
-                setOpen(false);
-                setError(null);
-              }}
+              onClick={closeForm}
               disabled={saving}
             >
               Скасувати
@@ -296,7 +365,7 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
               onClick={save}
               disabled={saving}
             >
-              {saving ? "…" : "Закріпити"}
+              {saving ? "Збереження…" : "Зберегти закріплення"}
             </button>
           </div>
         </div>

@@ -1,3 +1,4 @@
+import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi, events as eventsApi } from "../api/index.js";
@@ -14,7 +15,9 @@ function todayIso() {
   return d.toISOString().slice(0, 10);
 }
 
-export default function InterviewProtocolForm({
+function InterviewProtocolFormFields({
+  changeRespondent,
+  focusRespondent,
   interviewId,
   initialRespondentId,
   initialEventId,
@@ -138,15 +141,10 @@ export default function InterviewProtocolForm({
       conclusion: conclusion.trim() || null,
     };
     try {
-      if (isNew) {
-        await testingApi.createInterview({
-          respondent_id: respondentId,
-          ...shared,
-        });
-      } else {
-        await testingApi.updateInterview(interviewId, shared);
-      }
-      onSaved?.();
+      const saved = isNew
+        ? await testingApi.createInterview({ respondent_id: respondentId, ...shared })
+        : await testingApi.updateInterview(interviewId, shared);
+      onSaved?.({ tab: "interviews", id: saved?.id });
       onClose();
     } catch (err) {
       setError(err.message);
@@ -181,7 +179,7 @@ export default function InterviewProtocolForm({
                 : "Психодіагностична бесіда"}
             </span>
             {!isNew && (
-              <span className="ef-head-id">{interviewId?.slice(0, 8)}</span>
+              <span className="ef-head-id">{interviewId?.slice(-8)}</span>
             )}
           </div>
           <div className="ef-head-right">
@@ -229,6 +227,10 @@ export default function InterviewProtocolForm({
                 <RespondentPicker
                   value={respondentId}
                   onChange={setRespondentId}
+                  focusOnMount={focusRespondent}
+                  onClear={() => changeRespondent(
+                    eventId || questions || observations || conclusion || activityType !== "ppv" || interviewDate !== todayIso()
+                  )}
                   disabled={!isNew}
                 />
               </div>
@@ -390,4 +392,8 @@ export default function InterviewProtocolForm({
       )}
     </>
   );
+}
+
+export default function InterviewProtocolForm(props) {
+  return <RespondentDocumentDraft form={InterviewProtocolFormFields} {...props} />;
 }

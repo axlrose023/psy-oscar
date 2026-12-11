@@ -13,6 +13,7 @@ import {
 } from "../src/lib/respondent-report.js";
 import { users, testing, questionnaires } from "../src/api/index.js";
 vi.mock("../src/api/index.js", () => ({
+  reporting: { personOptions: async () => ({ can_view_summary: true }) },
   users: { get: vi.fn() },
   testing: { listResults: vi.fn() },
   questionnaires: { detail: vi.fn() },
@@ -148,7 +149,9 @@ it("closes navigation disclosures on Escape or when focus leaves", async () => {
     await user.tab();
     const item = screen.getByRole(role, { name: first });
     expect(document.activeElement).toBe(item);
-    const popover = document.getElementById(trigger.getAttribute("aria-controls"));
+    const popover = document.getElementById(
+      trigger.getAttribute("aria-controls"),
+    );
     expect(popover?.contains(item)).toBe(true);
     await user.keyboard("{Escape}");
     expect(document.activeElement).toBe(trigger);
@@ -233,19 +236,16 @@ it("waits for all automatic results before enabling print and passes a return li
   const user = userEvent.setup();
   mount(<RespondentReportPage />, "/respondents/p/report");
   await waitFor(() => expect(questionnaires.detail).toHaveBeenCalledWith("a2"));
-  expect(screen.getByRole("button", { name: "Друк / PDF" }).disabled).toBe(
-    true,
-  );
+  await user.click(screen.getByRole("button", { name: "Підготувати до друку" }));
+  const print = screen.getByRole("button", { name: "Друк / PDF" });
+  expect(print.disabled).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Вибрати всі" }));
+  expect(print.disabled).toBe(true);
   resolve(detail);
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Друк / PDF" }).disabled).toBe(
-      false,
-    ),
-  );
-  expect(screen.getByText("Архівна ручна методика")).toBeTruthy();
-  expect(screen.getByText("Електронна методика")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Друк / PDF" }));
-  expect(window.print).toHaveBeenCalledOnce();
+  await waitFor(() => expect(print.disabled).toBe(false));
+  expect(document.querySelectorAll(".respondent-report-record")).toHaveLength(2);
+  await user.click(print);
+  await waitFor(() => expect(window.print).toHaveBeenCalledOnce());
 });
 it("shows a failed result load without offering a partial PDF", async () => {
   questionnaires.detail.mockRejectedValue(
@@ -253,8 +253,37 @@ it("shows a failed result load without offering a partial PDF", async () => {
   );
   mount(<RespondentReportPage />, "/respondents/p/report");
   await screen.findByRole("alert");
-  expect(screen.getByRole("button", { name: "Друк / PDF" }).disabled).toBe(
-    true,
-  );
-  expect(screen.queryByText("Архівна ручна методика")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Друк / PDF" })).toBeNull();
+  expect(document.querySelectorAll(".respondent-report-record")).toHaveLength(0);
+});
+
+it("keeps checked records on the return route and removes selections outside the new direction", async () => {
+  const user = userEvent.setup();
+  const router = mount(<RespondentReportPage />, "/respondents/p/report");
+  await screen.findByText("Архівна ручна методика");
+  await user.click(screen.getByRole("button", { name: "Підготувати до друку" }));
+  expect(screen.getAllByRole("checkbox").every((el) => !el.checked)).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Вибрати всі" }));
+  await user.selectOptions(screen.getByLabelText("Напрям роботи"), "adaptation");
+  await waitFor(() => expect(screen.getAllByRole("checkbox")).toHaveLength(1));
+  expect(router.state.location.state.reportPrint.picked).toEqual(["r2"]);
+  const source = await screen.findByRole("link", { name: "Відкрити результат" });
+  await user.click(source);
+  expect(router.state.location.state.returnState.reportPrint.picked).toEqual(["r2"]);
+  expect(router.state.location.state.fromReport).toBe(true);
+});
+
+it("requires a fresh preview if a selected source changes just before printing", async () => {
+  const user = userEvent.setup();
+  mount(<RespondentReportPage />, "/respondents/p/report");
+  await screen.findByText("Архівна ручна методика");
+  await user.click(screen.getByRole("button", { name: "Підготувати до друку" }));
+  await user.click(screen.getByRole("checkbox", { name: /Архівна ручна методика/ }));
+  const print = screen.getByRole("button", { name: "Друк / PDF" });
+  await waitFor(() => expect(print.disabled).toBe(false));
+  testing.listResults.mockResolvedValue({ items: [{ ...manual, notes: "Уточнено" }, electronic], total: 2 });
+  await user.click(print);
+  await screen.findByText(/Перевірте оновлений склад/);
+  expect(window.print).not.toHaveBeenCalled();
+  await screen.findByText("Уточнено");
 });

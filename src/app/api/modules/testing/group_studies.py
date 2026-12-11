@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
+from app.api.common.dates import kyiv_day
 from app.api.modules.auth.services.auth import AuthenticatePsychologist
 from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.manager import EventManager
@@ -90,9 +91,12 @@ class Protocol(BaseModel):
                     "Для порівняння вкажіть дату й кількість бланків попереднього дослідження"
                 )
             labels.add(key)
+        if self.finalize and self.ends > kyiv_day():
+            raise ValueError(
+                "Дослідження можна завершити в останній день його періоду або пізніше"
+            )
         if self.finalize and (
-            self.ends > datetime.date.today()
-            or self.listed is None
+            self.listed is None
             or not all(
                 (self.conclusion, self.approved_by, self.recipient, self.registration)
             )
@@ -159,7 +163,7 @@ async def save_protocol(
     uow: FromDishka[UnitOfWork],
     user: User = Depends(AuthenticatePsychologist()),
 ):
-    event = await event_context(event_id, uow, user)
+    event = await event_context(event_id, uow, user, lock=True)
     if event.is_archived or event.status == EventStatus.CANCELLED:
         raise HTTPException(409, "Захід закрито для редагування")
     db = uow.session

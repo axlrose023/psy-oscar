@@ -527,3 +527,21 @@ it("resets only the preview drawer when paging and keeps instructions available"
   expect(container.querySelector("details").open).toBe(true);
   expect(workflow.assign).not.toHaveBeenCalled();
 });
+
+it("lets the psychologist confirm an unchanged journal for a rescheduled date", async () => {
+  const record = {
+    event_id: "rescheduled", date: "2026-12-11", event_status: "postponed",
+    can_write: true, needs_update: true, recorded: true, revision: 1,
+    plan_id: null, unit: "Група", topic: "Тема", method: "Вправи", location: "Клас",
+    leader_name: "Психолог", planned_units: 1, actual_units: null, unit_minutes: 45, attendance: [],
+  };
+  training.detail.mockResolvedValue(record);
+  training.plans.mockResolvedValue([]);
+  training.save.mockResolvedValue({ ...record, needs_update: false, revision: 2 });
+  const saved = vi.fn();
+  page(<TrainingSessionForm eventId="rescheduled" onClose={vi.fn()} onSaved={saved} />);
+  const submit = await screen.findByRole("button", { name: "Зберегти облік" });
+  await userEvent.click(submit);
+  await waitFor(() => expect(saved).toHaveBeenCalledOnce());
+  expect(submit.disabled).toBe(true);
+});

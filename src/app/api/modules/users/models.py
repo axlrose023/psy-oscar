@@ -12,6 +12,8 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
+    func,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -67,6 +69,10 @@ class User(Base, UUID7IDMixin, DateTimeMixin):
     email: Mapped[str | None] = mapped_column(String(50), nullable=True)
     department: Mapped[str | None] = mapped_column(String(160))
     department_key: Mapped[str | None] = mapped_column(String(480), index=True)
+    family_relation: Mapped[str | None] = mapped_column(String(200))
+    category_revision: Mapped[int] = mapped_column(
+        Integer, default=0, server_default="0"
+    )
     personnel_category: Mapped[PersonnelCategory | None] = mapped_column(
         Enum(
             PersonnelCategory,
@@ -119,6 +125,28 @@ class StaffAccessEvent(Base, UUID7IDMixin):
     action: Mapped[str] = mapped_column(String(30))
     occurred_at: Mapped[datetime.datetime] = mapped_column(DateTime(timezone=True))
     inactivity_days: Mapped[int | None] = mapped_column(Integer)
+
+
+class PersonnelCategoryFact(Base):
+    __tablename__ = "personnel_category_facts"
+    __table_args__ = (UniqueConstraint("person_id", "revision"),)
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    author_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    revision: Mapped[int]
+    previous: Mapped[str | None] = mapped_column(String(24))
+    category: Mapped[str | None] = mapped_column(String(24))
+    effective: Mapped[datetime.date]
+    basis: Mapped[str] = mapped_column(String(300))
+    relation: Mapped[str | None] = mapped_column(String(200))
+    first_contract: Mapped[bool]
+    recorded_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
 
 
 class UserFamilyMember(Base, UUID7IDMixin, DateTimeMixin):
@@ -202,6 +230,13 @@ class RespondentAssignment(Base, UUID7IDMixin, DateTimeMixin):
     """
 
     __tablename__ = "respondent_assignments"
+    revision: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"))
+    request_id: Mapped[uuid.UUID | None] = mapped_column(unique=True)
+    request_payload: Mapped[dict | None] = mapped_column(JSON)
+
+    source_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("respondent_assignments.id", ondelete="RESTRICT")
+    )
 
     respondent_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False
@@ -230,4 +265,91 @@ class RespondentAssignment(Base, UUID7IDMixin, DateTimeMixin):
     )
     assigned_by: Mapped["User | None"] = relationship(
         "User", foreign_keys=[assigned_by_id], lazy="joined"
+    )
+
+
+class PsychologyUnit(Base, UUID7IDMixin):
+    __tablename__ = "psychology_units"
+    name: Mapped[str] = mapped_column(String(160))
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("psychology_units.id", ondelete="RESTRICT")
+    )
+
+
+class StaffPosting(Base, UUID7IDMixin):
+    __tablename__ = "staff_postings"
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    unit_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("psychology_units.id", ondelete="RESTRICT")
+    )
+    authority: Mapped[str] = mapped_column(String(16))
+    start_date: Mapped[datetime.date]
+    end_date: Mapped[datetime.date | None]
+    basis: Mapped[str] = mapped_column(String(1000))
+
+
+class AssignmentChange(Base, UUID7IDMixin):
+    __tablename__ = "assignment_changes"
+    assignment_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("respondent_assignments.id", ondelete="RESTRICT")
+    )
+    actor_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP")
+    )
+    action: Mapped[str] = mapped_column(String(24))
+    previous: Mapped[dict | None] = mapped_column(JSON)
+    current: Mapped[dict] = mapped_column(JSON)
+    basis: Mapped[str | None] = mapped_column(String(1000))
+
+
+class ProfessionalMandate(Base, UUID7IDMixin):
+    __tablename__ = "professional_mandates"
+    plan_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("care_plans.id", ondelete="RESTRICT")
+    )
+    period_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("adaptation_periods.id", ondelete="RESTRICT")
+    )
+    recipient_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    issuer_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    basis: Mapped[str] = mapped_column(String(1000))
+    start_date: Mapped[datetime.date]
+    end_date: Mapped[datetime.date]
+    request_id: Mapped[uuid.UUID] = mapped_column(unique=True)
+    expected_revision: Mapped[int]
+    applied_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    revoked_at: Mapped[datetime.datetime | None] = mapped_column(
+        DateTime(timezone=True)
+    )
+    review_reason: Mapped[str | None] = mapped_column(String(250))
+
+
+class CardDeletionRecord(Base, UUID7IDMixin):
+    __tablename__ = "card_deletion_records"
+    person_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    actor_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT")
+    )
+    collection: Mapped[str] = mapped_column(String(30))
+    entry_id: Mapped[uuid.UUID]
+    number: Mapped[str] = mapped_column(String(100))
+    signed_on: Mapped[datetime.date]
+    commission: Mapped[str] = mapped_column(Text)
+    mime: Mapped[str] = mapped_column(String(30))
+    scan: Mapped[bytes] = mapped_column(deferred=True)
+    recorded_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP")
     )

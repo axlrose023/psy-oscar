@@ -20,6 +20,12 @@ function payload(d) {
     unit_minutes: number(d.unit_minutes),
     planned_units: number(d.planned_units),
     actual_units: number(d.actual_units),
+    ...(d.session_kind !== undefined && {
+      session_kind: d.session_kind || null,
+    }),
+    ...(d.civilian_count !== undefined && {
+      civilian_count: number(d.civilian_count),
+    }),
     attendance: d.attendance.map((p) => ({
       respondent_id: p.respondent_id,
       status: p.status,
@@ -31,6 +37,7 @@ function payload(d) {
 export default function TrainingSessionForm({
   eventId,
   onClose,
+  closeLabel = "Закрити",
   onSaved,
   onOpenEvent,
 }) {
@@ -39,7 +46,8 @@ export default function TrainingSessionForm({
     [plans, setPlans] = useState([]),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [discard, setDiscard] = useState(false),
+    [discard, setDiscard] = useState(null),
+    [conflict, setConflict] = useState(false),
     [saved, setSaved] = useState(false),
     [leaving, setLeaving] = useState(false),
     [retry, setRetry] = useState(0);
@@ -55,12 +63,15 @@ export default function TrainingSessionForm({
           setData(d);
           setInitial(JSON.stringify(payload(d)));
           setPlans(p);
+          setConflict(false);
+          setSaved(false);
           setError("");
         }
       })
       .catch((e) => {
         if (active) setError(e.message);
-      });
+      })
+      .finally(() => { if (active) setBusy(false); });
     return () => {
       active = false;
     };
@@ -68,6 +79,9 @@ export default function TrainingSessionForm({
   useEffect(() => {
     if (leaving) onClose();
   }, [leaving, onClose]);
+  const readOnly = data?.can_write === false || data?.event_status === "cancelled";
+  const locked = busy || readOnly;
+  const previousPlan = !!data?.plan_id && !plans.some(plan => plan.id === data.plan_id);
   const change = (key, value) => setData((d) => ({ ...d, [key]: value }));
   const updatePerson = (id, patch) =>
     setData((d) => ({
@@ -76,10 +90,14 @@ export default function TrainingSessionForm({
         p.respondent_id === id ? { ...p, ...patch } : p,
       ),
     }));
-  const close = () => (dirty ? setDiscard(true) : onClose());
+  const close = () => (dirty ? setDiscard("close") : onClose());
+  function reload() {
+    setRetry(n => n + 1);
+    setBusy(true);
+  }
   async function save(e) {
     e.preventDefault();
-    if (busy) return;
+    if (locked || previousPlan) return;
     setBusy(true);
     setError("");
     try {
@@ -89,6 +107,7 @@ export default function TrainingSessionForm({
       setSaved(true);
       onSaved();
     } catch (e) {
+      setConflict(e.status === 409 && /змінено|[Оо]новіть/.test(e.message));
       setError(e.message);
     } finally {
       setBusy(false);
@@ -101,6 +120,7 @@ export default function TrainingSessionForm({
         {error && (
           <p role="alert" className="ef-error">
             {error}{" "}
+            {conflict && <button type="button" className="text-btn" disabled={busy} onClick={() => dirty ? setDiscard("reload") : reload()}>Завантажити чинний облік</button>}
             {!data && (
               <button
                 type="button"
@@ -128,13 +148,13 @@ export default function TrainingSessionForm({
                 disabled={dirty || busy}
                 onClick={() => onOpenEvent(eventId)}
               >
-                Відкрити захід →
+                {data.recorded && !readOnly && data.event_status !== "completed" ? "До завершення заняття →" : "Відкрити захід →"}
               </button>
             </div>
+            {readOnly && <p className="qt-notice">Облік доступний для перегляду.</p>}
             {data.plan_review && (
               <p className="qt-notice">
-                Рік, тему або підрозділ заходу змінено. Перевірте прив’язку до
-                річного плану.
+                Перевірте прив’язку до річного плану. Оберіть тему на рік заняття або «Без прив’язки до річного плану».
               </p>
             )}
             {data.needs_update && (
@@ -147,7 +167,7 @@ export default function TrainingSessionForm({
               <span className="field-label">Річний план</span>
               <select
                 className="select"
-                disabled={busy}
+                disabled={locked}
                 aria-label="Річний план"
                 value={data.plan_id || ""}
                 onChange={(e) => {
@@ -165,6 +185,7 @@ export default function TrainingSessionForm({
                   }));
                 }}
               >
+                {previousPlan && <option value={data.plan_id} disabled>Попередній річний план · {data.topic}</option>}
                 <option value="">Без прив’язки до річного плану</option>
                 {plans.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -191,6 +212,7 @@ export default function TrainingSessionForm({
                 Хто проводить заняття
                 <select
                   className="select"
+                  disabled={locked}
                   value={data.leader_id || ""}
                   onChange={(e) => {
                     const leader = data.leaders.find(
@@ -199,7 +221,7 @@ export default function TrainingSessionForm({
                     setData((d) => ({
                       ...d,
                       leader_id: leader?.id || null,
-                      leader_name: leader?.name || d.leader_name,
+                      leader_name: leader?.name || "",
                     }));
                   }}
                 >
@@ -227,15 +249,17 @@ export default function TrainingSessionForm({
                 .filter(([key]) => key !== "leader_name" || !data.leader_id)
                 .map(([key, label, max, wide]) => (
                   <label
-                    className={wide ? "field training-session-field-wide" : "field"}
+                    className={
+                      wide ? "field training-session-field-wide" : "field"
+                    }
                     key={key}
                   >
-                    <span className="field-label">{label}</span>
+                    <span className="field-label">{label}{!(data.plan_id && ["unit", "topic"].includes(key)) && <span className="req" aria-hidden="true"> *</span>}</span>
                     <input
                       className="input"
                       required
                       disabled={
-                        busy ||
+                        locked ||
                         (!!data.plan_id && ["unit", "topic"].includes(key))
                       }
                       maxLength={max}
@@ -247,7 +271,7 @@ export default function TrainingSessionForm({
             </div>
             <div className="training-hours">
               <label className="field">
-                <span className="field-label">План заняття, навч. год</span>
+                <span className="field-label">План заняття, навч. год <span className="req" aria-hidden="true">*</span></span>
                 <input
                   className="input"
                   type="number"
@@ -255,7 +279,7 @@ export default function TrainingSessionForm({
                   max="100000"
                   step="0.01"
                   required
-                  disabled={busy}
+                  disabled={locked}
                   value={data.planned_units ?? ""}
                   onChange={(e) => change("planned_units", e.target.value)}
                 />
@@ -270,7 +294,7 @@ export default function TrainingSessionForm({
                   min="0"
                   max="100000"
                   step="0.01"
-                  disabled={busy}
+                  disabled={locked}
                   value={data.actual_units ?? ""}
                   onChange={(e) => change("actual_units", e.target.value)}
                 />
@@ -286,7 +310,7 @@ export default function TrainingSessionForm({
                   min="1"
                   max="1440"
                   step="1"
-                  disabled={busy || !!data.plan_id}
+                  disabled={locked || !!data.plan_id}
                   value={data.unit_minutes ?? ""}
                   onChange={(e) => change("unit_minutes", e.target.value)}
                 />
@@ -296,7 +320,7 @@ export default function TrainingSessionForm({
                 автоматично з інтервалу в календарі.
               </p>
             </details>
-            {data.event_status !== "completed" && (
+            {!readOnly && data.event_status !== "completed" && (
               <p className="qt-notice">
                 Фактичні години потраплять у звіт після позначення заходу як
                 виконаного.
@@ -305,9 +329,37 @@ export default function TrainingSessionForm({
             <div className="workspace-section-head">
               <h3>Участь і результати</h3>
               <span className="hint">
-                {data.attendance.length} осіб у списку
+                Осіб у списку · {data.attendance.length}
               </span>
             </div>
+            <label className="field">
+              <span className="field-label">Вид підготовки</span>
+              <select
+                className="select"
+                value={data.session_kind || ""}
+                disabled={locked}
+                onChange={(e) => change("session_kind", e.target.value)}
+              >
+                <option value="">Не уточнено</option>
+                <option value="training">Тренінг</option>
+                <option value="lesson">Заняття</option>
+                <option value="other">Інший захід підготовки</option>
+              </select>
+            </label>
+            <label className="field">
+              <span className="field-label">
+                Цивільні учасники поза іменним списком, осіб
+              </span>
+              <input
+                className="input compact-number"
+                type="number"
+                min="0"
+                max="100000"
+                disabled={locked}
+                value={data.civilian_count ?? ""}
+                onChange={(e) => change("civilian_count", e.target.value)}
+              />
+            </label>
             {!data.attendance.length ? (
               <p className="hint">
                 Поіменного списку немає. Додайте учасників у заході, щоб вести
@@ -324,7 +376,7 @@ export default function TrainingSessionForm({
                       <span className="field-label">Участь</span>
                       <select
                         className="select"
-                        disabled={busy}
+                        disabled={locked}
                         aria-label={"Участь — " + p.name}
                         value={p.status}
                         onChange={(e) =>
@@ -351,7 +403,7 @@ export default function TrainingSessionForm({
                         step="0.01"
                         aria-label={"Зараховано годин — " + p.name}
                         value={p.credited_units ?? ""}
-                        disabled={busy || p.status !== "present"}
+                        disabled={locked || p.status !== "present"}
                         onChange={(e) =>
                           updatePerson(p.respondent_id, {
                             credited_units: e.target.value,
@@ -368,7 +420,7 @@ export default function TrainingSessionForm({
                       className="textarea"
                       rows={2}
                       maxLength={1500}
-                      disabled={busy}
+                      disabled={locked}
                       value={p.result || ""}
                       onChange={(e) =>
                         updatePerson(p.respondent_id, {
@@ -392,14 +444,14 @@ export default function TrainingSessionForm({
                 disabled={busy}
                 onClick={close}
               >
-                Закрити
+                {closeLabel}
               </button>
-              <button
+              {!readOnly && <button
                 className="btn primary"
-                disabled={busy || (!dirty && data.recorded)}
+                disabled={busy || previousPlan || (!dirty && data.recorded && !data.needs_update)}
               >
                 {busy ? "Зберігаємо…" : "Зберегти облік"}
-              </button>
+              </button>}
             </div>
           </>
         )}
@@ -410,13 +462,14 @@ export default function TrainingSessionForm({
       )}
       {discard && (
         <ConfirmDialog
-          title="Закрити без збереження?"
+          title={discard === "reload" ? "Завантажити чинний облік?" : "Закрити без збереження?"}
           message="Зміни участі та результатів ще не збережено."
-          confirmText="Закрити"
+          confirmText={discard === "reload" ? "Відкинути зміни й оновити" : "Закрити"}
           onCancel={() => setDiscard(false)}
           onConfirm={() => {
             setDiscard(false);
-            setLeaving(true);
+            if (discard === "reload") reload();
+            else setLeaving(true);
           }}
         />
       )}

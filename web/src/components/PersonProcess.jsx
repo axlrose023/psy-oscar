@@ -1,0 +1,548 @@
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { testing, users } from "../api/index.js";
+import { fmtDate, personLabel } from "../lib/people.js";
+import { adaptationStagePath } from "../lib/clinical-workflow.jsx";
+import { PERSONNEL_CATEGORIES } from "../data.js";
+import { RespondentForm } from "../pages/Respondents.jsx";
+import AssignmentBlock from "./AssignmentBlock.jsx";
+import { AppointmentForm } from "./CareHistory.jsx";
+import DateField from "./DateField.jsx";
+import Icon from "./Icon.jsx";
+
+const sections = {
+  work: "Робота з людиною",
+  history: "Історія",
+  access: "Дані та закріплення",
+};
+const directions = {
+  pss: "Психологічний супровід",
+  ppv: "Професійно-психологічний відбір",
+  ppsp: "Професійно-психологічна підготовка",
+};
+const kinds = {
+  visit: "Прийом",
+  plan: "План допомоги",
+  case: "Справа ППВ",
+  stage: "Етап адаптації",
+  event: "Захід",
+  assessment: "Обстеження",
+  attempt: "Тестування",
+  result: "Результат методики",
+  interview: "Бесіда",
+  certificate: "Довідка ППВ",
+  protocol: "Протокол ППВ",
+};
+const statuses = {
+  interrupted: "Є скасована методика",
+  awaiting_review: "Очікує висновку",
+  unknown: "Дату не визначено",
+  provisional: "Орієнтовний строк",
+  due: "У межах строку",
+  future: "Заплановано",
+  planned: "Заплановано",
+  draft: "Чернетка",
+  completed: "Завершено",
+  overdue: "Прострочено",
+  postponed: "Перенесено",
+  cancelled: "Скасовано",
+  active: "Триває",
+  open: "Відкрито",
+  paused: "Призупинено",
+  closed: "Закрито",
+  refused: "Відмова",
+  declined: "Відмова",
+  assigned: "Призначено",
+  in_progress: "Триває",
+  scored: "Є результат",
+  recorded: "Оформлено",
+  expired: "Строк минув",
+};
+const tools = {
+  "legacy-overview": "Огляд картки",
+  attempts: "Тестування",
+  results: "Результати методик",
+  dynamics: "Динаміка",
+  interviews: "Бесіди",
+  certificates: "Довідки ППВ",
+  protocols: "Протоколи",
+  adaptation: "Адаптація",
+  care: "Журнал супроводу",
+};
+
+function group(direction) {
+  return ["ppv", "ppsp"].includes(direction) ? direction : "pss";
+}
+
+export default function PersonProcess({
+  respondentId,
+  currentUser,
+  presentation,
+  activeTab,
+  onTabChange,
+  onClose,
+  openLegacy,
+  onOpenEvent,
+  onOpenResult,
+  onOpenInterview,
+  onOpenCertificate,
+  onOpenProtocol,
+  calendarRevision,
+}) {
+  const navigate = useNavigate(),
+    location = useLocation();
+  const full = presentation === "page";
+  const [localSection, setLocalSection] = useState("work"),
+    section = sections[activeTab] ? activeTab : localSection;
+  const [person, setPerson] = useState(null),
+    [personError, setPersonError] = useState("");
+  const [adding, setAdding] = useState(false),
+    [refresh, setRefresh] = useState(0);
+  const [filters, setFilters] = useState(() =>
+    Object.fromEntries(
+      [...new URLSearchParams(location.search)].filter(([k]) =>
+        ["kind", "direction", "from", "to"].includes(k),
+      ),
+    ),
+  );
+  const [page, setPage] = useState(null),
+    [error, setError] = useState(""),
+    [loadingMore, setLoadingMore] = useState(false);
+  const [editingPerson, setEditingPerson] = useState(false),
+    [history, setHistory] = useState(null);
+  const facts = history?.person === respondentId ? history.rows : [];
+  useEffect(() => {
+    if (section !== "access") return;
+    let live = true;
+    users
+      .categoryFacts(respondentId)
+      .then((v) => {
+        if (live) setHistory({ person: respondentId, rows: v });
+      })
+      .catch((e) => {
+        if (live) setPersonError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [section, respondentId, refresh]);
+  const run = useRef(0);
+  const requestKey = JSON.stringify([
+    section,
+    filters,
+    respondentId,
+    refresh,
+    calendarRevision,
+  ]);
+  const select = (key) => {
+    setAdding(false);
+    setLocalSection(key);
+    onTabChange?.(key);
+  };
+  useEffect(() => {
+    let active = true;
+    users
+      .get(respondentId)
+      .then((p) => {
+        if (active) setPerson(p);
+      })
+      .catch((e) => {
+        if (active) setPersonError(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [respondentId, refresh]);
+  useEffect(() => {
+    let live = true;
+    const current = ++run.current;
+    if (section === "access") return;
+    const fetch = section === "history" ? testing.history : testing.work;
+    fetch(respondentId, section === "history" ? filters : {})
+      .then((v) => {
+        if (live && current === run.current) {
+          setPage({ ...v, requestKey });
+          setError("");
+        }
+      })
+      .catch((e) => {
+        if (live && current === run.current) setError(e.message);
+      });
+    return () => {
+      live = false;
+    };
+  }, [section, filters, respondentId, requestKey]);
+
+  const data = page?.requestKey === requestKey ? page : null;
+  async function more() {
+    if (!data?.next || loadingMore) return;
+    setLoadingMore(true);
+    const current = run.current;
+    try {
+      const v = await (section === "history" ? testing.history : testing.work)(
+        respondentId,
+        { ...(section === "history" ? filters : {}), cursor: data.next },
+      );
+      if (current === run.current)
+        setPage({ ...v, requestKey, items: [...data.items, ...v.items] });
+    } catch (e) {
+      if (current === run.current) setError(e.message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }
+  function filter(key, value) {
+    const next = { ...filters, [key]: value };
+    setFilters(next);
+    if (full) {
+      const p = new URLSearchParams({ section: "history" });
+      Object.entries(next).forEach(([k, v]) => {
+        if (v) p.set(k, v);
+      });
+      navigate(
+        { pathname: location.pathname, search: p.toString() },
+        { replace: true, state: location.state },
+      );
+    }
+  }
+  function go(path) {
+    if (!full) onClose();
+    const back = full
+      ? location.pathname + location.search
+      : "/respondents/" + respondentId;
+    navigate(path, { state: { returnTo: back, returnState: location.state } });
+  }
+  function recordPath(row) {
+    if (row.kind === "stage")
+      return adaptationStagePath(row.context, row.id);
+    const paths = {
+      visit: "/care/visits/",
+      plan: "/care/plans/",
+      case: "/selection/",
+      attempt: "/questionnaires/",
+      assessment: "/assessments/",
+    };
+    return paths[row.kind] && paths[row.kind] + row.id;
+  }
+  function records(items) {
+    const drawers = {
+      result: onOpenResult,
+      interview: onOpenInterview,
+      certificate: onOpenCertificate,
+      protocol: onOpenProtocol,
+      event: onOpenEvent,
+    };
+    const back = full
+      ? location.pathname + location.search
+      : "/respondents/" + respondentId;
+    return (
+      <ul className="person-records">
+        {items.map((row) => {
+          const path = recordPath(row);
+          const content = (
+            <>
+              <span>
+                <strong>{row.kind === "event" && row.direction === "screening" ? "Скринінг" : row.title}</strong>
+                <small>
+                  {row.day ? fmtDate(row.day) : "Дату не визначено"}
+                  {["visit", "event"].includes(row.kind) && row.context
+                    ? " · " + row.context.slice(0, 5)
+                    : ""}
+                  {row.responsible && " · " + row.responsible}
+                </small>
+              </span>
+              <span className="person-record-state">
+                {statuses[row.state] || row.state}
+              </span>
+              <Icon name="chevron" size={16} />
+            </>
+          );
+          return (
+            <li key={row.kind + row.id}>
+              {path ? (
+                <Link
+                  className="person-record"
+                  to={path}
+                  state={{ returnTo: back, returnState: location.state }}
+                  onClick={full ? undefined : onClose}
+                >
+                  {content}
+                </Link>
+              ) : (
+                <button
+                  className="person-record"
+                  type="button"
+                  onClick={() => drawers[row.kind]?.(row.id)}
+                >
+                  {content}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+  return (
+    <>
+      {!full && <div className="scrim" onClick={onClose} />}
+      <section
+        className={
+          full ? "page person-process" : "drawer dossier-drawer person-process"
+        }
+      >
+        <header className="person-process-heading">
+          <div>
+            <small>Картка психологічного супроводу</small>
+            <h1>{person ? personLabel(person) : "КПС"}</h1>
+          </div>
+          <button className="btn ghost small" onClick={onClose}>
+            {full ? "До списку" : "Закрити"}
+          </button>
+        </header>
+        {(data?.can_view_summary || data?.can_view_testing_report) && (
+          <nav className="care-actions" aria-label="Звіти про людину">
+            {data.can_view_summary && (
+              <button
+                className="text-btn"
+                onClick={() =>
+                  go("/respondents/" + respondentId + "/report/summary")
+                }
+              >
+                Зведений звіт респондента
+              </button>
+            )}
+            {data.can_view_testing_report && (
+              <button
+                className="text-btn"
+                onClick={() => go("/respondents/" + respondentId + "/report")}
+              >
+                Звіт за тестуванням
+              </button>
+            )}
+          </nav>
+        )}
+        {personError && <p role="alert">{personError}</p>}
+        <nav className="person-section-tabs" aria-label="Розділи КПС">
+          {Object.entries(sections).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              aria-current={section === k ? "page" : undefined}
+              onClick={() => select(k)}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+        {section === "access" ? (
+          <div className="care-stack">
+            {person && (
+              <dl className="person-data">
+                <div>
+                  <dt>Категорія</dt>
+                  <dd>
+                    {PERSONNEL_CATEGORIES.find(
+                      (c) => c.value === person.personnel_category,
+                    )?.label || "Не вказано"}
+                  </dd>
+                </div>
+                {person.personnel_category === "family" && (
+                  <div>
+                    <dt>Родинний зв’язок</dt>
+                    <dd>{person.family_relation || "Не вказано"}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>Підрозділ</dt>
+                  <dd>{person.department || "Не вказано"}</dd>
+                </div>
+                <div>
+                  <dt>Телефон</dt>
+                  <dd>{person.phone || "Не вказано"}</dd>
+                </div>
+              </dl>
+            )}
+            {person && (
+              <div className="care-actions">
+                <button
+                  className="btn ghost small"
+                  onClick={() => setEditingPerson(true)}
+                >
+                  Уточнити дані КПС
+                </button>
+              </div>
+            )}
+            {facts.length > 0 && (
+              <details className="care-card">
+                <summary>Історія категорії</summary>
+                {facts.map((f) => (
+                  <p key={f.revision}>
+                    {fmtDate(f.effective)} ·{" "}
+                    {PERSONNEL_CATEGORIES.find((c) => c.value === f.category)
+                      ?.label || "Не вказано"}{" "}
+                    · {f.basis} · {f.author}
+                  </p>
+                ))}
+              </details>
+            )}
+            {editingPerson && (
+              <RespondentForm
+                user={person}
+                currentUser={currentUser}
+                onClose={() => setEditingPerson(false)}
+                onSaved={() => {
+                  setEditingPerson(false);
+                  setRefresh((r) => r + 1);
+                }}
+              />
+            )}
+            <AssignmentBlock
+              respondentId={respondentId}
+              currentUser={currentUser}
+            />
+          </div>
+        ) : (
+          <>
+            {section === "history" && (
+              <div className="person-filters">
+                <label>
+                  Тип запису
+                  <select
+                    className="select"
+                    value={filters.kind || ""}
+                    onChange={(e) => filter("kind", e.target.value)}
+                  >
+                    <option value="">Усі типи</option>
+                    {Object.entries(kinds).map(([k, t]) => (
+                      <option key={k} value={k}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Напрям
+                  <select
+                    className="select"
+                    value={filters.direction || ""}
+                    onChange={(e) => filter("direction", e.target.value)}
+                  >
+                    <option value="">Усі напрями</option>
+                    {Object.entries(directions).map(([k, t]) => (
+                      <option key={k} value={k}>
+                        {t}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Від
+                  <DateField
+                    value={filters.from || ""}
+                    onChange={(v) => filter("from", v)}
+                  />
+                </label>
+                <label>
+                  До
+                  <DateField
+                    value={filters.to || ""}
+                    onChange={(v) => filter("to", v)}
+                  />
+                </label>
+              </div>
+            )}
+            {error && (
+              <div className="ef-error" role="alert">
+                {error}{" "}
+                <button
+                  className="text-btn"
+                  onClick={() => setRefresh((n) => n + 1)}
+                >
+                  Спробувати ще раз
+                </button>
+              </div>
+            )}
+            {!data && !error && <p role="status">Завантаження…</p>}
+            {section === "work" && data && (
+              <>
+                {Object.entries(directions).map(([k, label]) => {
+                  const rows = data.items.filter(
+                    (r) => group(r.direction) === k,
+                  );
+                  return rows.length ? (
+                    <section key={k}>
+                      <h2>{label}</h2>
+                      {records(rows)}
+                    </section>
+                  ) : null;
+                })}
+                {!data.items.length && <p>Відкритої роботи немає.</p>}
+                {data.can_start_visit && !adding && (
+                  <button
+                    className={
+                      data.items.length ? "btn ghost small" : "btn primary"
+                    }
+                    onClick={() => setAdding(true)}
+                  >
+                    Розпочати прийом
+                  </button>
+                )}
+                {adding && (
+                  <AppointmentForm
+                    respondentId={respondentId}
+                    onCancel={() => setAdding(false)}
+                    onOpen={(id) => go("/care/visits/" + id)}
+                  />
+                )}
+                {!data.can_view_care && !person?.is_archived && (
+                  <p className="hint">
+                    Для нового індивідуального прийому потрібне чинне
+                    закріплення за ПсС.
+                  </p>
+                )}
+              </>
+            )}
+            {section === "history" &&
+              data &&
+              (data.items.length ? (
+                records(data.items)
+              ) : (
+                <p>За обраними умовами записів немає.</p>
+              ))}
+            {data?.next && (
+              <button
+                className="btn ghost small"
+                disabled={loadingMore}
+                onClick={more}
+              >
+                Показати ще
+              </button>
+            )}
+          </>
+        )}
+        {section !== "access" && data && (
+          <details className="person-other">
+            <summary>Документи та інші дії</summary>
+            <div>
+              {Object.entries(tools)
+                .filter(
+                  ([k]) =>
+                    !["adaptation", "care"].includes(k) || data.can_view_care,
+                )
+                .map(([k, t]) => (
+                  <button
+                    className="text-btn"
+                    key={k}
+                    onClick={() => openLegacy(k)}
+                  >
+                    {t}
+                  </button>
+                ))}
+            </div>
+          </details>
+        )}
+      </section>
+    </>
+  );
+}

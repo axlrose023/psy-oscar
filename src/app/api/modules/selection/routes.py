@@ -2,11 +2,10 @@
 
 import base64
 import hashlib
-from datetime import date, datetime
+from datetime import date
 from importlib.resources import files
 from typing import Literal
 from uuid import UUID, uuid4
-from zoneinfo import ZoneInfo
 
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
@@ -14,10 +13,12 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import String, cast, literal, or_, select
 from sqlalchemy.orm import aliased
 
+from app.api.common.dates import kyiv_day
 from app.api.common.scans import decode_scan
 from app.api.modules.care.documents import name
 from app.api.modules.care.routes import commit, conflict, private_response, staff
 from app.api.modules.events.models import Event
+from app.api.modules.selection import annual
 from app.api.modules.selection.models import (
     CaseEntry,
     CaseFile,
@@ -50,6 +51,11 @@ from app.api.modules.testing.models import (
 from app.api.modules.testing.workflow.models import Assessment, AssessmentItem
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import RespondentAssignment, User
+from app.api.modules.users.services.professional_access import (
+    current_assignment,
+    subordinate_ids,
+)
+from app.api.modules.workspace.models import discard_submitted_draft
 from app.database.uow import UnitOfWork
 from app.settings import get_config
 
@@ -66,7 +72,7 @@ sources = {
 
 
 def today():
-    return datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    return kyiv_day()
 
 
 def leader(user):
@@ -84,9 +90,7 @@ def assigned(person):
     day = today()
     return select(a.psychologist_id).where(
         a.respondent_id == person,
-        a.is_active.is_(True),
-        a.start_date <= day,
-        or_(a.end_date.is_(None), a.end_date >= day),
+        *current_assignment(day),
         cast(a.scopes, String).contains('"ppv"'),
     )
 
@@ -106,8 +110,23 @@ def writable():
         raise HTTPException(409, "Запис справ призупинено")
 
 
-async def get_case(db, key, user, lock=False):
-    q = select(SelectionCase).where(SelectionCase.id == key, visible(user))
+async def review_area(db, user):
+    if leader(user):
+        return True
+    covered = await subordinate_ids(db, user, today())
+    if covered is None:
+        # The clinical centre mandate is verified by the selection module itself.
+        return (
+            user.role == UserRole.psychologist and user.id in get_config().care_leaders
+        )
+    return SelectionCase.owner_id.in_(covered - {user.id}) if covered else False
+
+
+async def get_case(db, key, user, lock=False, review=False):
+    permitted = visible(user)
+    if review:
+        permitted = or_(permitted, await review_area(db, user))
+    q = select(SelectionCase).where(SelectionCase.id == key, permitted)
     if lock:
         q = q.with_for_update()
     row = await db.scalar(q)
@@ -145,11 +164,28 @@ def file_meta(f):
 async def detail(db, c, user):
     person = await db.get(User, c.respondent_id)
     owner = await db.get(User, c.owner_id)
+    ordinary = (
+        leader(user)
+        or user.id == c.owner_id
+        and user.id in await db.scalars(assigned(c.respondent_id))
+    )
+    can_review = leader(user) or bool(
+        await db.scalar(
+            select(SelectionCase.id).where(
+                SelectionCase.id == c.id, await review_area(db, user)
+            )
+        )
+    )
     history = (
         await db.execute(
             select(CaseEntry, User)
             .join(User, User.id == CaseEntry.author_id)
-            .where(CaseEntry.case_id == c.id)
+            .where(
+                CaseEntry.case_id == c.id,
+                True
+                if ordinary
+                else CaseEntry.action.in_(("annual_review", "repeat_basis")),
+            )
             .order_by(CaseEntry.revision)
         )
     ).all()
@@ -157,10 +193,32 @@ async def detail(db, c, user):
         await db.execute(
             select(CaseFile, CaseRegistration)
             .outerjoin(CaseRegistration, CaseRegistration.file_id == CaseFile.id)
-            .where(CaseFile.case_id == c.id)
+            .where(
+                CaseFile.case_id == c.id,
+                True
+                if ordinary
+                else CaseFile.kind.in_(("protocol", "external_conclusion")),
+            )
             .order_by(CaseFile.created_at, CaseFile.id)
         )
     ).all()
+    external = {
+        e.id: e.request_data
+        for e, _ in history
+        if e.action == "file" and e.request_data.get("kind") == "external_conclusion"
+    }
+    if not ordinary:
+        ids = [f.id for f, _ in evidence if f.kind == "external_conclusion"]
+        if ids:
+            external = dict(
+                (
+                    await db.execute(
+                        select(CaseEntry.id, CaseEntry.request_data).where(
+                            CaseEntry.id.in_(ids)
+                        )
+                    )
+                ).all()
+            )
     clerks = (
         await db.scalars(
             select(User)
@@ -176,7 +234,7 @@ async def detail(db, c, user):
     links = (
         await db.scalars(
             select(CaseMaterial)
-            .where(CaseMaterial.case_id == c.id)
+            .where(CaseMaterial.case_id == c.id, ordinary)
             .order_by(CaseMaterial.created_at)
         )
     ).all()
@@ -196,9 +254,14 @@ async def detail(db, c, user):
     return summary(c) | {
         "person": name(person),
         "owner": name(owner),
-        "consent": c.consent,
-        "registrars": [{"id": who.id, "name": name(who)} for who in clerks],
+        "consent": c.consent if ordinary else {},
+        "review_only": not ordinary,
+        "can_review": can_review,
+        "registrars": [{"id": who.id, "name": name(who)} for who in clerks]
+        if ordinary
+        else [],
         "can_transfer": leader(user),
+        "annual": await annual.status(db, c),
         "can_write": get_config().selection_writes_enabled,
         "history": [
             {
@@ -206,6 +269,11 @@ async def detail(db, c, user):
                 "occurred": e.occurred,
                 "author": name(who),
                 "basis": e.request_data.get("basis", ""),
+                "review_outcome": e.request_data.get("review_outcome"),
+                "review_note": e.request_data.get("review_note"),
+                "recipient": e.request_data.get("recipient")
+                if e.action == "outgoing_referral"
+                else None,
                 "signatories": e.request_data.get("signatories", [])
                 if e.action == "minutes"
                 else [],
@@ -216,6 +284,11 @@ async def detail(db, c, user):
         ],
         "files": [
             file_meta(f)
+            | {
+                key: external[f.id].get(key)
+                for key in ("origin_unit", "examined_activity", "issued_by")
+                if f.id in external
+            }
             | (
                 {
                     "number": r.number,
@@ -247,7 +320,7 @@ async def journal(
         select(SelectionCase, User, owner)
         .join(User, User.id == SelectionCase.respondent_id)
         .join(owner, owner.id == SelectionCase.owner_id)
-        .where(visible(user))
+        .where(or_(visible(user), await review_area(uow.session, user)))
     )
     if since and until and since > until:
         raise HTTPException(422, "Перевірте період")
@@ -366,6 +439,9 @@ async def register(
     if not f.issued <= body.registered <= today():
         raise HTTPException(422, "Перевірте дату реєстрації")
     c = await uow.session.get(SelectionCase, f.case_id, with_for_update=True)
+    await uow.session.scalar(
+        select(User.id).where(User.id == c.respondent_id).with_for_update()
+    )
     r.request_id, r.number, r.registered = body.request_id, body.number, body.registered
     record(
         uow,
@@ -399,7 +475,9 @@ async def containing_case(
 
 @router.get("/{key}")
 async def read(key: UUID, uow: FromDishka[UnitOfWork], user: User = staff):
-    return await detail(uow.session, await get_case(uow.session, key, user), user)
+    return await detail(
+        uow.session, await get_case(uow.session, key, user, review=True), user
+    )
 
 
 def record(uow, c, user, operation, payload, request_id, day):
@@ -419,10 +497,13 @@ def record(uow, c, user, operation, payload, request_id, day):
 
 async def command(uow, key, user, body, kind, data):
     writable()
-    c = await get_case(uow.session, key, user, True)
+    c = await get_case(
+        uow.session, key, user, True, review=kind in ("annual_review", "repeat_basis")
+    )
     old = await uow.session.get(CaseEntry, body.request_id)
     if old:
-        if (old.case_id, old.action, old.author_id, old.request_data) != (
+        prior = {k: v for k, v in old.request_data.items() if k != "annual_version"}
+        if (old.case_id, old.action, old.author_id, prior) != (
             c.id,
             kind,
             user.id,
@@ -432,6 +513,28 @@ async def command(uow, key, user, body, kind, data):
         return c, True
     if c.revision != body.revision or c.state in ("refused", "closed"):
         raise HTTPException(409, conflict)
+    await uow.session.scalar(
+        select(User.id).where(User.id == c.respondent_id).with_for_update()
+    )
+    preliminary = {
+        "annual_review",
+        "repeat_basis",
+        "refuse",
+        "withdraw",
+        "pause",
+        "referral",
+        "transfer",
+    }
+    permitted_file = kind == "file" and data.get("kind") in {
+        "external_conclusion",
+        "protocol",
+        "consent",
+        "representative",
+        "referral",
+        "other",
+    }
+    if kind not in preliminary and not permitted_file:
+        await annual.require_clear(uow.session, c)
     return c, False
 
 
@@ -495,6 +598,7 @@ async def update(
     data = body.referral.model_dump(mode="json")
     c, retry = await command(uow, key, user, body, "referral", data)
     if not retry:
+        await discard_submitted_draft(uow.session, user, key, "case-referral")
         c.referral = data
         record(uow, c, user, "referral", data, body.request_id, today())
         await commit(uow)
@@ -506,6 +610,16 @@ async def decision(
     key: UUID, body: Decision, uow: FromDishka[UnitOfWork], user: User = staff
 ):
     data = body.model_dump(mode="json", exclude={"revision", "request_id"})
+    for field in (
+        "review_outcome",
+        "review_note",
+        "checked_version",
+        "activity_checked",
+        "documents_checked",
+        "recipient",
+    ):
+        if not data[field]:
+            del data[field]
     c, retry = await command(uow, key, user, body, body.action, data)
     if retry:
         return await detail(uow.session, c, user)
@@ -521,9 +635,42 @@ async def decision(
         raise HTTPException(
             422, "Документ не належить цьому запису або має пізнішу дату"
         )
-    if action in ("minutes", "repeat_basis"):
-        if not leader(user):
+    if action == "annual_review":
+        if not await uow.session.scalar(
+            select(SelectionCase.id).where(
+                SelectionCase.id == c.id, await review_area(uow.session, user)
+            )
+        ):
+            raise HTTPException(403, "Перевірку проводить уповноважений керівник ППВ")
+        check = await annual.status(uow.session, c)
+        if not check["has_current"] or check["version"] != body.checked_version:
+            raise HTTPException(
+                409, "Склад попередніх висновків змінився. Оновіть справу."
+            )
+        if not body.review_outcome:
+            raise HTTPException(422, "Укажіть рішення за результатом перевірки")
+        data["annual_version"] = check["version"]
+    elif action == "outgoing_referral":
+        if not body.basis or not body.recipient:
+            raise HTTPException(422, "Укажіть підставу та адресата направлення")
+    elif action in ("minutes", "repeat_basis"):
+        if not leader(user) and (
+            action != "repeat_basis"
+            or not await uow.session.scalar(
+                select(SelectionCase.id).where(
+                    SelectionCase.id == c.id, await review_area(uow.session, user)
+                )
+            )
+        ):
             raise HTTPException(403, "Запис підтверджує уповноважений керівник")
+        if (
+            action == "repeat_basis"
+            and not leader(user)
+            and user.id != c.owner_id
+            and doc
+            and doc.kind != "protocol"
+        ):
+            raise HTTPException(422, "Оберіть підписаний протокол")
         if not body.basis or not doc or doc.kind not in ("protocol", "other"):
             raise HTTPException(422, "Додайте підписаний документ та зазначте підставу")
         if action == "minutes" and (
@@ -534,8 +681,13 @@ async def decision(
                 422,
                 "Перевірте склад комісії та підтвердьте перевірку конфлікту інтересів",
             )
-        if action == "repeat_basis" and not c.previous_id:
-            raise HTTPException(422, "Це рішення належить повторній процедурі")
+        if action == "repeat_basis":
+            check = await annual.status(uow.session, c)
+            if not (c.previous_id or check["has_current"]):
+                raise HTTPException(422, "Це рішення належить повторній процедурі")
+            if check["has_current"] and check["review_outcome"] != "allow":
+                raise HTTPException(409, "Спочатку перевірте чинний висновок")
+            data["annual_version"] = check["version"]
     elif action == "transfer":
         if not leader(user) or not body.basis:
             raise HTTPException(403, "Передачу з підставою фіксує керівник")
@@ -605,6 +757,15 @@ async def decision(
             raise HTTPException(422, "Уточніть номер і дату направлення")
         if c.consent.get("decision") != "consent":
             raise HTTPException(422, "Спочатку зафіксуйте підписану згоду")
+        if c.stage == 1 and not (
+            body.documents_checked
+            and body.activity_checked
+            and c.referral.get("description", "").strip()
+        ):
+            raise HTTPException(
+                422,
+                "Перед етапом II уточніть вид діяльності та підтвердьте обидві перевірки",
+            )
         c.stage += 1
     elif (
         action == "close"
@@ -616,6 +777,7 @@ async def decision(
         c.state = "closed"
     else:
         raise HTTPException(409, "Для поточного стану ця дія недоступна")
+    await discard_submitted_draft(uow.session, user, key, "case-action", "case-review")
     record(uow, c, user, action, data, body.request_id, body.occurred)
     await commit(uow)
     return await detail(uow.session, c, user)
@@ -815,6 +977,7 @@ async def move_material(
     await db.scalar(
         select(User.id).where(User.id == origin.respondent_id).with_for_update()
     )
+    await annual.require_clear(db, target)
     link = await db.scalar(
         select(CaseMaterial)
         .where(
@@ -842,9 +1005,24 @@ async def add_file(
 ):
     raw, mime = decode_scan(body.scan)
     data = body.model_dump(mode="json", exclude={"request_id", "revision", "scan"})
+    if body.kind != "external_conclusion":
+        for field in ("origin_unit", "examined_activity", "issued_by"):
+            data.pop(field)
+    if body.source_certificate_id is None:
+        data.pop("source_certificate_id", None)
     data["sha256"] = hashlib.sha256(raw).hexdigest()
     c, retry = await command(uow, key, user, body, "file", data)
     if not retry:
+        if body.source_certificate_id and (
+            body.kind not in REGISTERED_FORMS
+            or not await uow.session.scalar(
+                select(CaseMaterial.id).where(
+                    CaseMaterial.case_id == key,
+                    CaseMaterial.certificate_id == body.source_certificate_id,
+                )
+            )
+        ):
+            raise HTTPException(422, "Оберіть висновок ППВ, долучений до цієї справи")
         if body.issued > today():
             raise HTTPException(422, "Перевірте дату документа")
         if body.kind in REGISTERED_FORMS:
@@ -886,9 +1064,19 @@ async def add_file(
 async def original(
     key: UUID, fid: UUID, uow: FromDishka[UnitOfWork], user: User = staff
 ):
-    await get_case(uow.session, key, user)
+    c = await get_case(uow.session, key, user, review=True)
+    ordinary = leader(user) or (
+        user.id == c.owner_id
+        and user.id in await uow.session.scalars(assigned(c.respondent_id))
+    )
     belongs = await uow.session.scalar(
-        select(CaseFile.id).where(CaseFile.id == fid, CaseFile.case_id == key)
+        select(CaseFile.id).where(
+            CaseFile.id == fid,
+            CaseFile.case_id == key,
+            True
+            if ordinary
+            else CaseFile.kind.in_(("protocol", "external_conclusion")),
+        )
     )
     if not belongs:
         raise HTTPException(404, "Файл не знайдено")

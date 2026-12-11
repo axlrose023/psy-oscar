@@ -1,3 +1,4 @@
+import {useProcessWorkspace} from "../lib/use-process-workspace.js";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import Icon, { OscarLogo } from "./Icon.jsx";
@@ -38,6 +39,12 @@ const links = [
   { to: "/tasks", label: "Задачі", icon: "task" },
   { to: "/psychologists", label: "Психологи", icon: "people", adminOnly: true },
 ];
+
+const processLinks=links.map(item=>{
+  if(item.label==="Документи")return {...item,label:"Справи й звіти"};
+  if(item.label==="Планування")return {...item,children:[...item.children,{to:"/planning?activity=spd%2Cscreening&object=group",label:"Дослідження підрозділів",workspaceOnly:true}]};
+  return item;
+});
 
 function useNavigationDisclosure() {
   const [open, setOpen] = useState(null);
@@ -161,7 +168,7 @@ export function TopBar({
         )}
       </div>
       {preferences && (
-        <UiPreferencesDialog onClose={() => setPreferences(false)} />
+        <UiPreferencesDialog currentUser={currentUser} onClose={() => setPreferences(false)} />
       )}
     </header>
   );
@@ -187,6 +194,11 @@ function matches(to, location) {
     !(path === "/questionnaires" && location.pathname.startsWith(path + "/"))
   )
     return false;
+  if(path==="/planning"){
+    const current=new URLSearchParams(location.search);
+    const group=current.get("object")==="group" && ["screening","spd"].every(type=>current.get("activity")?.split(",").includes(type));
+    return query ? group : !group;
+  }
   const tab =
     new URLSearchParams(location.search).get("tab") ||
     (path === "/testing" ? "results" : null);
@@ -194,15 +206,16 @@ function matches(to, location) {
     ? tab === new URLSearchParams(query).get("tab")
     : path !== "/questionnaires" || tab !== "catalog";
 }
-export function Sidebar({ role, expanded, onNavigate }) {
+export function Sidebar({ role, expanded, onNavigate, canManageStaff,currentUser }) {
   const { enabled } = useClinicalWorkflow();
+  const pilot=useProcessWorkspace(currentUser);
   const location = useLocation();
   const { open, setOpen, ref, id, dismissal } = useNavigationDisclosure();
   return (
     <aside className={`sidebar ${expanded ? "is-expanded" : ""}`} ref={ref}>
       <nav id="main-navigation" aria-label="Основна навігація">
-        {links
-          .filter((x) => !x.adminOnly || role === "admin")
+        {(pilot ? processLinks : links)
+          .filter((x) => !x.adminOnly || role === "admin" || (x.to === "/psychologists" && canManageStaff))
           .map((x) => ({
             ...x,
             children: x.children?.filter(

@@ -1,0 +1,662 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Інструкція психолога — Oscar</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #232820;
+  --muted: #545d50;
+  --accent: #354e3c;
+  --surface: #fff;
+  --page: #f7f8f4;
+  --line: #dce1d7;
+  --tint: #eaf0e8;
+  --font: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { scroll-padding-top: 85px; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 16px/1.65 var(--font); }
+button, input { font: inherit; }
+a { color: var(--accent); text-underline-offset: .2em; }
+a:hover { color: #233829; }
+:focus-visible { outline: 3px solid #ad7125; outline-offset: 3px; }
+[hidden] { display: none !important; }
+.skip { position: fixed; top: .5rem; left: 1rem; z-index: 8; transform: translateY(-160%); background: white; padding: .5rem .85rem; }
+.skip:focus { transform: none; }
+header {
+  position: sticky; inset-block-start: 0; z-index: 3;
+  background: #293d30; color: #fff; border-bottom: 1px solid #1e3124;
+}
+.header-inner { max-width: 1280px; margin: auto; min-height: 60px; padding: 8px 28px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.brand { display: flex; align-items: baseline; gap: .85rem; color: #fff; text-decoration: none; }
+.brand b { font-size: 22px; letter-spacing: -.035em; }
+.brand span, .header-link { font-size: .88rem; color: #e1ece0; }
+.brand:hover, .header-link:hover { color: #fff; }
+.frame { max-width: 1280px; margin: 0 auto; display: grid; grid-template-columns: minmax(210px, 250px) minmax(0, 1fr); gap: 36px; align-items: start; padding: 32px 28px 64px; }
+.sidebar { position: sticky; top: 84px; max-height: calc(100dvh - 106px); overflow: auto; scrollbar-width: thin; padding: 2px 10px 20px 2px; }
+.sidebar summary { display: none; }
+.nav-group + .nav-group { margin-top: 21px; }
+.nav-group h2 { font-size: .78rem; letter-spacing: .045em; text-transform: uppercase; margin: 0 0 5px 10px; color: var(--muted); }
+.nav-group ul { list-style: none; margin: 0; padding: 0; }
+.nav-group a { display: block; padding: 5px 10px; border-left: 2px solid transparent; border-radius: 0 5px 5px 0; text-decoration: none; font-size: .9rem; line-height: 1.45; }
+.nav-group a:hover, .nav-group a[aria-current="location"] { background: var(--tint); border-left-color: var(--accent); }
+main { min-width: 0; }
+.intro, .chapter, .sources { background: var(--surface); border: 1px solid var(--line); border-radius: 13px; padding: clamp(18px, 4vw, 36px); }
+.intro { border-top: 4px solid var(--accent); }
+h1, h2, h3 { line-height: 1.2; text-wrap: pretty; }
+h1 { margin: 0 0 14px; font-size: clamp(2.15rem, 5vw, 3.2rem); letter-spacing: -.047em; }
+.intro p { margin: 0; max-width: 55ch; color: var(--muted); }
+.search { margin: 22px 0 0; max-width: 46rem; }
+.search label { display: block; font-size: .9rem; font-weight: 650; margin-bottom: 4px; }
+.search input {
+  width: 100%; padding: 10px 13px; background: #fff;
+  border: 1px solid #aeb9a9; border-radius: 6px; color: var(--ink);
+}
+#search-count { display: block; margin-top: .5rem; color: var(--muted); font-size: .86rem; }
+#search-results { padding: .35rem 0 0 1.2rem; margin: 0; font-size: .93rem; }
+#search-results li { margin: .25rem 0; }
+#search-results small { display: inline-block; color: var(--muted); }
+.quick-links { list-style: none; padding: 16px 0 0; margin: 18px 0 0; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 7px; }
+.quick-links a { display: block; border: 1px solid var(--line); border-radius: 6px; padding: 6px 11px; font-size: .88rem; text-decoration: none; }
+.quick-links a:hover { background: var(--tint); }
+.chapter, .sources { margin-top: 22px; }
+.chapter h2, .sources h2 { margin: 0 0 20px; font-size: clamp(1.55rem, 3vw, 2rem); letter-spacing: -.028em; }
+.chapter h3 { margin: 28px 0 10px; font-size: clamp(1.14rem, 2.4vw, 1.35rem); }
+.chapter h2 + h3 { margin-top: 0; }
+.chapter p, .chapter ol, .chapter ul { max-width: 74ch; margin: 10px 0 14px; }
+ol, ul { padding-inline-start: 1.45rem; }
+.chapter li + li { margin-top: .46rem; }
+.chapter ol > li::marker { color: var(--accent); font-weight: 700; }
+.chapter b { font-weight: 660; }
+figure { margin: 16px 0 20px; max-width: 100%; min-width: 0; }
+.shot {
+  display: block; width: fit-content; max-width: 100%; overflow: hidden;
+  border: 1px solid #cfd7cb; border-radius: 8px; background: #fff; cursor: zoom-in;
+}
+.shot img { display: block; max-width: 100%; height: auto; }
+figcaption { margin-top: 6px; color: var(--muted); font-size: .89rem; }
+.note { max-width: 74ch; border-left: 3px solid #6e8b74; background: #f0f4ee; padding: 10px 14px; margin: 16px 0; }
+.note p { margin: 0; }
+summary { font-weight: 640; cursor: pointer; }
+.table-wrap { overflow-x: auto; margin: 12px 0 18px; border: 1px solid var(--line); border-radius: 7px; }
+table { width: 100%; border-collapse: collapse; text-align: left; font-size: .94rem; }
+th, td { padding: 9px 13px; vertical-align: top; }
+thead { background: #eaf0e8; }
+tbody tr + tr { border-top: 1px solid var(--line); }
+tbody th { width: 29%; }
+.sources p { margin: 8px 0; font-size: .91rem; color: var(--muted); }
+dialog { width: min(96vw, 1540px); max-width: none; border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow: auto; }
+dialog::backdrop { background: #17241bcd; }
+dialog .tools { position: sticky; top: -12px; z-index: 1; background: #fff; display: flex; justify-content: end; padding-block: 4px; margin-bottom: 6px; }
+dialog button { border: 1px solid var(--line); border-radius: 5px; background: #f5f7f3; color: var(--ink); padding: 6px 12px; cursor: pointer; }
+dialog img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+dialog p { padding: 5px 12px 0; margin: 0; font-size: .88rem; color: var(--muted); }
+.contents-dialog { width: min(calc(100vw - 24px), 34rem); padding: 0; overflow: hidden; }
+.contents-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.contents-dialog-head h2 { margin: 0; font-size: 1.16rem; }
+.contents-dialog nav { max-height: min(calc(100dvh - 120px), 45rem); overflow: auto; overscroll-behavior: contain; padding: 12px 16px 16px; }
+.contents-dialog .nav-group a { padding-block: 9px; }
+@media (max-width: 820px) {
+  .frame { display: flex; flex-direction: column; gap: 22px; padding: 18px 16px 42px; }
+  .sidebar, main { width: 100%; }
+  .sidebar { position: static; max-height: none; padding: 15px; border: 1px solid var(--line); background: var(--surface); border-radius: 10px; }
+  .header-inner { padding: 8px 16px; }
+  .sidebar summary { display: list-item; }
+  .sidebar details[open] summary { margin-bottom: 12px; }
+  .nav-group h2 { margin-left: 4px; }
+}
+@media (max-width: 420px) {
+  body { line-height: 1.58; }
+  .frame { padding-inline: 9px; }
+  .intro, .chapter, .sources { padding: 16px 13px; }
+  th, td { padding-inline: 7px; }
+  .brand { gap: .55rem; }
+}
+@media print {
+  html { scroll-padding-top: 0; }
+  body { background: #fff; font-size: 11pt; }
+  header, .sidebar, .search, .quick-links, .skip, dialog { display: none; }
+  .frame { display: block; padding: 0; max-width: none; }
+  .intro, .chapter, .sources { border: 0; border-radius: 0; padding: 0; }
+  h2, h3 { break-after: avoid; }
+  figure, tr { break-inside: avoid; }
+  img { max-height: 145mm; object-fit: contain; }
+  a { color: inherit; }
+}
+</style>
+</head>
+<body>
+<a class="skip" href="#guide">Перейти до інструкції</a>
+<header><div class="header-inner">
+  <a class="brand" href="#guide"><b>Oscar</b><span>Довідка</span></a>
+  <a class="header-link" href="#contents" aria-haspopup="dialog" aria-controls="contents-dialog">Зміст</a>
+</div></header>
+<div class="frame">
+<nav class="sidebar" id="contents" aria-label="Зміст інструкції">
+<details id="contents-panel" open><summary>Розділи інструкції</summary>
+<div id="contents-links">
+<div class="nav-group"><h2>Робочі модулі</h2><ul><li><a href="#start">Вхід і робочий стіл</a></li><li><a href="#people">Особовий склад і КПС</a></li><li><a href="#calendar">Планування і задачі</a></li><li><a href="#testing">Тестування й результати</a></li></ul></div>
+<div class="nav-group"><h2>Напрями діяльності</h2><ul><li><a href="#ppv">Професійно-психологічний відбір</a></li><li><a href="#training">Професійно-психологічна підготовка</a></li><li><a href="#adaptation">Адаптаційна робота</a></li><li><a href="#screening">Скринінгове обстеження</a></li><li><a href="#spd">Соціально-психологічна діагностика</a></li><li><a href="#care">Психологічна допомога і супровід</a></li><li><a href="#recovery">Психологічне відновлення</a></li><li><a href="#other">Додаткові заходи</a></li></ul></div>
+<div class="nav-group"><h2>Звіти й доступ</h2><ul><li><a href="#documents">Документи й реєстрація</a></li><li><a href="#reports">Звіти й витяги</a></li><li><a href="#access">Права, психологи й редакції</a></li></ul></div>
+</div>
+</details>
+</nav>
+<main id="guide" tabindex="-1">
+<section class="intro" aria-labelledby="guide-title">
+  <h1 id="guide-title">Інструкція психолога</h1>
+  <p>Порядок роботи в Oscar від першого входу до запису прийому, тестування та оформлення результатів.</p>
+  <div class="search" role="search" aria-label="Пошук в інструкції">
+    <label for="guide-search">Знайти дію або розділ</label>
+    <input id="guide-search" type="search" autocomplete="off" placeholder="Наприклад, прийом або ППВ" aria-controls="search-results">
+    <output id="search-count" for="guide-search" aria-live="polite"></output>
+    <ul id="search-results" hidden></ul>
+  </div>
+  <ul class="quick-links">
+    <li><a href="#find-person">Знайти людину</a></li>
+    <li><a href="#care-visit">Провести прийом</a></li>
+    <li><a href="#assign">Призначити тест</a></li>
+    <li><a href="#review">Переглянути результат</a></li>
+    <li><a href="#move-event">Перенести захід</a></li>
+  </ul>
+</section>
+<section class="chapter" id="start" aria-labelledby="title-start">
+<h2 id="title-start" tabindex="-1">Вхід і робочий стіл</h2>
+<h3 id="login" tabindex="-1">Увійдіть до Oscar</h3>
+<ol>
+<li>Відкрийте адресу Oscar, яку надав ваш підрозділ.</li>
+<li>Введіть службовий логін і пароль. Натисніть <b>Увійти</b>.</li>
+<li>Звірте ім’я та роль у правому верхньому куті. За потреби розгорніть ліве меню кнопкою з трьома лініями.</li>
+</ol>
+<figure><a href="images/login.png" class="shot" aria-label="Збільшити знімок. Форма входу Oscar з полями «Логін» і «Пароль»."><img src="images/login.png" loading="lazy" decoding="async" alt="Форма входу Oscar з полями «Логін» і «Пароль»."></a><figcaption>Вхід до службового кабінету.</figcaption></figure>
+<h3 id="dashboard" tabindex="-1">Знайдіть наступну дію</h3>
+<p>У блоці <b>Моя робота</b> виберіть день, тиждень, прострочені заходи чи поручення. Натисніть рядок, щоб відкрити запис. Незавершені тестування та результати, що очікують висновку, зібрано в черзі тестування. Діловод бачить передані йому довідки.</p>
+<figure><a href="images/process-day.png" class="shot" aria-label="Збільшити знімок. Робочий день психолога. Справа від розкладу — кількість КПС у поточному супроводі."><img src="images/process-day.png" loading="lazy" decoding="async" alt="Робочий день психолога. Справа від розкладу — кількість КПС у поточному супроводі."></a><figcaption>Робочий день психолога. Справа від розкладу — кількість КПС у поточному супроводі.</figcaption></figure>
+<p>Щоб перейти до переліку людей у супроводі, натисніть кількість КПС на робочому столі. Пошук і прапорець <b>Закріплені за мною</b> уточнюють перелік. Якщо підрозділ психологічної служби не підтверджено, Oscar показує особисті закріплення.</p>
+<figure><a href="images/process-caseload.png" class="shot" aria-label="Збільшити знімок списку КПС"><img src="images/process-caseload.png" loading="lazy" decoding="async" alt="Результат пошуку за прізвищем у списку КПС."></a><figcaption>Виберіть прізвище, щоб відкрити КПС. Кнопка «До списку» повертає до результатів пошуку.</figcaption></figure>
+<h3 id="profile" tabindex="-1">Перевірте профіль і налаштуйте вигляд</h3>
+<p>Якщо для вас увімкнули процесний вигляд, у меню облікового запису відкрийте <b>Вигляд і компоненти → Робочий день і процеси КПС</b>. Перемикач повертає попередній робочий стіл і вкладки. Записи зберігаються в обох виглядах.</p>
+<p>Натисніть своє ім’я й відкрийте <b>Мій профіль</b>. Перевірте службові й контактні дані. Натисніть <b>Зберегти профіль</b>. Курси, освіту та інші записи в розділі <b>Додаткові дані</b> зберігайте окремо, у відповідній картці. Пункт <b>Вигляд і компоненти</b> відкриває параметри інтерфейсу. Наприкінці роботи відкрийте меню і виберіть <b>Вийти з кабінету</b>.</p>
+<figure><a href="images/profile.png" class="shot" aria-label="Збільшити знімок. Сторінка «Мій профіль» зі службовими відомостями та дією редагування."><img src="images/profile.png" loading="lazy" decoding="async" alt="Сторінка «Мій профіль» зі службовими відомостями та дією редагування."></a><figcaption>Профіль містить дані поточного облікового запису.</figcaption></figure>
+</section>
+<section class="chapter" id="people" aria-labelledby="title-people">
+<h2 id="title-people" tabindex="-1">Особовий склад і КПС</h2>
+<h3 id="find-person" tabindex="-1">Знайдіть картку людини</h3>
+<ol>
+<li>Відкрийте <b>Особовий склад</b>. Введіть прізвище, ім’я, логін або РНОКПП (ІПН) у пошуку.</li>
+<li>За потреби скористайтеся фільтрами. Відкрийте рядок потрібної людини.</li>
+<li>В <b>Огляді</b> звірте відомості та перейдіть до конкретного запису у відповідній вкладці.</li>
+</ol>
+<figure><a href="images/directory.png" class="shot" aria-label="Збільшити знімок. Список особового складу з пошуком і фільтрами."><img src="images/directory.png" loading="lazy" decoding="async" alt="Список особового складу з пошуком і фільтрами."></a><figcaption>Шукайте людину в «Особовому складі».</figcaption></figure>
+<h3 id="dossier" tabindex="-1">Зорієнтуйтеся у вкладках КПС</h3>
+<p>У процесному вигляді відкрийте <b>Робота з людиною</b> для поточного прийому, плану допомоги, справи ППВ або періоду адаптації. У <b>Історії</b> виберіть напрям і період та відкрийте потрібний запис. Для анкетних даних і закріплення перейдіть до відповідної вкладки. Нижче наведено також назви вкладок попереднього вигляду.</p><figure><a href="images/process-person.png" class="shot" aria-label="Збільшити знімок. Відкриті справи та доступні дії в одній КПС."><img src="images/process-person.png" loading="lazy" decoding="async" alt="Відкриті справи та доступні дії в одній КПС."></a><figcaption>Відкриті справи та доступні дії в одній КПС.</figcaption></figure>
+<p>КПС — картка психологічного супроводу. <b>Супровід</b> містить прийоми та історію відновлення, <b>Адаптація</b> — періоди й етапи. У <b>Тестуванні</b> відкривайте електронні призначення, в <b>Результатах</b> — збережені записи, у <b>Динаміці</b> — порівняння наявних вимірювань. <b>Бесіди</b>, <b>Довідки ППВ</b> і <b>Протоколи</b> містять документи цієї людини. У <b>Закріпленні</b> перевіряйте, хто веде відповідний напрям.</p>
+<figure><a href="images/dossier.png" class="shot" aria-label="Збільшити знімок. «Огляд» картки респондента з вкладками супроводу, тестування і документів."><img src="images/dossier.png" loading="lazy" decoding="async" alt="«Огляд» картки респондента з вкладками супроводу, тестування і документів."></a><figcaption>Вкладки відкривають записи однієї людини.</figcaption></figure>
+<p>Якщо у вашій ролі доступне <b>Додати респондента</b>, спочатку перевірте, чи вже є його КПС. Заповніть форму <b>Новий респондент</b> і після збереження відкрийте щойно створену картку. Анкетні дані та доступні вкладення редагують у відповідних розділах картки. Архівування виконують користувачі з відповідним доступом.</p>
+</section>
+<section class="chapter" id="calendar" aria-labelledby="title-calendar">
+<h2 id="title-calendar" tabindex="-1">Планування і задачі</h2>
+<h3 id="new-event" tabindex="-1">Заплануйте захід</h3>
+<ol>
+<li>У меню <b>Планування</b> відкрийте <b>Календар заходів</b>.</li>
+<li>Перейдіть до потрібної дати й натисніть <b>Новий захід</b>. Можна також вибрати вільний день або час у календарі. Перевірте дату у формі, вкажіть вид і зміст заходу.</li>
+<li>Виберіть одну людину або вкажіть підрозділ і склад групи. Для контрольного заходу введіть підставу та строк, якщо ці поля доступні.</li>
+<li>Натисніть <b>Запланувати</b> або <b>Зберегти як чернетку</b>. Після збереження натисніть <b>Відкрити захід</b>, щоб перевірити запис.</li>
+</ol>
+<p>У <b>Переліку за період</b> зберігаються дати, пошук і вибрані статуси з календаря. Для архівних записів увімкніть <b>Архів</b>. На телефоні пошук і статуси відкриваються під кнопкою <b>Фільтри</b>.</p>
+<figure><a href="images/calendar.png" class="shot" aria-label="Збільшити знімок. Календар із фільтрами, перемиканням періоду й кнопкою «Новий захід»."><img src="images/calendar.png" loading="lazy" decoding="async" alt="Календар із фільтрами, перемиканням періоду й кнопкою «Новий захід»."></a><figcaption>Пошук у календарі враховує вибраний період і статуси.</figcaption></figure>
+<figure><a href="images/calendar-new.png" class="shot" aria-label="Збільшити знімок. Панель створення заходу з вибором дати, часу й напряму."><img src="images/calendar-new.png" loading="lazy" decoding="async" alt="Панель створення заходу з вибором дати, часу й напряму."></a><figcaption>Вид заходу визначає, які поля та дії доступні.</figcaption></figure>
+<h3 id="move-event" tabindex="-1">Перенесіть або завершіть захід</h3>
+<p>Для спільної роботи в календарі виберіть підрозділ психологічної служби. Фільтр <b>Об’єкт</b> дає змогу знайти групову процедуру, іменну участь або отримувача-фахівця. У календарі колеги відображаються доступні реквізити заходу.</p>
+<ol>
+<li>Відкрийте захід у календарі. Для перенесення натисніть <b>Перенести</b>.</li>
+<li>Звірте попередній час. Оберіть нову дату й час, зазначте причину та підтвердьте. Якщо час зайнятий, натисніть <b>Перевірити час</b>, виберіть вільний інтервал і підтвердьте перенесення. Причина залишиться у формі.</li>
+<li>Після проведення відкрийте захід, внесіть фактичні відомості та виконайте дію завершення. Для прийому використовуйте <a href="#care-visit">«Завершити прийом»</a> у його записі.</li>
+</ol>
+<figure><a href="images/calendar-move.png" class="shot" aria-label="Збільшити знімок. Діалог перенесення заходу з попереднім і новим часом та полем причини."><img src="images/calendar-move.png" loading="lazy" decoding="async" alt="Діалог перенесення заходу з попереднім і новим часом та полем причини."></a><figcaption>Форма перенесення зберігає контекст події.</figcaption></figure>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Таблиця довідки"><table><thead><tr><th scope="col">Статус</th><th scope="col">Коли шукати</th></tr></thead><tbody><tr><th scope="row">Чернетка</th><td>Дані ще готують.</td></tr><tr><th scope="row">Заплановано</th><td>Заходу призначено дату.</td></tr><tr><th scope="row">Перенесено</th><td>Місце в розкладі змінено. Причина в картці.</td></tr><tr><th scope="row">Виконано</th><td>Факт проведення зафіксовано.</td></tr><tr><th scope="row">Прострочено</th><td>Минув строк контрольного заходу.</td></tr><tr><th scope="row">Скасовано</th><td>Проведення скасовано. Причина в картці.</td></tr></tbody></table></div>
+<h3 id="tasks" tabindex="-1">Опрацюйте задачу</h3>
+<ol>
+<li>У бічному меню виберіть <b>Задачі</b>. Відкрити активне доручення також можна з робочого столу через <b>Моя робота → Поручення</b>. На дошці задачі згруповано за станом. У списку натисніть <b>Мої</b>, щоб знайти свої доручення й окремо призначені підзадачі.</li>
+<li>Відкрийте доручення, перевірте строк за київським часом і натисніть <b>Взяти в роботу</b>. Щоб створити власну задачу, натисніть <b>Нова задача</b>, введіть назву й натисніть <b>Створити</b>. Керівник може обрати виконавців.</li>
+<li>За потреби додайте підзадачу або захід. Кнопка <b>+ Захід</b> дає змогу запланувати новий захід чи знайти вже створений. Після закриття заходу ви повернетеся до його рядка. Щоб відмітити окремий крок, відкрийте підзадачу й натисніть <b>Завершити підзадачу</b>.</li>
+<li>Запишіть результат у коментарі, надішліть його й натисніть <b>Здати на перевірку</b>. Керівник може затвердити виконання або вибрати <b>На доопрацювання</b> та вказати причину. Якщо потрібні правки, відкрийте задачу, прочитайте зауваження, натисніть <b>Виправити</b> і після змін здайте її повторно.</li>
+</ol>
+<figure><a href="images/tasks.png" class="shot" aria-label="Збільшити знімок дошки задач"><img src="images/tasks.png" loading="lazy" decoding="async" alt="Дошка задач психолога з фільтрами та колонками від призначення до виконання."></a><figcaption>У фільтрі «Мої» видно задачі, у яких ви є виконавцем. Рішення керівника зберігається в журналі змін задачі.</figcaption></figure>
+<figure><a href="images/task-review.png" class="shot" aria-label="Збільшити знімок повернення на доопрацювання"><img src="images/task-review.png" loading="lazy" decoding="async" alt="Керівник зазначає, що виправити, перед поверненням задачі."></a><figcaption>Виконавець побачить це зауваження в картці задачі.</figcaption></figure>
+</section>
+<section class="chapter" id="testing" aria-labelledby="title-testing">
+<h2 id="title-testing" tabindex="-1">Тестування й результати</h2>
+<h3 id="pick-test" tabindex="-1">Виберіть спосіб роботи</h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Таблиця довідки"><table><thead><tr><th scope="col">Розділ</th><th scope="col">Для чого</th></tr></thead><tbody><tr><th scope="row">Каталог методик</th><td>Знайти методику, звірити доступну редакцію та спосіб роботи.</td></tr><tr><th scope="row">Призначені тестування</th><td>Відкрити призначення, продовжити сеанс або переглянути завершену спробу.</td></tr><tr><th scope="row">Результати тестування</th><td>Знайти збережений результат або перенести дані з паперового бланка.</td></tr><tr><th scope="row">Мої набори</th><td>Зберегти добірку методик для повторного використання.</td></tr></tbody></table></div>
+<figure><a href="images/catalog.png" class="shot" aria-label="Збільшити знімок. Каталог методик із пошуком, картками та переходом до наборів."><img src="images/catalog.png" loading="lazy" decoding="async" alt="Каталог методик із пошуком, картками та переходом до наборів."></a><figcaption>Тип дії видно в картці методики. Електронний запуск доступний для опублікованої редакції.</figcaption></figure>
+<figure><a href="images/assigned.png" class="shot" aria-label="Збільшити знімок. Журнал призначених тестувань із фільтрами та станами спроб."><img src="images/assigned.png" loading="lazy" decoding="async" alt="Журнал призначених тестувань із фільтрами та станами спроб."></a><figcaption>Відкрийте наявне призначення, щоб продовжити сеанс або переглянути результат.</figcaption></figure>
+<h3 id="assign" tabindex="-1">Призначте тест із прийому</h3>
+<ol>
+<li>Відкрийте КПС людини. Якщо тест стосується конкретної консультації або заходу, почніть із цього запису.</li>
+<li>Натисніть <b>Призначити тестування</b>. Звірте респондента й напрям роботи.</li>
+<li>Виберіть <b>Методика та редакція</b> або потрібний набір. Якщо Oscar запитує таблицю норм, оберіть її за правилами методики.</li>
+<li>Натисніть <b>Призначити та відкрити</b>. Звірте назву й статус призначення.</li>
+</ol>
+<figure><a href="images/test-assign.png" class="shot" aria-label="Збільшити знімок. Форма призначення з вибраним респондентом, методикою та редакцією."><img src="images/test-assign.png" loading="lazy" decoding="async" alt="Форма призначення з вибраним респондентом, методикою та редакцією."></a><figcaption>Призначення з прийому зберігає зв’язок із цим прийомом.</figcaption></figure>
+<p>Для окремого обстеження почніть із КПС або <b>Призначені тестування</b>. Для набору перевірте порядок методик. Продовжуйте його з картки того самого набору.</p>
+<h3 id="handoff" tabindex="-1">Передайте екран і проведіть тест</h3>
+<p>У наборі з кількох методик роз’яснення й згоду проходять перед кожною методикою. Після завершення респондент повертає пристрій психологу. Відновіть робочий сеанс своїм паролем, щоб відкрити результати цього призначення.</p>
+<ol>
+<li>У відкритому призначенні натисніть <b>Передати екран респонденту</b>. Підтвердьте особу та методику.</li>
+<li>Респондент читає інструкцію, підтверджує згоду й розуміння порядку дій та натискає <b>Розпочати тестування</b>. Він може попросити пояснення або відмовитися. Для очного сеансу використовується екран, підготовлений психологом.</li>
+<li>Респондент обирає варіант і натискає <b>Далі</b>. Після підтвердження Oscar зберігає відповідь і відкриває наступне запитання.</li>
+<li>Наприкінці респондент підтверджує завершення й повертає пристрій. Психолог натискає <b>Для психолога</b> та вводить свій пароль.</li>
+</ol>
+<figure><a href="images/test-handoff.png" class="shot" aria-label="Збільшити знімок. Діалог підтвердження передачі екрана з людиною та назвою тесту."><img src="images/test-handoff.png" loading="lazy" decoding="async" alt="Діалог підтвердження передачі екрана з людиною та назвою тесту."></a><figcaption>Звірте дані перед передачею пристрою.</figcaption></figure>
+<figure><a href="images/test-instruction.png" class="shot" aria-label="Збільшити знімок. Початковий екран респондента з інструкцією та підтвердженнями."><img src="images/test-instruction.png" loading="lazy" decoding="async" alt="Початковий екран респондента з інструкцією та підтвердженнями."></a><figcaption>Перед питаннями респондент читає інструкцію і підтверджує готовність.</figcaption></figure>
+<figure><a href="images/test-question.png" class="shot" aria-label="Збільшити знімок. Навчальне запитання з позначеним варіантом і кнопкою підтвердження."><img src="images/test-question.png" loading="lazy" decoding="async" alt="Навчальне запитання з позначеним варіантом і кнопкою підтвердження."></a><figcaption>Спочатку оберіть відповідь, потім підтвердьте її.</figcaption></figure>
+<figure><a href="images/test-finished.png" class="shot" aria-label="Збільшити знімок. Екран завершення очного тесту з кнопкою «Для психолога»."><img src="images/test-finished.png" loading="lazy" decoding="async" alt="Екран завершення очного тесту з кнопкою «Для психолога»."></a><figcaption>Після тесту поверніть пристрій психологу.</figcaption></figure>
+<aside class="note"><p>Після перерви відкрийте наявне призначення й перевірте статус та кількість підтверджених відповідей. Для наступної методики набору прочитайте її окрему інструкцію.</p></aside>
+<h3 id="review" tabindex="-1">Перегляньте результат і збережіть висновок</h3>
+<ol>
+<li>Відкрийте результат після повернення до кабінету або знайдіть його в КПС, прийомі чи журналі тестування.</li>
+<li>Скористайтеся переходами <b>Шкали</b>, <b>Висновки</b> та <b>Відповіді на запитання</b>. Звірте редакцію, дату і таблицю норм, якщо вона застосована.</li>
+<li>У блоці оцінки психолога внесіть спостереження й професійний висновок. Натисніть <b>Зберегти оцінку</b>.</li>
+<li>Щоб повернутися до запису, з якого призначили тест, натисніть <b>До прийому</b> або <b>До заходу</b>.</li>
+</ol>
+<figure><a href="images/test-result-top.png" class="shot" aria-label="Збільшити знімок. Службовий результат з редакцією, переходами до шкал, висновків і відповідей."><img src="images/test-result-top.png" loading="lazy" decoding="async" alt="Службовий результат з редакцією, переходами до шкал, висновків і відповідей."></a><figcaption>Результат відкривається в кабінеті психолога.</figcaption></figure>
+<figure><a href="images/test-review.png" class="shot" aria-label="Збільшити знімок. Поля професійної оцінки і спостережень психолога."><img src="images/test-review.png" loading="lazy" decoding="async" alt="Поля професійної оцінки і спостережень психолога."></a><figcaption>Збережіть власний висновок у блоці оцінки психолога.</figcaption></figure>
+<p>Oscar показує бали, висновки за правилами методики та професійну оцінку окремо. Для підтримуваних редакцій у відповідях доступний час по кожному пункту. У <b>Динаміці</b> звіряйте назви шкал і редакції перед порівнянням.</p>
+<h3 id="paper" tabindex="-1">Перенесіть результат із паперового бланка</h3>
+<ol>
+<li>У картці методики виберіть ручне внесення або відкрийте <b>Результати тестування → Внести результат вручну</b>.</li>
+<li>Виберіть респондента, методику і дату фактичного обстеження. У полі <b>Джерело результату</b> виберіть <b>Паперовий бланк · перенести відповіді</b> і оберіть редакцію, яка відповідає вашому бланку. Перенесіть відповіді та переходьте між сторінками кнопками <b>Наступні</b> й <b>Попередні</b>. Лічильник показує кількість повністю перенесених відповідей.</li>
+<li>Для способу <b>Паперовий бланк · внести готові показники</b> введіть уже визначені бали й натисніть <b>Обрати файл</b>, щоб додати скан у PDF або JPEG розміром до 10 МБ.</li>
+<li>Збережіть і відкрийте запис у журналі результатів або КПС. Звірте спосіб внесення, бали й вкладення.</li>
+</ol>
+<figure><a href="images/paper-question-pages.png" class="shot" aria-label="Збільшити знімок. Друга сторінка паперового бланка з номерами запитань і полями відповідей."><img src="images/paper-question-pages.png" loading="lazy" decoding="async" alt="Друга сторінка паперового бланка. Під заголовком «Запитання 13–24 із 40» видно запитання та варіанти відповідей."></a><figcaption>Номери над запитаннями допоможуть звірити місце з паперовим бланком.</figcaption></figure>
+<figure><a href="images/manual-result.png" class="shot" aria-label="Збільшити знімок. Форма ручного результату з полем «Джерело результату» та завантаженням скана."><img src="images/manual-result.png" loading="lazy" decoding="async" alt="Форма ручного результату з полем «Джерело результату» та завантаженням скана."></a><figcaption>Спосіб внесення залежить від доступної редакції та вихідного бланка.</figcaption></figure>
+<h3 id="own-method" tabindex="-1">Додайте власну картку методики</h3>
+<p>Відкрийте <b>Каталог методик → Налаштування назв і шкал → Власна методика</b>. Заповніть назву та шкали для ручного обліку. Електронну редакцію публікує <a href="#authoring">адміністратор</a>.</p>
+<figure><a href="images/methodic-settings.png" class="shot" aria-label="Збільшити знімок. Налаштування методик із кнопкою «Власна методика» та поверненням до каталогу."><img src="images/methodic-settings.png" loading="lazy" decoding="async" alt="Налаштування методик із кнопкою «Власна методика» та поверненням до каталогу."></a><figcaption>Після збереження картки поверніться до каталогу.</figcaption></figure>
+</section>
+<section class="chapter" id="ppv" aria-labelledby="title-ppv">
+<h2 id="title-ppv" tabindex="-1">Професійно-психологічний відбір</h2>
+<h3 id="ppv-case" tabindex="-1">Відкрийте справу ППВ</h3>
+<p>Відкрийте <b>Справи й звіти → Справи ППВ</b> (у попередньому вигляді — <b>Документи → Справи ППВ</b>). У журналі можна шукати за респондентом, станом або датами. Щоб переглянути справи однієї людини, у її КПС оберіть <b>Довідки ППВ → Справи ППВ респондента</b>. На вкладці <b>Історія</b> оберіть тип запису <b>Справа ППВ</b> й відкрийте потрібну справу. Кнопка <b>До картки респондента</b> поверне до історії з тим самим фільтром.</p>
+<ol>
+<li>Для нової справи натисніть <b>Зареєструвати справу</b>.</li>
+<li>Виберіть кандидата з КПС. Вкажіть направлення або відмітьте звернення телефоном. Номер і дату направлення можна уточнити після отримання документа.</li>
+<li>Збережіть справу. При повторному зверненні за потреби зв’яжіть її із завершеною попередньою справою.</li>
+</ol>
+<figure><a href="images/selection.png" class="shot" aria-label="Збільшити знімок. Журнал справ ППВ з фільтрами та кнопкою «Зареєструвати справу»."><img src="images/selection.png" loading="lazy" decoding="async" alt="Журнал справ ППВ з фільтрами та кнопкою «Зареєструвати справу»."></a><figcaption>Журнал містить окремий запис для кожної процедури відбору.</figcaption></figure>
+<h3 id="ppv-work" tabindex="-1">Ведіть етапи та матеріали</h3>
+<p>Чинний попередній висновок, зокрема з іншого підрозділу, відображається у справі. Реєстрація звернення залишається доступною. Для продовження повторного відбору керівник фіксує рішення; у передбаченому випадку долучіть підписану підставу. Вихідне направлення оформлюється окремим записом у цій справі.</p><figure><a href="images/process-ppv.png" class="shot" aria-label="Збільшити знімок. Перевірка попереднього висновку у справі ППВ."><img src="images/process-ppv.png" loading="lazy" decoding="async" alt="Перевірка попереднього висновку у справі ППВ."></a><figcaption>Перевірка попереднього висновку у справі ППВ.</figcaption></figure>
+<ol>
+<li>Відкрийте справу, звірте особу, направлення, відповідального і поточний етап.</li>
+<li>Підготуйте форму волевиявлення Г.I. Долучіть підписаний документ і окремо зафіксуйте рішення щодо участі та запису. Якщо потрібне представництво, додайте підтвердний документ.</li>
+<li>У міру проведення записуйте фактичні етапи від підготовки до V. Для призупинення, поновлення або припинення участі оберіть відповідну дію.</li>
+<li>Долучіть матеріали цієї процедури. Це можуть бути захід, бесіда, набір, спроба, результат, довідка чи протокол. Звірте належність документів перед внесенням.</li>
+<li>Завершення справи фіксуйте за оформленим рішенням і підписаним протоколом. Сформуйте доступний проєкт Г.IV або передайте оформлену довідку на реєстрацію за <a href="#document-routing">порядком роботи з документами</a>.</li>
+</ol>
+<figure><a href="images/selection-case.png" class="shot" aria-label="Збільшити знімок. Картка справи ППВ зі станом, поточним етапом, реквізитами та описом справи."><img src="images/selection-case.png" loading="lazy" decoding="async" alt="Картка справи ППВ зі станом, поточним етапом, реквізитами та описом справи."></a><figcaption>Стан і реквізити видно одразу. Скан, матеріали та форми відкриваються в описі справи.</figcaption></figure>
+<aside class="note"><p>Oscar веде облік проведених дій та оформлених рішень. Підписані форми Г.II і Г.III долучають для реєстрації. Рішення щодо професійної придатності оформлюють уповноважені фахівці.</p></aside>
+</section>
+<section class="chapter" id="training" aria-labelledby="title-training">
+<h2 id="title-training" tabindex="-1">Професійно-психологічна підготовка</h2>
+<h3 id="training-plan" tabindex="-1">Заплануйте заняття за темою</h3>
+<ol>
+<li>Відкрийте <b>Планування → Облік ППсП → Річний план</b>. Виберіть рік і знайдіть тему свого підрозділу. Щоб внести нову тему з програми, натисніть <b>Додати тему</b>. Укажіть підрозділ, тему й планові навчальні години. Якщо програмою визначена тривалість навчальної години, укажіть її у хвилинах.</li>
+<li>У рядку теми відкрийте <b>Матеріали</b>, щоб переглянути конспект, посилання або файл. Автор теми й адміністратор можуть додати матеріал.</li>
+<li>У цьому ж рядку натисніть <b>Запланувати заняття</b>. Тема й підрозділ уже заповнені. Звірте дату, додайте відомих учасників. Якщо група більша за поіменний список, укажіть загальну планову кількість. Для змішаної групи в полі категорії можна залишити <b>Не вказано</b>. Натисніть <b>Запланувати</b>. Відкриється облік цього заняття.</li>
+</ol>
+<figure><a href="images/training-plan.png" class="shot" aria-label="Збільшити річний план ППсП"><img src="images/training-plan.png" loading="lazy" decoding="async" alt="Річний план. Поруч із темою підрозділу доступні планування заняття та матеріали."></a><figcaption>Щоб заняття було прив’язане до теми, почніть із рядка річного плану.</figcaption></figure>
+<h3 id="training-attendance" tabindex="-1">Внесіть явку й години</h3>
+<ol>
+<li>Щоб повернутися до заняття пізніше, відкрийте <b>Журнал занять</b>, виберіть період та натисніть у рядку <b>Внести облік</b> або <b>Переглянути</b>.</li>
+<li>Зазначте вид підготовки, метод, місце, ведучого та планові години заняття. Для запрошеного ведучого оберіть <b>Зазначити ім’я керівника</b> й введіть його ім’я.</li>
+<li>Після заняття внесіть фактичні навчальні години. Біля кожного учасника зазначте явку й зараховані години. Якщо участь ще перевіряєте, залиште <b>Ще не відмічено</b>. Для присутнього порожнє поле годин означає, що обсяг невідомий. У полі для цивільних укажіть лише тих, кого немає в поіменному списку.</li>
+<li>Натисніть <b>Зберегти облік → До завершення заняття → Виконано</b>. Якщо журнал охоплює всю групу і явку підтверджено, загальну чисельність можна залишити порожньою. За неповного списку внесіть загальну кількість присутніх, якщо вона відома. Підтвердьте завершення. Фактичні години з’являться на вкладці <b>Звіт</b>.</li>
+</ol>
+<figure><a href="images/training-session.png" class="shot" aria-label="Збільшити приклад обліку явки"><img src="images/training-session.png" loading="lazy" decoding="async" alt="У рядку учасника позначено присутність і зараховано дві навчальні години."></a><figcaption>Участь, зараховані години та індивідуальний результат фіксуються окремо для кожної людини.</figcaption></figure>
+<p>Після перенесення на іншу дату відкрийте журнал, звірте відомості та натисніть <b>Зберегти облік</b>. Якщо розпочався новий рік, оберіть тему нового плану або <b>Без прив’язки до річного плану</b>.</p>
+<p>У розділі <b>Домашні завдання та відгуки</b> оберіть отримувачів, задайте строк та відмітьте дату виконання для кожного. Вводити оцінки теми й ведучого можна після підтвердження бланка закладу.</p>
+</section>
+<section class="chapter" id="adaptation" aria-labelledby="title-adaptation">
+<h2 id="title-adaptation" tabindex="-1">Адаптаційна робота</h2>
+<h3 id="adaptation-stage" tabindex="-1">Відкрийте етап адаптації</h3>
+<p>Коли підтверджено перший контракт, внесіть дату та підставу кадрової зміни в КПС. Керівник відкриває період адаптації окремою дією. Якщо період уже зареєстровано, відкрийте наявний.</p>
+<ol>
+<li>На <b>Робочому столі</b> розгорніть <b>Строки адаптації</b> та виберіть людину й етап. У картці людини відкриті етапи доступні в розділі <b>Робота з людиною</b>, завершені — в <b>Історії</b>.</li>
+<li>На сторінці <b>Період адаптації</b> звірте ім’я людини, дату зарахування, плановий строк і відповідального психолога.</li>
+<li>Натисніть <b>Запланувати зустріч</b>. Якщо потрібне тестування, відкрийте зустріч і натисніть <b>Призначити тестування</b>. Кнопка <b>До етапу адаптації</b> поверне до пов’язаного етапу. У календарі зустріч можна знайти за прізвищем.</li>
+</ol>
+<figure><a href="images/adaptation.png" class="shot" aria-label="Збільшити знімок. Період адаптації з відповідальним психологом, етапами й строками."><img src="images/adaptation.png" loading="lazy" decoding="async" alt="Період адаптації з відповідальним психологом, етапами й строками."></a><figcaption>Розгорніть потрібний етап, щоб переглянути його записи або запланувати зустріч.</figcaption></figure>
+<h3 id="adaptation-result" tabindex="-1">Зафіксуйте роботу й оформіть результат</h3>
+<ol>
+<li>У картці етапу внесіть фактичні дати, проведене обстеження й бесіду, спостереження та висновок.</li>
+<li>Натисніть <b>Зберегти етап</b>, щоб продовжити роботу пізніше. Для завершення вкажіть фактичні дати й висновок та натисніть <b>Завершити етап</b>. У завершеному етапі видно висновок, внесені записи та <b>Проєкт довідки</b> Г.XIII. <b>Індивідуальну картку</b> Г.XII можна завантажити й під час роботи.</li>
+<li>Після завершення етапу натисніть <b>Передати підписану довідку</b> й оберіть психолога-діловода. <a href="#document-routing">Порядок реєстрації довідок.</a></li>
+<li>Якщо потрібне продовження, виберіть <b>Додатковий етап</b> і вкажіть підставу та дати. Коли всі застосовні етапи завершені, відкрийте <b>Реквізити періоду</b>, позначте <b>Завершити період</b> і натисніть <b>Зберегти період</b>.</li>
+</ol>
+<p>Коли керівник передає ведення періоду іншому психологу, призначений психолог відкриває його зі списку <b>Строки адаптації</b> в межах чинного доручення.</p>
+</section>
+<section class="chapter" id="screening" aria-labelledby="title-screening">
+<h2 id="title-screening" tabindex="-1">Скринінгове обстеження</h2>
+<h3 id="screening-event" tabindex="-1">Заплануйте скринінг і внесіть результат</h3>
+<ol>
+<li>Для іменного скринінгу відкрийте <b>Планування → Календар заходів → Новий захід</b>. Виберіть <b>Скринінг</b>, додайте людину й натисніть <b>Запланувати</b>.</li>
+<li>Відкрийте цей захід. Для електронної методики натисніть <b>Призначити тестування</b> і <a href="#assign">передайте екран респонденту</a>. Для паперової методики натисніть <b>Внести результат із бланка</b> та виберіть <a href="#paper">відповіді або готові показники</a>. Якщо в заході кілька учасників, спочатку виберіть людину.</li>
+<li>Результат відкривається за назвою методики в блоці <b>Внесено за цим заходом</b>. Його також можна знайти в історії КПС респондента.</li>
+<li>Для скринінгу всього підрозділу відкрийте <b>Планування → Дослідження підрозділів → Новий захід</b>. Виберіть <b>Скринінг</b>, укажіть підрозділ і заплануйте захід. Відкрийте його в цьому ж списку й розгорніть <b>Групові дослідження</b> для <a href="#group-paper">паперового протоколу</a> або <a href="#anonymous">анонімного опитування</a>.</li>
+<li>Після проведення натисніть <b>Виконано</b> й перевірте фактичну кількість учасників. Щоб знову відкрити завершений захід у календарі, увімкніть фільтр <b>Виконано</b>.</li>
+</ol>
+<figure><a href="images/screening.png" class="shot" aria-label="Збільшити знімок. Відкритий захід напряму «Скринінг» із доступом до групових досліджень."><img src="images/screening.png" loading="lazy" decoding="async" alt="Відкритий захід напряму «Скринінг» із доступом до групових досліджень."></a><figcaption>Почніть зі свого заходу, щоб зв’язати з ним результати.</figcaption></figure>
+</section>
+<section class="chapter" id="spd" aria-labelledby="title-spd">
+<h2 id="title-spd" tabindex="-1">Соціально-психологічна діагностика</h2>
+<h3 id="group-paper" tabindex="-1">Зведіть групові паперові бланки</h3>
+<ol>
+<li>У календарі відкрийте груповий захід <b>СПД</b> або <b>Скринінг</b>. Розгорніть <b>Групові дослідження</b>.</li>
+<li>Виберіть методику. Заповніть підрозділ, підставу та дати дослідження.</li>
+<li>Вкажіть спискову чисельність та кількість отриманих і виключених бланків. Для виключень зазначте причину. Якщо потрібно, розгорніть <b>Показники за запитаннями</b>.</li>
+<li>Збережіть чернетку та звірте облік. Внесіть висновок, адресата й реєстраційні дані та натисніть <b>Завершити й зафіксувати</b>. Якщо бракує обов’язкових даних, форма переведе до першого незаповненого поля. Після завершення відкрийте доступні документи Г.V–VII у цьому заході.</li>
+</ol>
+<figure><a href="images/group-paper.png" class="shot" aria-label="Збільшити знімок. Групові дослідження у відкритій картці заходу з методикою, підрозділом і датами."><img src="images/group-paper.png" loading="lazy" decoding="async" alt="Групові дослідження у відкритій картці заходу з методикою, підрозділом і датами."></a><figcaption>Групові дані зберігаються в заході підрозділу.</figcaption></figure>
+<p>Групові процедури додатка А охоплюють психологічний клімат, соціометрію, морально-психологічний стан, готовність до виконання обов’язків, авторитет і лідерство. Виберіть той спосіб обліку, який доступний для методики. Груповий підсумок відкривайте в заході.</p>
+<h3 id="anonymous" tabindex="-1">Проведіть анонімне опитування</h3>
+<ol>
+<li>У груповому заході відкрийте <b>Групові дослідження → Анонімне опитування</b>.</li>
+<li>Введіть кількість одноразових посилань і натисніть <b>Створити посилання</b>. Передайте учасникам по одному посиланню без іменного списку.</li>
+<li>Учасник відкриває анкету, підтверджує відповіді та надсилає її. Після закінчення прийому натисніть <b>Завершити збір</b> і підтвердьте.</li>
+<li>Відкрийте підсумок у тому самому заході. Розподіли відповідей доступні від п’яти прийнятих анкет.</li>
+</ol>
+<figure><a href="images/group-anonymous.png" class="shot" aria-label="Збільшити знімок. Панель анонімного опитування перед створенням одноразових посилань."><img src="images/group-anonymous.png" loading="lazy" decoding="async" alt="Панель анонімного опитування перед створенням одноразових посилань."></a><figcaption>Створіть посилання після звірки кількості учасників.</figcaption></figure>
+<figure><a href="images/group-summary.png" class="shot" aria-label="Збільшити знімок. Підсумок закритого збору та розподіл відповідей."><img src="images/group-summary.png" loading="lazy" decoding="async" alt="Підсумок закритого збору та розподіл відповідей."></a><figcaption>Після завершення доступні кількість анкет і групове зведення.</figcaption></figure>
+<p>Коротка анкета з клімату та повний паперовий бланк мають окремий порядок обліку. У короткій анкеті доступні частоти відповідей.</p>
+</section>
+<section class="chapter" id="care" aria-labelledby="title-care">
+<h2 id="title-care" tabindex="-1">Психологічна допомога і супровід</h2>
+<h3 id="care-visit" tabindex="-1">Проведіть разовий прийом</h3>
+<ol>
+<li>На робочому столі в блоці <b>Поточний супровід</b> відкрийте список і виберіть людину. У картці відкрийте наявний прийом або натисніть <b>Розпочати прийом</b>. У попередньому вигляді скористайтеся <b>Супровід → Додати прийом</b>. У календарі знайдіть прийом за прізвищем у полі <b>Пошук у періоді</b>, відкрийте захід <b>Допомога</b> і натисніть <b>Запис прийому</b>.</li>
+<li>Укажіть дату й за потреби час. У записі виберіть вид послуги та внесіть обставини, спостереження, надану допомогу й висновок. Додайте рекомендації або домовленість для наступної зустрічі.</li>
+<li>Натисніть <b>Зберегти запис</b>, якщо робота ще триває. Після проведення натисніть <b>Завершити прийом</b>. Для виправлення завершеного запису скористайтеся <b>Внести уточнення</b> і вкажіть причину.</li>
+<li>Якщо ви починали з робочого столу, натисніть <b>До робочого столу</b>. Після переходу з календаря виберіть <b>До заходу</b>. Із прийому також можна <a href="#assign">призначити тест</a>.</li>
+</ol>
+<p>Щоб перервати введення, дочекайтеся повідомлення <b>Чернетку збережено на сервері</b>. Коли знову відкриєте той самий запис або форму, натисніть <b>Відновити чернетку</b>. Її бачите тільки ви, поки маєте доступ до цієї роботи. Так само можна продовжити план допомоги, етап адаптації чи заповнення реквізитів у відкритій справі ППВ. У процедурному записі ППВ підтвердження та підписаний документ потрібно вибрати під час оформлення.</p>
+<figure><a href="images/process-draft.png" class="shot" aria-label="Збільшити знімок чернетки прийому"><img src="images/process-draft.png" loading="lazy" decoding="async" alt="У формі прийому видно повідомлення про збережену чернетку."></a><figcaption>Після відновлення перевірте введені відомості й натисніть «Зберегти запис».</figcaption></figure>
+<figure><a href="images/care-history.png" class="shot" aria-label="Збільшити знімок. Історія супроводу в КПС з прийомами і кнопкою «Додати прийом»."><img src="images/care-history.png" loading="lazy" decoding="async" alt="Історія супроводу в КПС з прийомами і кнопкою «Додати прийом»."></a><figcaption>Почніть із наявного прийому або створіть новий.</figcaption></figure>
+<figure><a href="images/care-visit.png" class="shot" aria-label="Збільшити знімок. Запис консультації та короткий підсумок попереднього прийому."><img src="images/care-visit.png" loading="lazy" decoding="async" alt="Запис консультації та короткий підсумок попереднього прийому."></a><figcaption>Запис відкривається з картки людини або із заходу календаря.</figcaption></figure>
+<h3 id="care-plan" tabindex="-1">Складіть план і заплануйте наступний контакт</h3>
+<p>У плані відповідальний психолог може підготувати передачу, обрати наступного фахівця та зазначити матеріали для нього. Керівник підтверджує передачу. Після набуття повноважень наступний фахівець відкриває той самий план.</p><figure><a href="images/process-handover.png" class="shot" aria-label="Збільшити знімок. Підготовка передачі плану допомоги."><img src="images/process-handover.png" loading="lazy" decoding="async" alt="Підготовка передачі плану допомоги."></a><figcaption>Підготовка передачі плану допомоги.</figcaption></figure>
+<ol>
+<li>Після збереження прийому натисніть <b>Створити план допомоги</b> або <b>Продовжити чинний план</b>, якщо він уже є.</li>
+<li>Вкажіть запит, оберіть фактичне рішення людини щодо участі та перевірте дату. Якщо людина погодилась, запишіть цілі й ознаки змін. За потреби зазначте обсяг координації та окремі дозволи. Натисніть <b>Зберегти план</b>.</li>
+<li>Натисніть <b>Запланувати наступний контакт</b>. Після створення зустрічі перевірте попередні домовленості та чинний план. Кнопка <b>До попереднього прийому</b> поверне до запису, з якого ви відкрили контакт.</li>
+<li>У <b>Документах прийому</b> відкрийте потрібну форму. Реєстрація підписаної довідки виконується за <a href="#document-routing">окремим порядком</a>.</li>
+</ol>
+<figure><a href="images/care-plan.png" class="shot" aria-label="Збільшити знімок. Форма плану допомоги з цілями, ознаками змін і рішенням щодо участі."><img src="images/care-plan.png" loading="lazy" decoding="async" alt="Форма плану допомоги з цілями, ознаками змін і рішенням щодо участі."></a><figcaption>До плану можна повертатися в наступних прийомах.</figcaption></figure>
+<figure><a href="images/care-documents.png" class="shot" aria-label="Збільшити знімок. Дії для отримання плану, згоди, щоденника і проєкту довідки."><img src="images/care-documents.png" loading="lazy" decoding="async" alt="Дії для отримання плану, згоди, щоденника і проєкту довідки."></a><figcaption>Доступні форми залежать від стану запису та наявності плану.</figcaption></figure>
+</section>
+<section class="chapter" id="recovery" aria-labelledby="title-recovery">
+<h2 id="title-recovery" tabindex="-1">Психологічне відновлення</h2>
+<h3 id="recovery-event" tabindex="-1">Заплануйте і зафіксуйте відновлення</h3>
+<ol>
+<li>Для індивідуальної зустрічі відкрийте КПС людини. У розділі <b>Документи та інші дії</b> виберіть <b>Журнал супроводу → Запланувати відновлення</b>. Респондента вже вибрано. Для групи відкрийте <b>Календар заходів → Новий захід → Відновлення</b> і виберіть <b>Групова</b>.</li>
+<li>Укажіть дату й зміст зустрічі. Для групи можна зазначити підрозділ, планову кількість і додати відомих учасників. Імена всіх учасників знати необов’язково. Натисніть <b>Запланувати</b>. Відкрити зустріч можна з календаря або з журналу супроводу запрошеної людини.</li>
+<li>У професійному записі за потреби вкажіть метод, фактичну тривалість, спостереження, висновок і рекомендації. Після зустрічі натисніть <b>Виконано</b>. У полі <b>Загальний результат для календаря</b> запишіть короткий підсумок.</li>
+<li>Введіть фактичну кількість присутніх. Для індивідуальної зустрічі вкажіть <b>1</b>, якщо людина прийшла, або <b>0</b>, якщо була відсутня. Для групи внесіть загальну кількість і позначте присутніх, яких знаєте поіменно. Підтвердьте завершення.</li>
+</ol>
+<figure><a href="images/recovery.png" class="shot" aria-label="Збільшити професійний запис відновлення"><img src="images/recovery.png" loading="lazy" decoding="async" alt="Професійний запис групової зустрічі з методом, тривалістю та рекомендаціями."></a><figcaption>Професійні нотатки заповнює психолог, який веде зустріч.</figcaption></figure>
+<figure><a href="images/recovery-attendance.png" class="shot" aria-label="Збільшити приклад обліку присутності"><img src="images/recovery-attendance.png" loading="lazy" decoding="async" alt="Із восьми запланованих учасників прийшло шестеро. Одного учасника підтверджено поіменно."></a><figcaption>У звіті психолога буде одна зустріч і шість відвідувань. У КПС факт участі з’явиться тільки в позначеної людини.</figcaption></figure>
+<p>У КПС відкрийте <b>Журнал супроводу → Підтверджена участь</b> або <b>Зведений звіт респондента → Відновлювальні зустрічі</b>. Щоб виправити запис, відкрийте завершену зустріч, натисніть <b>Уточнити запис</b>, внесіть зміни й підставу та натисніть <b>Зберегти уточнення</b>. Попередні редакції доступні в <b>Історії професійного запису</b>.</p>
+</section>
+<section class="chapter" id="other" aria-labelledby="title-other">
+<h2 id="title-other" tabindex="-1">Додаткові заходи</h2>
+<h3 id="other-event" tabindex="-1">Внесіть захід поза основними напрямами</h3>
+<ol>
+<li>Відкрийте <b>Календар заходів → Новий захід → Додаткові</b>. Укажіть дату та зміст. За потреби розгорніть <b>Підрозділ та учасники</b>. Для роботи без поіменного списку достатньо загальної інформації про захід. Декомпресію обліковуйте в напрямі <a href="#recovery-event">Відновлення</a>.</li>
+<li>У блоці <b>Облік додаткової роботи</b> виберіть вид і вкажіть підставу або документ обліку. Для супервізії та навчання психологів можна обрати <b>Отримувача-фахівця</b>. Він побачить захід у календарі через фільтр <b>Об’єкт → Отримувач-фахівець</b>. Проведення заходу зараховується виконавцю.</li>
+<li>Натисніть <b>Запланувати</b>. Якщо це чернетка, її можна зберегти і запланувати пізніше. Після проведення відкрийте картку й натисніть <b>Виконано</b>. Внесіть підсумок і фактичну кількість присутніх, якщо її знаєте. Якщо ніхто не прийшов, укажіть <b>0</b>. Якщо чисельність невідома, залиште поле порожнім. Для заходу з визначеним видом роботи можна також указати фактичну тривалість у хвилинах.</li>
+<li>Щоб виправити облік, у завершеному заході натисніть <b>Уточнити облік</b>, внесіть зміни й підставу та натисніть <b>Зберегти уточнення</b>. Попередні значення чисельності й тривалості можна переглянути в <b>Журналі змін</b>.</li>
+</ol>
+<figure><a href="images/other-event.png" class="shot" aria-label="Збільшити приклад планування супервізії"><img src="images/other-event.png" loading="lazy" decoding="async" alt="Для супервізії вказано підставу й обрано фахівця, який отримує підтримку."></a><figcaption>Отримувача супервізії обирають окремо від відповідальних психологів.</figcaption></figure>
+<figure><a href="images/other-result.png" class="shot" aria-label="Збільшити результат додаткового заходу"><img src="images/other-result.png" loading="lazy" decoding="async" alt="Результат зустрічі з підтримки дітей. Тривалість 45 хвилин, присутні п’ятеро."></a><figcaption>У завершеній картці видно фактичні показники, загальний результат і дію для уточнення обліку.</figcaption></figure>
+<p>У <b>Звітах</b> виберіть напрям <b>Додаткові</b> та розділ <b>Заходи календаря</b>. Кнопка <b>Відкрити запис</b> веде до картки заходу. Для річного підсумку виберіть <b>Рік</b> і розгорніть <b>Контроль службового навантаження</b>. Сумарний час додаткової роботи в цьому звіті подано в годинах.</p>
+</section>
+<section class="chapter" id="documents" aria-labelledby="title-documents">
+<h2 id="title-documents" tabindex="-1">Документи й реєстрація</h2>
+<h3 id="clinical-journals" tabindex="-1">Знайдіть бесіду, довідку або протокол</h3>
+<ol>
+<li>У КПС відкрийте <b>Бесіди</b>, <b>Довідки ППВ</b> або <b>Протоколи</b>. Для пошуку серед кількох людей у меню <b>Справи й звіти</b> оберіть журнал <b>Психодіагностичні бесіди</b>, <b>Довідки ППВ</b> або <b>Протоколи ППВ</b>.</li>
+<li>Для нового запису виберіть респондента, зазначте дату й заповніть поля форми. Збережіть запис. Якщо вибрали іншу людину помилково, натисніть <b>Змінити</b>. Після підтвердження відкриється порожня форма.</li>
+<li>Після збереження натисніть <b>Відкрити запис</b> у журналі. Пізніше документ можна знайти в КПС або за фільтрами журналу. Якщо документ належить до справи ППВ, звірте його у <a href="#ppv-work">матеріалах справи</a>.</li>
+</ol>
+<figure><a href="images/interviews.png" class="shot" aria-label="Збільшити знімок. Журнал психодіагностичних бесід із фільтром за респондентом."><img src="images/interviews.png" loading="lazy" decoding="async" alt="Журнал психодіагностичних бесід із фільтром за респондентом."></a><figcaption>Виберіть респондента у фільтрі. Дату бесіди видно в журналі.</figcaption></figure>
+<h3 id="document-routing" tabindex="-1">Підготуйте та зареєструйте довідку</h3>
+<p>Завантажте доступний бланк або проєкт із прийому, етапу адаптації чи справи ППВ. Для реєстрації потрібен скан підписаної довідки у форматі PDF або JPEG.</p>
+<ul>
+<li><b>Довідка за прийомом (Г.IX).</b> Після завершення прийому психолог передає довідку обраному діловоду. Діловод відкриває <b>Довідки Г.IX до реєстрації</b> на робочому столі, звіряє отримувача, додає скан, дату видачі та номер у журналі ДСК.</li>
+<li><b>Довідка з адаптації.</b> Після завершення етапу відповідальний психолог обирає діловода й указує отримувача. Діловод відкриває переданий скан на <b>Робочому столі → Реєстрація довідок адаптації</b>, звіряє отримувача та вносить номер і дату видачі.</li>
+<li><b>Довідка ППВ.</b> У справі долучіть скан потрібної форми й оберіть діловода. Діловод знаходить документ у <b>Справи ППВ → Довідки до реєстрації</b> та вносить номер і дату реєстрації.</li>
+</ul>
+<p>Для зведеного примірника за період скористайтеся <a href="#person-report">звітом респондента</a>.</p>
+<h3 id="forms" tabindex="-1">Де шукати форми додатка Г</h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Таблиця довідки"><table><thead><tr><th scope="col">Форма</th><th scope="col">Робоче місце</th></tr></thead><tbody><tr><th scope="row">Г.I</th><td>Волевиявлення. Бланк у справі ППВ, підписаний примірник долучають.</td></tr><tr><th scope="row">Г.II–III</th><td>Підсумкова довідка та довідка другого етапу. У справі ППВ долучають скани підписаних форм для реєстрації.</td></tr><tr><th scope="row">Г.IV</th><td>Проєкт протоколу ППВ у картці справи.</td></tr><tr><th scope="row">Г.V–VII</th><td>Графік доступний після збереження групового протоколу. Протокол і звіт відкриваються після фіксації результатів дослідження.</td></tr><tr><th scope="row">Г.VIII–XI</th><td>План допомоги, проєкт довідки, щоденник спостережень і згода. Відкриваються в документах прийому.</td></tr><tr><th scope="row">Г.XII–XIII</th><td>Індивідуальна картка та проєкт підсумкової довідки. Відкриваються в етапі адаптації, проєкт довідки доступний після завершення етапу.</td></tr></tbody></table></div>
+</section>
+<section class="chapter" id="reports" aria-labelledby="title-reports">
+<h2 id="title-reports" tabindex="-1">Звіти й витяги</h2>
+<h3 id="my-report" tabindex="-1">Перегляньте роботу за період</h3>
+<p>Для перегляду власного навантаження виберіть період <b>Рік</b>. Розгорніть <b>Контроль службового навантаження</b>, щоб переглянути кількість заходів, прийомів, відвідувань і навчальних годин. За відсутності річної чисельності для розрахунку відсотків відображаються абсолютні показники.</p>
+<ol>
+<li>Відкрийте <b>Справи й звіти → Звіти</b> (у попередньому вигляді — <b>Документи → Звіти</b>). Виберіть готовий період або введіть дати у поля <b>Від</b> і <b>До</b>. За потреби виберіть напрям роботи.</li>
+<li>Психолог бачить звіт за своєю роботою. Керівник із відповідними повноваженнями може вибрати область <b>Психолог</b>, <b>Центр</b> або <b>Підрозділ</b>. Для підрозділу доступні назви з історії записів і варіант <b>Без відомостей про підрозділ</b>.</li>
+<li>Натисніть показник, щоб перейти до його записів. У <b>Розділах звіту</b> виберіть, що включити до зведення. Виконання плану, години ППсП і відвідування відкриваються в <b>Додаткових показниках</b>, якщо доступні дані.</li>
+</ol>
+<figure><a href="images/reports.png" class="shot" aria-label="Збільшити знімок. Сторінка «Звіти» з періодом, напрямом і підсумковими показниками."><img src="images/reports.png" loading="lazy" decoding="async" alt="Сторінка «Звіти» з періодом, напрямом і підсумковими показниками."></a><figcaption>Почніть із перевірки періоду та області звіту.</figcaption></figure>
+<h3 id="person-report" tabindex="-1">Підготуйте звіт за людиною</h3>
+<p>Щоб переглянути проходження методик однієї людини, у її КПС відкрийте <b>Історія → Звіт за тестуванням</b>. Для огляду прийомів, методик та інших подій за період виберіть <b>Зведений звіт респондента</b>.</p>
+<ol>
+<li>У звіті за тестуванням виберіть період і напрям роботи. Кнопка <b>Відкрити результат</b> веде до протоколу або до запису з готовими показниками.</li>
+<li>Для друку натисніть <b>Підготувати до друку</b>. Спочатку позначок немає. Позначте потрібні проходження або натисніть <b>Вибрати всі</b>. Нижче перегляньте вибрані результати зі шкалами та натисніть <b>Друк / PDF</b>. Після зміни фільтрів залишаються позначеними тільки видимі проходження.</li>
+<li>У зведеному звіті виберіть період і розділи. Натисніть показник, щоб відкрити записи. Для робочої копії без реєстраційного номера виберіть <b>Друк КПС · DOC</b> або <b>Друк КПС · PDF</b>.</li>
+<li>Керівник із правом видачі відкриває <b>Зареєстровані примірники</b> і натискає <b>Підготувати примірник</b>. Перевірте період і розділи, укажіть отримувача й реєстраційний номер, потім натисніть <b>Видати примірник</b>. Файли DOC, DOCX і PDF зʼявляться біля номера. Щоб виправити виданий документ, виберіть <b>Нова редакція</b> й запишіть підставу.</li>
+</ol>
+<figure><a href="images/process-print.png" class="shot" aria-label="Збільшити знімок. Вибір окремих проходжень для звіту за тестуванням."><img src="images/process-print.png" loading="lazy" decoding="async" alt="Вибір окремих проходжень для звіту за тестуванням."></a><figcaption>Позначено два з трьох проходжень. До друку увійдуть обидва позначені результати.</figcaption></figure>
+<figure><a href="images/summary-person.png" class="shot" aria-label="Збільшити знімок. Зведений звіт респондента з періодом, показниками й складом."><img src="images/summary-person.png" loading="lazy" decoding="async" alt="Зведений звіт респондента з періодом, показниками й складом."></a><figcaption>Зведений звіт включає записи за доступними розділами.</figcaption></figure>
+<figure><a href="images/issue-report.png" class="shot" aria-label="Збільшити знімок. Форма видачі примірника з полями отримувача та реєстраційного номера."><img src="images/issue-report.png" loading="lazy" decoding="async" alt="Форма видачі примірника з полями отримувача та реєстраційного номера."></a><figcaption>Форма видачі доступна за відповідними повноваженнями.</figcaption></figure>
+</section>
+<section class="chapter" id="access" aria-labelledby="title-access">
+<h2 id="title-access" tabindex="-1">Права, психологи й редакції</h2>
+<h3 id="roles" tabindex="-1">Перевірте права перед роботою</h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Таблиця довідки"><table><thead><tr><th scope="col">Хто</th><th scope="col">Що відкриває в Oscar</th></tr></thead><tbody><tr><th scope="row">Психолог</th><td>Працює із закріпленими людьми, своїми заходами, тестами й документами. Доступ до конкретного напряму визначається закріпленням.</td></tr><tr><th scope="row">Адміністратор із повноваженнями керівника</th><td>Переглядає звіти за дозволеними областями, відкриває періоди адаптації та видає зведені примірники.</td></tr><tr><th scope="row">Психолог-діловод</th><td>Реєструє довідки, передані йому або доступні в призначених заходах.</td></tr><tr><th scope="row">Адміністратор</th><td>Керує обліковими записами та електронними редакціями. Для дій керівника потрібне окреме призначення.</td></tr><tr><th scope="row">Респондент</th><td>Працює в підготовленому очному сеансі або відкриває видане посилання на анонімну групову анкету.</td></tr></tbody></table></div>
+<p>Якщо потрібної кнопки немає, звірте роль, чинне закріплення та статус запису. Відповідальний за доступ може перевірити обліковий запис і область роботи.</p>
+<h3 id="psychologists" tabindex="-1">Керуйте обліковими записами</h3>
+<p>У ролі адміністратора відкрийте <b>Психологи</b>. Біля потрібного облікового запису натисніть <b>Доступ</b>, щоб перевірити стан. Для пошуку неактивного запису скористайтеся прапорцем <b>Показати архівних та неактивних</b>. Для доступу, призупиненого через неактивність, скористайтеся дією <b>Відновити доступ</b>. Закріплення перевіряють у вкладці <b>Закріплення</b> у КПС.</p>
+<figure><a href="images/psychologists.png" class="shot" aria-label="Збільшити знімок. Адміністративний список психологів зі статусами й діями керування доступом."><img src="images/psychologists.png" loading="lazy" decoding="async" alt="Адміністративний список психологів зі статусами й діями керування доступом."></a><figcaption>Дії з доступом виконуються у службовому розділі.</figcaption></figure>
+<h3 id="authoring" tabindex="-1">Підготуйте й опублікуйте електронну редакцію</h3>
+<ol>
+<li>У ролі адміністратора відкрийте картку в <b>Каталозі методик</b>. Для методики, яка дозволяє ручне створення тесту, натисніть <b>Додати електронний тест</b> або <b>Продовжити чернетку</b>.</li>
+<li>На вкладці <b>Відомості</b> внесіть назву, джерело та інструкцію. У <b>Запитаннях</b> внесіть точні тексти й варіанти. Можна використати шаблони «Так / Ні», «Правильно / Неправильно» або власні відповіді.</li>
+<li>У <b>Шкалах</b> внесіть вагу кожної відповіді за ключем. Введіть 0, якщо внесок дорівнює нулю. Якщо ціле питання виключене з поточної шкали, виберіть <b>Поза шкалою</b>.</li>
+<li>У <b>Висновках</b> задайте лише підтверджені умови з джерела. Збережіть чернетку.</li>
+<li>У <b>Перевірці</b> усуньте зауваження та звірте контрольний приклад. Після збігу очікуваних балів і висновків натисніть <b>Активувати редакцію</b>.</li>
+<li>Поверніться до каталогу. Переконайтеся, що редакція доступна для призначення. Щоб припинити нові призначення, у картці методики відкрийте <b>Докладніше</b> та натисніть <b>Архівувати</b>.</li>
+</ol>
+<figure><a href="images/answer-options-chromium.png" class="shot" aria-label="Збільшити знімок. Редактор запитання з чотирма власними варіантами і шаблонами."><img src="images/answer-options-chromium.png" loading="lazy" decoding="async" alt="Редактор запитання з чотирма власними варіантами і шаблонами."></a><figcaption>Варіанти можна налаштувати для кожного запитання.</figcaption></figure>
+<figure><a href="images/scale-desktop-chromium.png" class="shot" aria-label="Збільшити знімок. Редактор шкал із полями ваг поруч із відповідями."><img src="images/scale-desktop-chromium.png" loading="lazy" decoding="async" alt="Редактор шкал із полями ваг поруч із відповідями."></a><figcaption>Нуль, порожнє поле і виключення зі шкали мають різний зміст.</figcaption></figure>
+<figure><a href="images/constructor-review-chromium.png" class="shot" aria-label="Збільшити знімок. Вкладка «Перевірка» з контрольним прикладом і результатом звірки."><img src="images/constructor-review-chromium.png" loading="lazy" decoding="async" alt="Вкладка «Перевірка» з контрольним прикладом і результатом звірки."></a><figcaption>Спочатку звірте зразок із джерела, потім активуйте редакцію.</figcaption></figure>
+<p>Ручний конструктор призначений для текстових питань з однією відповіддю та вагами.</p>
+</section>
+<footer class="sources">
+  <h2>Про цю інструкцію</h2>
+  <p>Редакція від 8 грудня 2026 року. Звірено з чинними екранами Oscar, розділом 4.2 технічних вимог і додатками А–Е. Знімки зроблено на навчальних даних.</p>
+  <p>Правила оформлення процедур і знімків. <a href="https://learn.microsoft.com/en-us/style-guide/procedures-instructions/writing-step-by-step-instructions">Microsoft Writing Style Guide</a> · <a href="https://developers.google.com/style/procedures">Google Developer Documentation Style Guide</a></p>
+</footer>
+</main>
+</div>
+<dialog id="contents-dialog" class="contents-dialog" aria-labelledby="contents-title">
+  <div class="contents-dialog-head">
+    <h2 id="contents-title">Зміст інструкції</h2>
+    <button id="close-contents" type="button" autofocus>Закрити</button>
+  </div>
+  <nav aria-label="Розділи інструкції"></nav>
+</dialog>
+<dialog id="image-dialog" aria-label="Збільшений знімок">
+  <div class="tools"><button id="close-image" type="button" autofocus>Закрити</button></div>
+  <img id="image-preview" alt="">
+  <p id="image-caption"></p>
+</dialog>
+<script>
+const input = document.getElementById("guide-search");
+const results = document.getElementById("search-results");
+const count = document.getElementById("search-count");
+const normalize = (value) => value.toLocaleLowerCase("uk").replace(/[’'ʼ]/g, "");
+const index = [...document.querySelectorAll(".chapter")].flatMap((chapter) => {
+  const parent = chapter.querySelector("h2").textContent;
+  return [...chapter.querySelectorAll("h3")].map((heading) => {
+    const text = [];
+    for (let item = heading.nextElementSibling; item && item.tagName !== "H3"; item = item.nextElementSibling) {
+      text.push(item.textContent);
+    }
+    return { id: heading.id, title: heading.textContent, parent, text: normalize([parent, heading.textContent, ...text].join(" ")) };
+  });
+});
+function showSearch() {
+  results.replaceChildren();
+  const words = normalize(input.value).trim().split(/\s+/).filter(Boolean);
+  results.hidden = true;
+  if (!words.length) {
+    count.textContent = "";
+    return;
+  }
+  const matches = index.filter((item) => words.every((word) => item.text.includes(word)));
+  count.textContent = matches.length ? `Знайдено розділів і дій — ${matches.length}` : "За цим запитом нічого не знайдено.";
+  results.hidden = !matches.length;
+  for (const item of matches) {
+    const row = document.createElement("li");
+    const link = document.createElement("a");
+    const section = document.createElement("small");
+    link.href = "#" + item.id;
+    link.textContent = item.title;
+    section.textContent = item.parent;
+    row.append(link, " · ", section);
+    results.append(row);
+  }
+}
+input.addEventListener("input", showSearch);
+input.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    input.value = "";
+    showSearch();
+  }
+});
+const contents = document.getElementById("contents");
+const contentsPanel = document.getElementById("contents-panel");
+const contentsList = document.getElementById("contents-links");
+const contentsTrigger = document.querySelector(".header-link");
+const contentsDialog = document.getElementById("contents-dialog");
+const contentsDialogNav = contentsDialog.querySelector("nav");
+const narrow = matchMedia("(max-width: 820px)");
+const chapters = document.querySelectorAll(".chapter");
+const chapterLinks = new Map(
+  [...contents.querySelectorAll("a[href^='#']")].map((link) => [link.hash.slice(1), link]),
+);
+let currentLink;
+let scrollUpdate = 0;
+function keepLinkVisible(link, pane) {
+  const menu = pane.getBoundingClientRect();
+  const item = link.getBoundingClientRect();
+  if (item.top < menu.top) pane.scrollTop += item.top - menu.top;
+  else if (item.bottom > menu.bottom) pane.scrollTop += item.bottom - menu.bottom;
+}
+function updateCurrent() {
+  scrollUpdate = 0;
+  const anchorOffset = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  const readingLine = anchorOffset + 2;
+  let visibleLink;
+  for (const chapter of chapters) {
+    if (chapter.getBoundingClientRect().top > readingLine) break;
+    visibleLink = chapterLinks.get(chapter.id);
+  }
+  if (visibleLink === currentLink) return;
+  currentLink?.removeAttribute("aria-current");
+  currentLink = visibleLink;
+  if (!currentLink) return;
+  currentLink.setAttribute("aria-current", "location");
+  if (!narrow.matches && !contentsDialog.open) keepLinkVisible(currentLink, contents);
+}
+function scheduleCurrent() {
+  if (!scrollUpdate) scrollUpdate = requestAnimationFrame(updateCurrent);
+}
+const fitContents = () => { contentsPanel.open = !narrow.matches || location.hash === "#contents"; };
+fitContents();
+narrow.addEventListener("change", fitContents);
+function focusCurrentHeading() {
+  const target = document.getElementById(location.hash.slice(1));
+  if (target?.classList.contains("chapter")) target.querySelector("h2")?.focus({ preventScroll: true });
+  else if (target?.matches(".chapter h3")) target.focus({ preventScroll: true });
+  scheduleCurrent();
+}
+let selectedChapter;
+contentsTrigger.addEventListener("click", (event) => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (typeof contentsDialog.showModal !== "function") {
+    contentsPanel.open = true;
+    return;
+  }
+  event.preventDefault();
+  contentsPanel.style.minHeight = `${contentsPanel.getBoundingClientRect().height}px`;
+  contentsDialogNav.append(contentsList);
+  contentsDialog.showModal();
+  if (currentLink) keepLinkVisible(currentLink, contentsDialogNav);
+});
+contentsList.addEventListener("click", (event) => {
+  const link = event.target.closest("a");
+  if (!contentsDialog.open || !link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  selectedChapter = link.hash;
+  contentsDialog.close();
+});
+document.getElementById("close-contents").addEventListener("click", () => contentsDialog.close());
+contentsDialog.addEventListener("close", () => {
+  contentsPanel.append(contentsList);
+  contentsPanel.style.removeProperty("min-height");
+  if (!selectedChapter) {
+    if (currentLink && !narrow.matches) keepLinkVisible(currentLink, contents);
+    contentsTrigger.focus({ preventScroll: true });
+    return;
+  }
+  const hash = selectedChapter;
+  selectedChapter = undefined;
+  if (location.hash === hash) {
+    document.getElementById(hash.slice(1))?.scrollIntoView();
+    focusCurrentHeading();
+  } else {
+    location.hash = hash;
+  }
+});
+window.addEventListener("hashchange", focusCurrentHeading);
+window.addEventListener("scroll", scheduleCurrent, { passive: true });
+window.addEventListener("resize", scheduleCurrent);
+window.addEventListener("pageshow", scheduleCurrent);
+new ResizeObserver(scheduleCurrent).observe(document.getElementById("guide"));
+scheduleCurrent();
+const dialog = document.getElementById("image-dialog");
+const preview = document.getElementById("image-preview");
+const caption = document.getElementById("image-caption");
+let opener;
+document.addEventListener("click", (event) => {
+  const shot = event.target.closest("a.shot");
+  if (!shot || event.ctrlKey || event.metaKey || event.shiftKey || typeof dialog.showModal !== "function") return;
+  event.preventDefault();
+  opener = shot;
+  preview.src = shot.href;
+  preview.alt = shot.querySelector("img").alt;
+  caption.textContent = shot.nextElementSibling.textContent;
+  dialog.showModal();
+});
+document.getElementById("close-image").addEventListener("click", () => dialog.close());
+dialog.addEventListener("close", () => opener?.focus({ preventScroll: true }));
+</script>
+</body>
+</html>

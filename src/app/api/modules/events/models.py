@@ -68,6 +68,10 @@ class EventParticipant(Base):
 
 class Event(Base, UUID7IDMixin, DateTimeMixin):
     __tablename__ = "events"
+    extra_work: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
+    specialist_recipient_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
 
     date: Mapped[datetime.date] = mapped_column(Date, nullable=False)
     start_time: Mapped[datetime.time | None] = mapped_column(Time, nullable=True)

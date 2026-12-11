@@ -1,5 +1,10 @@
-import { useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { DraftStatus } from "../components/ProfessionalDraft.jsx";
+import { useProfessionalDraft } from "../lib/use-professional-draft.js";
+import BasisFields from "../components/BasisFields.jsx";
+import Icon from "../components/Icon.jsx";
+import DateField from "../components/DateField.jsx";
+import { useEffect, useId, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { care, careCertificates } from "../api/index.js";
 import CareCertificates from "../components/CareCertificates.jsx";
 import { AppointmentForm } from "../components/CareHistory.jsx";
@@ -14,12 +19,7 @@ const services = {
   express: "Експрес-діагностика",
   assessment: "Поглиблене психологічне обстеження",
 };
-const bases = {
-  "": "Не вказано",
-  self: "Самозвернення",
-  referral: "Направлення керівника",
-  psychologist: "Ініціатива психолога",
-};
+
 const fields = {
   observation: "Спостереження",
   intervention: "Надана допомога",
@@ -32,7 +32,7 @@ const emptyPlan = () => ({
   request: "",
   goals: "",
   indicators: "",
-  consent: "given",
+  consent: "",
   consent_date: todayLocal(),
   coordination: "",
   video_consent: false,
@@ -47,14 +47,23 @@ function ListOptions({ items }) {
     </option>
   ));
 }
-function Note({ label, value, onChange, disabled, required }) {
+function Note({
+  label,
+  value,
+  onChange,
+  disabled,
+  required,
+  maxLength = 5000,
+}) {
+  const labelId = useId();
   return (
     <label>
-      {label}
+      <span id={labelId}>{label}</span>
       <textarea
+        aria-labelledby={labelId}
         className="input"
         rows="2"
-        maxLength={5000}
+        maxLength={maxLength}
         value={value || ""}
         disabled={disabled}
         required={required}
@@ -104,6 +113,213 @@ function CareChangeLog({ id }) {
     </div>
   );
 }
+export function PlanFields({ plan, disabled, change, results }) {
+  const setP = (key, value) => change({ [key]: value });
+  return (
+    <fieldset disabled={disabled} className="care-stack">
+      <Note
+        label="Запит"
+        required
+        value={plan.request}
+        onChange={(x) => setP("request", x)}
+      />
+      <div className="care-fields care-decision-fields">
+        <label>
+          Рішення щодо участі
+          <select
+            className="select"
+            aria-label="Рішення щодо участі"
+            required
+            value={plan.consent}
+            onChange={(e) => {
+              const consent = e.target.value;
+              change({
+                consent,
+                state: consent === "given" ? "active" : "declined",
+                coordination: "",
+                video_consent: false,
+              });
+            }}
+          >
+            <option value="" disabled>
+              Оберіть рішення
+            </option>
+            <ListOptions
+              items={{
+                given: "Надано згоду",
+                declined: "Відмова",
+                withdrawn: "Згоду відкликано",
+              }}
+            />
+          </select>
+        </label>
+        <label>
+          Дата рішення
+          <input
+            className="input"
+            type="date"
+            required
+            value={plan.consent_date}
+            onChange={(e) => setP("consent_date", e.target.value)}
+          />
+        </label>
+      </div>
+      {plan.consent === "given" && (
+        <>
+          <Note
+            label="Цілі"
+            required
+            value={plan.goals}
+            onChange={(x) => setP("goals", x)}
+          />
+          <Note
+            label="Ознаки змін"
+            required
+            value={plan.indicators}
+            onChange={(x) => setP("indicators", x)}
+          />
+          <details>
+            <summary>Відомості для плану Г.VIII</summary>
+            <div className="care-stack">
+              <Note
+                label="Формулювання індивідуального випадку"
+                value={plan.formulation}
+                onChange={(v) => setP("formulation", v)}
+              />
+              <Note
+                label="Попередження повторних епізодів"
+                value={plan.prevention}
+                onChange={(v) => setP("prevention", v)}
+              />
+              <Note
+                label="Супервізія та її підстава"
+                value={plan.supervision}
+                onChange={(v) =>
+                  change({
+                    supervision: v,
+                    ...(!v ? { supervision_on: null } : {}),
+                  })
+                }
+              />
+              {plan.supervision && (
+                <label>
+                  Дата супервізії
+                  <input
+                    className="input"
+                    type="date"
+                    required
+                    value={plan.supervision_on || ""}
+                    max={todayLocal()}
+                    onChange={(e) => setP("supervision_on", e.target.value)}
+                  />
+                </label>
+              )}
+              {results && (
+                <>
+                  <label>
+                    Психодіагностика
+                    <select
+                      className="select"
+                      value={plan.diagnostics_status || "unspecified"}
+                      onChange={(e) =>
+                        change({
+                          diagnostics_status: e.target.value,
+                          result_ids: [],
+                        })
+                      }
+                    >
+                      <option value="unspecified">
+                        Відомості ще не внесено
+                      </option>
+                      <option value="not_performed">Не проводилась</option>
+                      {results.length > 0 && (
+                        <option value="selected">
+                          Долучити результати прийомів
+                        </option>
+                      )}
+                    </select>
+                  </label>
+                  {plan.diagnostics_status === "selected" &&
+                    results.map((r) => (
+                      <label key={r.id} className="care-check">
+                        <input
+                          type="checkbox"
+                          checked={(plan.result_ids || []).includes(r.id)}
+                          onChange={(e) =>
+                            setP(
+                              "result_ids",
+                              e.target.checked
+                                ? [...(plan.result_ids || []), r.id]
+                                : (plan.result_ids || []).filter(
+                                    (v) => v !== r.id,
+                                  ),
+                            )
+                          }
+                        />
+                        {r.title} · {fmtDate(r.date)}
+                      </label>
+                    ))}
+                </>
+              )}
+            </div>
+          </details>
+          <details>
+            <summary>Координація та додатковий спеціаліст</summary>
+            <div className="care-stack">
+              <label>
+                Погоджений обсяг координації
+                <input
+                  className="input"
+                  value={plan.coordination}
+                  onChange={(e) => setP("coordination", e.target.value)}
+                />
+              </label>
+              <label>
+                Додатковий спеціаліст
+                <input
+                  className="input"
+                  value={plan.additional_specialist}
+                  onChange={(e) =>
+                    setP("additional_specialist", e.target.value)
+                  }
+                />
+              </label>
+              <label className="care-check">
+                <input
+                  type="checkbox"
+                  checked={plan.video_consent}
+                  onChange={(e) => setP("video_consent", e.target.checked)}
+                />{" "}
+                Є окремий письмовий дозвіл на відеозапис для супервізії
+              </label>
+            </div>
+          </details>
+          <label className="care-plan-status">
+            Стан плану
+            <select
+              className="select"
+              value={plan.state}
+              onChange={(e) => setP("state", e.target.value)}
+            >
+              <ListOptions
+                items={{ active: "Триває", completed: "Завершено" }}
+              />
+            </select>
+          </label>
+        </>
+      )}
+      {plan.state !== "active" && (
+        <Note
+          label="Підсумок роботи"
+          required={plan.state === "completed"}
+          value={plan.outcome}
+          onChange={(x) => setP("outcome", x)}
+        />
+      )}
+    </fieldset>
+  );
+}
+
 function CareEditor({ initial, user, onOpenEvent }) {
   const [showHistory, setShowHistory] = useState(false);
   const navigate = useNavigate(),
@@ -124,18 +340,31 @@ function CareEditor({ initial, user, onOpenEvent }) {
   const closed = !v.can_write || v.archived || v.status === "cancelled";
   const readOnly = closed || (v.status === "completed" && !correct);
   const planLocked = closed || (!!v.plan && v.plan.notes.state !== "active");
+  const visitDraft = useProfessionalDraft(
+    "visit",
+    v.event_id,
+    v.revision,
+    notes,
+    dirty,
+    !readOnly && v.status !== "completed",
+  );
+  const planDraft = useProfessionalDraft(
+    v.plan ? "plan" : "new-plan",
+    v.plan?.id || v.event_id,
+    v.plan?.revision ?? v.revision,
+    plan,
+    planChanged,
+    planOpen && !planLocked,
+  );
   function set(k, val) {
     setNotes((n) => ({ ...n, [k]: val }));
     setMessage("");
   }
-  function setP(k, val) {
-    setPlan((n) => ({ ...n, [k]: val }));
-    setPlanChanged(true);
-    setMessage("");
-  }
   function back() {
     if (location.state?.fromEvent) {
-      navigate(-1);
+      const origin = safeReturn(location.state.returnTo, null);
+      if (origin) navigate(origin, { state: location.state.returnState });
+      else navigate(-1);
       onOpenEvent(v.event_id);
     } else {
       navigate(
@@ -146,6 +375,24 @@ function CareEditor({ initial, user, onOpenEvent }) {
         { state: location.state?.returnState },
       );
     }
+  }
+  function openNextVisit(id) {
+    navigate("/care/visits/" + id, {
+      state: {
+        returnTo: location.pathname + location.search,
+        returnState: location.state,
+      },
+    });
+  }
+  function backLabel() {
+    const originPath = safeReturn(location.state?.returnTo, "").split("?")[0];
+    if (location.state?.fromEvent) return "До заходу";
+    if (location.state?.fromReport) return "До звіту";
+    if (originPath === "/") return "До робочого столу";
+    if (originPath.startsWith("/care/visits/")) return "До попереднього прийому";
+    if (originPath.startsWith("/care/plans/")) return "До плану допомоги";
+    if (originPath.startsWith("/respondents/")) return "До картки респондента";
+    return "До супроводу";
   }
   async function act(fn) {
     setBusy(true);
@@ -177,6 +424,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
       });
       setNotes(r.notes);
       setV((old) => ({ ...old, ...r }));
+      if (complete) setV(await care.visit(v.event_id));
       setReason("");
       setCorrect(false);
       setStale(null);
@@ -208,13 +456,15 @@ function CareEditor({ initial, user, onOpenEvent }) {
     });
   return (
     <div className="page care-page care-stack">
-      <UnsavedNavigationGuard when={dirty || planChanged || !!reason} />
+      <UnsavedNavigationGuard
+        when={
+          (dirty && !visitDraft.saved) ||
+          (planChanged && !planDraft.saved) ||
+          !!reason
+        }
+      />
       <button className="btn ghost small care-back" onClick={back}>
-        {location.state?.fromEvent
-          ? "До заходу"
-          : location.state?.fromReport
-            ? "До звіту"
-            : "До супроводу"}
+        {backLabel()}
       </button>
       <header className="care-visit-header">
         <div className="care-heading">
@@ -257,6 +507,10 @@ function CareEditor({ initial, user, onOpenEvent }) {
         </details>
       )}
       <form className="care-card" onSubmit={submitVisit}>
+        <DraftStatus
+          draft={visitDraft}
+          restore={(fields) => setNotes({ ...v.notes, ...fields })}
+        />
         <div className="care-heading">
           <h2>Запис прийому</h2>
           {!closed && v.status === "completed" && !correct && (
@@ -294,69 +548,11 @@ function CareEditor({ initial, user, onOpenEvent }) {
           <details>
             <summary>Підстава та заміна спеціаліста</summary>
             <div className="care-stack">
-              <fieldset
-                disabled={user.role !== "admin"}
-                className="care-fields"
-              >
-                <label>
-                  Підстава
-                  <select
-                    className="select"
-                    value={notes.basis}
-                    onChange={(e) =>
-                      setNotes((n) => ({
-                        ...n,
-                        basis: e.target.value,
-                        basis_detail: "",
-                        referral_date: null,
-                        referral_number: "",
-                      }))
-                    }
-                  >
-                    <ListOptions items={bases} />
-                  </select>
-                </label>
-                {!!notes.basis && (
-                  <label>
-                    {
-                      {
-                        self: "Причина звернення",
-                        referral: "Назва документа",
-                        psychologist: "Ім’я психолога",
-                      }[notes.basis]
-                    }
-                    <input
-                      className="input"
-                      required
-                      value={notes.basis_detail}
-                      onChange={(e) => set("basis_detail", e.target.value)}
-                    />
-                  </label>
-                )}
-                {notes.basis === "referral" && (
-                  <>
-                    <label>
-                      Дата направлення
-                      <input
-                        className="input"
-                        type="date"
-                        required
-                        value={notes.referral_date || ""}
-                        onChange={(e) => set("referral_date", e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Номер направлення
-                      <input
-                        className="input"
-                        required
-                        value={notes.referral_number}
-                        onChange={(e) => set("referral_number", e.target.value)}
-                      />
-                    </label>
-                  </>
-                )}
-              </fieldset>
+              <BasisFields
+                notes={notes}
+                setNotes={setNotes}
+                disabled={!initial.can_set_basis}
+              />
               <label>
                 Хто проводив прийом у разі заміни
                 <input
@@ -376,6 +572,91 @@ function CareEditor({ initial, user, onOpenEvent }) {
               onChange={(val) => set(key, val)}
             />
           ))}
+          <div className="care-stack">
+            <label className="field-check">
+              <input
+                type="checkbox"
+                checked={!!notes.outgoing_referral}
+                onChange={(e) =>
+                  set(
+                    "outgoing_referral",
+                    e.target.checked
+                      ? {
+                          issued_on: v.occurred || v.date,
+                          kind: "",
+                          recipient: "",
+                          reason: "",
+                        }
+                      : null,
+                  )
+                }
+              />
+              Оформлено перенаправлення
+            </label>
+            {notes.outgoing_referral && (
+              <div className="care-fields">
+                <label className="field">
+                  <span>Дата направлення</span>
+                  <DateField
+                    value={notes.outgoing_referral.issued_on}
+                    onChange={(value) =>
+                      set("outgoing_referral", {
+                        ...notes.outgoing_referral,
+                        issued_on: value,
+                      })
+                    }
+                  />
+                </label>
+                <label className="field">
+                  <span>Вид направлення</span>
+                  <select
+                    className="select"
+                    required
+                    value={notes.outgoing_referral.kind}
+                    onChange={(e) =>
+                      set("outgoing_referral", {
+                        ...notes.outgoing_referral,
+                        kind: e.target.value,
+                      })
+                    }
+                  >
+                    <option value="">Оберіть вид</option>
+                    <option value="psychologist">До психолога</option>
+                    <option value="psychiatrist">До психіатра</option>
+                    <option value="examination">На позачерговий огляд</option>
+                    <option value="other">Інше направлення</option>
+                  </select>
+                </label>
+                <label className="field">
+                  <span>Куди або до кого</span>
+                  <input
+                    className="input"
+                    required
+                    maxLength={200}
+                    value={notes.outgoing_referral.recipient}
+                    onChange={(e) =>
+                      set("outgoing_referral", {
+                        ...notes.outgoing_referral,
+                        recipient: e.target.value,
+                      })
+                    }
+                  />
+                </label>
+                <Note
+                  required
+                  maxLength={1000}
+                  label="Причина направлення"
+                  value={notes.outgoing_referral.reason}
+                  onChange={(value) =>
+                    set("outgoing_referral", {
+                      ...notes.outgoing_referral,
+                      reason: value,
+                    })
+                  }
+                />
+              </div>
+            )}
+          </div>
           {correct && (
             <label>
               Причина уточнення
@@ -402,8 +683,57 @@ function CareEditor({ initial, user, onOpenEvent }) {
           </div>
         )}
       </form>
+      {v.testing?.length > 0 && (
+        <section className="care-card care-stack">
+          <h2>Тестування цього прийому</h2>
+          <ul className="person-records">
+            {v.testing.map((item) => (
+              <li key={item.kind + item.id}>
+                <button
+                  type="button"
+                  className="person-record"
+                  disabled={dirty || planChanged}
+                  onClick={() =>
+                    navigate(
+                      (item.kind === "assessment"
+                        ? "/assessments/"
+                        : "/questionnaires/") + item.id,
+                      {
+                        state: {
+                          returnTo: location.pathname,
+                          returnState: location.state,
+                        },
+                      },
+                    )
+                  }
+                >
+                  <span>
+                    <strong>{item.title}</strong>
+                    <small>
+                      {item.kind === "assessment"
+                        ? "Набір методик"
+                        : "Окрема методика"}
+                    </small>
+                  </span>
+                  <span className="person-record-state">
+                    {
+                      {
+                        scored: "Результат",
+                        assigned: "Призначено",
+                        cancelled: "Скасовано",
+                        in_progress: "Триває",
+                      }[item.status]
+                    }
+                  </span>
+                  <Icon name="chevron" size={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       <div className="care-actions">
-        {!closed && !v.occurred && (
+        {!closed && !v.occurred && v.can_assign_tests !== false && (
           <button
             className="btn ghost"
             disabled={dirty || planChanged}
@@ -419,7 +749,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
         {v.next_id ? (
           <button
             className="btn ghost"
-            onClick={() => navigate(`/care/visits/${v.next_id}`)}
+            onClick={() => openNextVisit(v.next_id)}
           >
             Відкрити наступний контакт
           </button>
@@ -468,12 +798,19 @@ function CareEditor({ initial, user, onOpenEvent }) {
           respondentId={v.respondent_id}
           previous={v.event_id}
           onCancel={() => setFollow(false)}
-          onOpen={(id) => navigate(`/care/visits/${id}`)}
+          onOpen={openNextVisit}
         />
       )}
       {planOpen && (
         <form className="care-card" onSubmit={submitPlan}>
           <h2>План допомоги</h2>
+          <DraftStatus
+            draft={planDraft}
+            restore={(fields) => {
+              setPlan({ ...(v.plan?.notes || emptyPlan()), ...fields });
+              setPlanChanged(true);
+            }}
+          />
           {v.plan && user.role === "admin" && !planLocked && (
             <button
               type="button"
@@ -492,121 +829,14 @@ function CareEditor({ initial, user, onOpenEvent }) {
               Передати чинному закріпленому психологу
             </button>
           )}
-          <fieldset disabled={busy || planLocked} className="care-stack">
-            <Note
-              label="Запит"
-              required
-              value={plan.request}
-              onChange={(x) => setP("request", x)}
-            />
-            <div className="care-fields care-decision-fields">
-              <label>
-                Рішення щодо участі
-                <select
-                  className="select"
-                  value={plan.consent}
-                  onChange={(e) => {
-                    const consent = e.target.value;
-                    setPlan((p) => ({
-                      ...p,
-                      consent,
-                      state: consent === "given" ? "active" : "declined",
-                      coordination: "",
-                      video_consent: false,
-                    }));
-                    setPlanChanged(true);
-                  }}
-                >
-                  <ListOptions
-                    items={{
-                      given: "Надано згоду",
-                      declined: "Відмова",
-                      withdrawn: "Згоду відкликано",
-                    }}
-                  />
-                </select>
-              </label>
-              <label>
-                Дата рішення
-                <input
-                  className="input"
-                  type="date"
-                  required
-                  value={plan.consent_date}
-                  onChange={(e) => setP("consent_date", e.target.value)}
-                />
-              </label>
-            </div>
-            {plan.consent === "given" && (
-              <>
-                <Note
-                  label="Цілі"
-                  required
-                  value={plan.goals}
-                  onChange={(x) => setP("goals", x)}
-                />
-                <Note
-                  label="Ознаки змін"
-                  required
-                  value={plan.indicators}
-                  onChange={(x) => setP("indicators", x)}
-                />
-                <details>
-                  <summary>Координація та додатковий спеціаліст</summary>
-                  <div className="care-stack">
-                    <label>
-                      Погоджений обсяг координації
-                      <input
-                        className="input"
-                        value={plan.coordination}
-                        onChange={(e) => setP("coordination", e.target.value)}
-                      />
-                    </label>
-                    <label>
-                      Додатковий спеціаліст
-                      <input
-                        className="input"
-                        value={plan.additional_specialist}
-                        onChange={(e) =>
-                          setP("additional_specialist", e.target.value)
-                        }
-                      />
-                    </label>
-                    <label className="care-check">
-                      <input
-                        type="checkbox"
-                        checked={plan.video_consent}
-                        onChange={(e) =>
-                          setP("video_consent", e.target.checked)
-                        }
-                      />{" "}
-                      Є окремий письмовий дозвіл на відеозапис для супервізії
-                    </label>
-                  </div>
-                </details>
-                <label className="care-plan-status">
-                  Стан плану
-                  <select
-                    className="select"
-                    value={plan.state}
-                    onChange={(e) => setP("state", e.target.value)}
-                  >
-                    <ListOptions
-                      items={{ active: "Триває", completed: "Завершено" }}
-                    />
-                  </select>
-                </label>
-              </>
-            )}
-            {plan.state !== "active" && (
-              <Note
-                label="Підсумок роботи"
-                required={plan.state === "completed"}
-                value={plan.outcome}
-                onChange={(x) => setP("outcome", x)}
-              />
-            )}
-          </fieldset>
+          <PlanFields
+            plan={plan}
+            disabled={busy || planLocked}
+            change={(changes) => {
+              setPlan((p) => ({ ...p, ...changes }));
+              setPlanChanged(true);
+            }}
+          />
           {!planLocked && (
             <button className="btn primary care-inline-action" disabled={busy}>
               Зберегти план
@@ -699,6 +929,9 @@ export default function CareVisitPage({ currentUser, onOpenEvent }) {
   if (registry)
     return (
       <div className="page care-page care-stack">
+        <Link className="btn ghost small care-back" to="/">
+          До робочого столу
+        </Link>
         <h1>{registry.person}</h1>
         <p>Прийом · {fmtDate(registry.occurred)}</p>
         <CareCertificates

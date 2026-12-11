@@ -2,7 +2,8 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import and_, cast, func, or_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import lazyload
 
 from app.api.modules.care.routes import person_access
@@ -41,6 +42,16 @@ def view(record, event):
     }
 
 
+def normalized_profile(body, record):
+    data = body.model_dump(mode="json", exclude={"revision", "reason", "actual_count"})
+    if "decompression" not in body.model_fields_set:
+        data.pop("decompression", None)
+        if record and "decompression" in record.data:
+            data["decompression"] = record.data["decompression"]
+    data["confirmed"] = sorted(data["confirmed"])
+    return data
+
+
 async def store(uow, event, user, body, *, complete=False, actual=None):
     await access(uow, event, user)
     if (
@@ -50,8 +61,7 @@ async def store(uow, event, user, body, *, complete=False, actual=None):
     ):
         raise HTTPException(409, "Профіль доступний для перегляду")
     record = await uow.session.get(RecoveryRecord, event.id)
-    data = body.model_dump(mode="json", exclude={"revision", "reason", "actual_count"})
-    data["confirmed"] = sorted(data["confirmed"])
+    data = normalized_profile(body, record)
     invited = {str(p.user_id) for p in event.participants}
     if event.respondent_id:
         invited.add(str(event.respondent_id))
@@ -125,10 +135,40 @@ def completed_meetings():
     )
 
 
+def addresses(person_id):
+    return or_(
+        Event.respondent_id == person_id,
+        Event.participants.any(EventParticipant.user_id == person_id),
+    )
+
+
 def involving(query, person_id):
-    return query.where(
-        or_(
-            Event.respondent_id == person_id,
-            Event.participants.any(EventParticipant.user_id == person_id),
+    return query.where(addresses(person_id))
+
+
+def personal_event(db, person_id):
+    """Match an invitation while open and named attendance after completion."""
+    if db.get_bind().dialect.name == "postgresql":
+        named = cast(RecoveryRecord.data, JSONB)["confirmed"].contains([str(person_id)])
+    else:
+        roster = func.json_each(RecoveryRecord.data, "$.confirmed").table_valued(
+            "value"
         )
+        named = select(roster.c.value).where(roster.c.value == str(person_id)).exists()
+    record = (
+        select(RecoveryRecord.event_id)
+        .where(RecoveryRecord.event_id == Event.id)
+        .correlate(Event)
+    )
+    attended_with_record = record.where(named).exists()
+    historical_individual = and_(~record.exists(), Event.respondent_id == person_id)
+    return and_(
+        addresses(person_id),
+        or_(
+            Event.status != EventStatus.COMPLETED,
+            and_(
+                or_(Event.actual_count.is_(None), Event.actual_count > 0),
+                or_(attended_with_record, historical_individual),
+            ),
+        ),
     )

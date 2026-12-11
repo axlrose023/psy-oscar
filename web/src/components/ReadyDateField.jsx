@@ -5,6 +5,7 @@ import Icon from "./Icon.jsx";
 import { parseDateInput } from "../lib/date-input.js";
 
 export default function ReadyDateField({
+  id,
   value,
   onChange,
   disabled,
@@ -40,6 +41,7 @@ export default function ReadyDateField({
       }}
     >
       <DateInput
+        id={id}
         value={value || null}
         onChange={(next) => {
           onChange(next || "");

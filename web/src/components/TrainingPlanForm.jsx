@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { training } from "../api/index.js";
 import AdaptiveDrawer from "./AdaptiveDrawer.jsx";
+import ConfirmDialog from "./ConfirmDialog.jsx";
+import UnsavedNavigationGuard from "./UnsavedNavigationGuard.jsx";
 
 export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
   const [values, setValues] = useState(
@@ -12,9 +14,13 @@ export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
         unit_minutes: "",
       },
     ),
+    [original] = useState(values),
+    [confirmClose, setConfirmClose] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const change = (key, value) => setValues((v) => ({ ...v, [key]: value }));
+  const dirty = Object.keys(values).some(key => String(values[key] ?? "") !== String(original[key] ?? ""));
+  const close = () => dirty ? setConfirmClose(true) : onClose();
   async function save(e) {
     e.preventDefault();
     setBusy(true);
@@ -33,7 +39,7 @@ export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
           revision: initial.revision,
         });
       else await training.createPlan(body);
-      onSaved();
+      onSaved(body.year);
       onClose();
     } catch (e) {
       setError(e.message);
@@ -43,9 +49,10 @@ export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
   return (
     <AdaptiveDrawer
       title={initial ? "Змінити річний план" : "Додати тему до річного плану"}
-      onClose={onClose}
+      onClose={close}
       busy={busy}
     >
+      <UnsavedNavigationGuard when={dirty && !busy} />
       <form className="drawer-body" onSubmit={save}>
         {error && (
           <p className="ef-error" role="alert">
@@ -79,7 +86,7 @@ export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
                 key === "year" ? 2200 : key === "unit_minutes" ? 1440 : 100000
               }
               step={key === "planned_units" ? "0.01" : "1"}
-              disabled={busy}
+              disabled={busy || (initial?.details_locked && key !== "planned_units")}
               value={values[key] ?? ""}
               onChange={(e) => change(key, e.target.value)}
             />
@@ -94,7 +101,7 @@ export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
             type="button"
             className="btn ghost"
             disabled={busy}
-            onClick={onClose}
+            onClick={close}
           >
             Скасувати
           </button>
@@ -103,6 +110,9 @@ export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
           </button>
         </div>
       </form>
+      {confirmClose && <ConfirmDialog title="Закрити тему без збереження?"
+        message="Внесені зміни до річного плану буде втрачено." confirmText="Відкинути зміни"
+        cancelText="Продовжити редагування" danger onCancel={() => setConfirmClose(false)} onConfirm={onClose} />}
     </AdaptiveDrawer>
   );
 }

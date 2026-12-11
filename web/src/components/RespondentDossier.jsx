@@ -1,3 +1,5 @@
+import { useProcessWorkspace } from "../lib/use-process-workspace.js";
+import PersonProcess from "./PersonProcess.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -34,8 +36,26 @@ const tabs = [
   ["protocols", "Протоколи"],
   ["access", "Закріплення"],
 ];
-export default function RespondentDossier({
+export default function RespondentDossier(props) {
+  const pilot = useProcessWorkspace(props.currentUser);
+  const [detail, setDetail] = useState(null);
+  if (pilot === null) return <p className="ef-loading" role="status">Відкриваємо КПС…</p>;
+  const oldSection = props.activeTab && !["work","overview","history","access"].includes(props.activeTab);
+  if (pilot && !oldSection && !detail) {
+    return <PersonProcess {...props} openLegacy={section => {
+      if (props.onTabChange) props.onTabChange(section);
+      else setDetail(section);
+    }} />;
+  }
+  return <LegacyDossier {...props} activeTab={(detail || props.activeTab) === "legacy-overview" ? "overview" : detail || props.activeTab}
+    onTabChange={props.onTabChange || (detail ? setDetail : undefined)} onReturnToWork={pilot ? () => {
+      setDetail(null); props.onTabChange?.("work");
+    } : undefined} />;
+}
+
+function LegacyDossier({
   respondentId,
+  onReturnToWork,
   currentUser,
   onClose,
   onOpenResult,
@@ -122,7 +142,8 @@ export default function RespondentDossier({
         className={`drawer dossier-drawer ${fullPage ? "dossier-full-page" : ""}`}
       >
         <div className="drawer-head">
-          <span className="drawer-title">Досьє респондента</span>
+          {onReturnToWork ? <button className="text-btn" onClick={onReturnToWork}><Icon name="arrow" size={15}/> До роботи з людиною</button>
+            : <span className="drawer-title">Досьє респондента</span>}
           {workspaceEnabled && !fullPage && (
             <button
               className="text-btn"
@@ -158,17 +179,18 @@ export default function RespondentDossier({
               </div>
               <h2>{fullName(p) || p?.username}</h2>
               <p>{p?.military_rank || "Звання не вказано"}</p>
-              {workspaceEnabled && (
+              {workspaceEnabled && [ ["can_view_summary", "/report/summary", "Зведений звіт респондента"], ["can_view_testing_report","/report","Звіт за тестуванням"] ].filter(([key])=>data[key]).map(([key,path,label]) => (
                 <button
+                  key={key}
                   className="text-btn dossier-report-action"
                   onClick={() => {
                     if (!fullPage) onClose();
-                    navigate(`/respondents/${respondentId}/report`);
+                    navigate(`/respondents/${respondentId}`+path,{state:{returnTo:`/respondents/${respondentId}?section=${encodeURIComponent(tab==="overview"?"legacy-overview":tab)}`,returnState:dossierState}});
                   }}
                 >
-                  Звіт за тестуванням <Icon name="file" size={15} />
+                  {label} <Icon name="file" size={15} />
                 </button>
-              )}
+              ))}
               {tab !== "attempts" && (
                 <button
                   className="btn primary"
@@ -309,14 +331,14 @@ export default function RespondentDossier({
                             Остання довідка:{" "}
                             {fmtDate(data.last_certificate_date)}
                           </strong>
-                          <p
+                          {data.last_certificate_verdict && <p
                             style={{
                               color: verdict(data.last_certificate_verdict)
                                 .color,
                             }}
                           >
                             {verdict(data.last_certificate_verdict).label}
-                          </p>
+                          </p>}
                           <p>
                             {data.ppv_locked
                               ? `Висновок діє ще ${data.days_until_ppv_expiry} дн. Повторне ППВ потребує окремої підстави згідно з Інструкцією.`
@@ -324,7 +346,7 @@ export default function RespondentDossier({
                           </p>
                         </>
                       ) : (
-                        <>ППВ раніше не проводилося. Чинної довідки немає.</>
+                        <>У КПС немає відомостей про чинну довідку ППВ.</>
                       )}
                     </div>
                     <div className="dossier-overview-cards">
@@ -663,6 +685,7 @@ export default function RespondentDossier({
                       Доступ до автоматичних результатів перевіряється сервером.
                     </p>
                     <AssignmentBlock
+                      key={respondentId}
                       respondentId={respondentId}
                       currentUser={currentUser}
                     />

@@ -40,3 +40,9 @@ body[data-theme="pryzma"] .wellbeing-screen .test-main {
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+.group-study .group-field-error {
+  display: block;
+  margin-top: 0.25rem;
+  color: var(--danger);
+  line-height: 1.4;
+}

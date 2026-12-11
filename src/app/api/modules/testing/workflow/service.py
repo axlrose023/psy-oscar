@@ -22,6 +22,63 @@ from app.api.modules.testing.workflow.models import (
 from app.api.modules.users.enums import UserRole
 
 
+async def visit_tests(db, event_id, respondent_id, user):
+    """Only testing assigned at this visit, retaining the ID of each original assignment."""
+    from app.api.modules.testing.interactive.models import QuestionnaireVersion
+
+    members = select(AssessmentItem.attempt_id)
+    single = (
+        select(Attempt.id, QuestionnaireVersion.title, Attempt.status)
+        .join(QuestionnaireVersion, QuestionnaireVersion.id == Attempt.version_id)
+        .where(
+            Attempt.event_id == event_id,
+            Attempt.respondent_id == respondent_id,
+            Attempt.id.not_in(members),
+            visibility(user),
+        )
+        .order_by(Attempt.created_at, Attempt.id)
+    )
+    sets = (
+        select(
+            Assessment.id,
+            Assessment.name,
+            func.count(Attempt.id).label("total"),
+            func.sum(case((Attempt.status == "scored", 1), else_=0)).label("scored"),
+            func.sum(case((Attempt.status == "cancelled", 1), else_=0)).label(
+                "cancelled"
+            ),
+        )
+        .join(AssessmentItem, AssessmentItem.assessment_id == Assessment.id)
+        .join(Attempt, Attempt.id == AssessmentItem.attempt_id)
+        .where(
+            Assessment.event_id == event_id, Assessment.respondent_id == respondent_id
+        )
+        .group_by(Assessment.id)
+        .having(
+            func.sum(case((visibility(user), 1), else_=0)) == func.count(Attempt.id)
+        )
+        .order_by(Assessment.created_at, Assessment.id)
+    )
+    items = [
+        {
+            "kind": "assessment",
+            "id": r.id,
+            "title": r.name,
+            "status": "scored"
+            if r.scored == r.total
+            else "cancelled"
+            if r.cancelled
+            else "assigned",
+        }
+        for r in await db.execute(sets)
+    ]
+    items.extend(
+        {"kind": "attempt", "id": r.id, "title": r.title, "status": r.status}
+        for r in await db.execute(single)
+    )
+    return items
+
+
 class WorkflowService:
     def __init__(self, questionnaires):
         self.q = questionnaires
@@ -156,8 +213,8 @@ class WorkflowService:
                 activity_type=body.activity_type,
                 request_id=uuid5(body.request_id, str(position)),
             )
-            await self.q.validate_assignment(request, user)
-            choices.append(request)
+            _, _, mandate_id = await self.q.validate_assignment(request, user)
+            choices.append((request, mandate_id))
         record = Assessment(
             owner_id=user.id,
             respondent_id=body.respondent_id,
@@ -172,10 +229,11 @@ class WorkflowService:
         self.db.add(record)
         try:
             await self.db.flush()
-            for position, choice in enumerate(choices):
+            for position, (choice, mandate_id) in enumerate(choices):
                 attempt = Attempt(
                     **choice.model_dump(exclude={"activity_type"}),
                     assigned_by_id=user.id,
+                    mandate_id=mandate_id,
                     activity_type=body.activity_type.value,
                     status="assigned",
                     revision=0,
@@ -205,7 +263,7 @@ class WorkflowService:
                     AssessmentTemplate(
                         owner_id=user.id,
                         name=body.name,
-                        version_ids=[str(choice.version_id) for choice in choices],
+                        version_ids=[str(item.version_id) for item in body.items],
                         is_active=True,
                     )
                 )
@@ -258,6 +316,7 @@ class WorkflowService:
                 .order_by(AssessmentItem.position)
             )
         ).all()
+        limited = any(a.mandate_id and a.assigned_by_id == user.id for a in attempts)
         items = [await self.q.serialize(a, user) for a in attempts]
         completed = sum(a.status == "scored" for a in attempts)
         cancelled = any(a.status == "cancelled" for a in attempts)
@@ -269,6 +328,8 @@ class WorkflowService:
             "created_at": row.created_at,
             "event_id": row.event_id,
             "activity_type": row.activity_type,
+            "care_visit_id": await self.q.care_visit_id(attempts[0], user),
+            "can_link_materials": not limited,
             "completed": completed,
             "total": len(items),
             "status": "completed"
@@ -283,7 +344,7 @@ class WorkflowService:
                 None,
             ),
             "items": items,
-            "materials": row.materials,
+            "materials": {} if limited else row.materials,
             "conclusion": row.conclusion,
             "revision": row.revision,
         }
@@ -334,6 +395,18 @@ class WorkflowService:
 
     async def update(self, id, body, user):
         row = await self.get(id, user)
+        delegated = await self.db.scalar(
+            select(Attempt.id)
+            .join(AssessmentItem, AssessmentItem.attempt_id == Attempt.id)
+            .where(
+                AssessmentItem.assessment_id == id,
+                Attempt.mandate_id.is_not(None),
+                Attempt.assigned_by_id == user.id,
+            )
+            .limit(1)
+        )
+        if delegated and body.materials:
+            raise HTTPException(403, "Допуск до плану не відкриває інші матеріали КПС")
         for kind, material_id in body.materials.items():
             model = {
                 "interview": InterviewProtocol,
@@ -351,7 +424,9 @@ class WorkflowService:
             ):
                 raise HTTPException(400, "Обраний протокол пов’язаний з іншою довідкою")
         values = {
-            "materials": {k: str(v) for k, v in body.materials.items()},
+            "materials": row.materials
+            if delegated
+            else {k: str(v) for k, v in body.materials.items()},
             "conclusion": body.conclusion or None,
             "revision": row.revision + 1,
         }

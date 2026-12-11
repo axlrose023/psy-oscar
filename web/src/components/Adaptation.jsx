@@ -1,7 +1,12 @@
+import { useProfessionalDraft } from "../lib/use-professional-draft.js";
+import { DraftStatus } from "./ProfessionalDraft.jsx";
+import SubjectTransfer from "./SubjectTransfer.jsx";
 import { encodeScan } from "../lib/scans.js";
 import UnsavedNavigationGuard from "./UnsavedNavigationGuard.jsx";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { adaptationStagePath } from "../lib/clinical-workflow.jsx";
+import { StatusBadge } from "./StatusBadge.jsx";
 import { adaptation } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
 import { downloadBase64 } from "../lib/downloads.js";
@@ -48,6 +53,25 @@ function Window({ stage }) {
     </span>
   );
 }
+function CompletedStage({ record }) {
+  const actual = [record.first_day, record.last_day].filter(Boolean).map(fmtDate);
+  const manager = [record.manager, record.manager_date && fmtDate(record.manager_date), record.evaluation]
+    .filter(Boolean).join(" · ");
+  const fields = [
+    ["Висновок психолога", record.verdict],
+    ["Фактичний період", actual.join(" — ")],
+    ["Дата проведеної співбесіди", record.interview_day && fmtDate(record.interview_day)],
+    ...Object.entries(notes).map(([key, label]) => [label, record[key]]),
+    ["Оцінка безпосереднього керівника", manager],
+  ];
+  return (
+    <dl className="adaptation-result">
+      {fields.filter(([, value]) => value).map(([label, value]) => (
+        <div key={label}><dt>{label}</dt><dd>{value}</dd></div>
+      ))}
+    </dl>
+  );
+}
 function Stage({
   period: p,
   stage: s,
@@ -63,17 +87,21 @@ function Stage({
     [key, setKey] = useState(() => crypto.randomUUID());
   const [day, setDay] = useState(todayLocal),
     [file, setFile] = useState(null),
-    [registrar, setRegistrar] = useState(permissions.registrars[0]?.id || ""),
+    [registrar, setRegistrar] = useState(
+      permissions.registrars.length === 1 ? permissions.registrars[0].id : "",
+    ),
     [recipient, setRecipient] = useState(""),
     [time, setTime] = useState(""),
     [endTime, setEndTime] = useState("");
   const locked = !!s.completed || p.closed || !permissions.can_write;
   const dirty = JSON.stringify(value) !== JSON.stringify(s.notes);
+  const personalDraft = useProfessionalDraft("stage", s.id, s.revision, value, dirty, !locked && (p.first_contract || s.ordinal > 2));
+  const pending = dirty && !personalDraft.saved;
   const disabled = busy || dirty;
   useEffect(() => {
-    onDraft(s.id, dirty);
+    onDraft(s.id, pending);
     return () => onDraft(s.id, false);
-  }, [s.id, dirty, onDraft]);
+  }, [s.id, pending, onDraft]);
   function field(k, v) {
     setValue((n) => ({ ...n, [k]: v }));
     setErr("");
@@ -134,6 +162,7 @@ function Stage({
     <div className="care-stack">
       {applicable && (
         <div className="care-stack">
+          {s.completed && <CompletedStage record={s.notes} />}
           <p>
             Плановий період · <Window stage={s} />
           </p>
@@ -151,12 +180,13 @@ function Stage({
                   {s.starts && (m.date < s.starts || m.date > s.ends)
                     ? " · поза плановим періодом"
                     : ""}{" "}
-                  · Відкрити захід
+                  · Відкрити захід <StatusBadge status={m.status} />
                 </button>
               ))}
             </div>
           )}
-          <form className="care-stack" onSubmit={record}>
+          {!s.completed && <form className="care-stack" onSubmit={record}>
+            <DraftStatus draft={personalDraft} restore={(fields) => setValue({ ...s.notes, ...fields })} />
             <fieldset disabled={locked || busy} className="care-stack">
               <div className="care-fields">
                 {[
@@ -257,7 +287,7 @@ function Stage({
                 </button>
               </div>
             )}
-          </form>
+          </form>}
           <div className="care-actions">
             {!locked && (
               <button
@@ -342,11 +372,13 @@ function Stage({
                     <label>
                       Психолог-діловод
                       <select
+                        aria-label="Психолог-діловод"
                         className="select"
                         required
                         value={registrar}
                         onChange={(e) => setRegistrar(e.target.value)}
                       >
+                        <option value="" disabled>Оберіть діловода</option>
                         {permissions.registrars.map((r) => (
                           <option key={r.id} value={r.id}>
                             {r.name}
@@ -435,7 +467,7 @@ function StageRow({ stage, period, expanded, ...props }) {
   useEffect(() => {
     if (expanded && heading.current) {
       heading.current.parentElement.open = true;
-      heading.current.scrollIntoView({ block: "nearest" });
+      heading.current.scrollIntoView?.({ block: "nearest" });
       heading.current?.focus({ preventScroll: true });
     }
   }, [expanded]);
@@ -493,10 +525,10 @@ function StageRow({ stage, period, expanded, ...props }) {
     </details>
   );
 }
-function PeriodForm({ person, p, done, cancel }) {
+function PeriodForm({ person, p, source, done, cancel }) {
   const [id] = useState(() => p?.id || crypto.randomUUID()),
-    [enrolled, date] = useState(p?.enrolled || ""),
-    [basis, setBasis] = useState(p?.basis || ""),
+    [enrolled, date] = useState(p?.enrolled || source?.enrolled || ""),
+    [basis, setBasis] = useState(p?.basis || source?.basis || ""),
     [first, applicable] = useState(p?.first_contract ?? true),
     [closed, setClosed] = useState(p?.closed || false),
     [err, setErr] = useState(""),
@@ -627,9 +659,10 @@ function Extra({ p, done, cancel }) {
     </form>
   );
 }
-export function AdaptationSection({ respondentId, onOpenEvent }) {
+export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
   const [data, setData] = useState(null),
     [err, setErr] = useState(""),
+    [retry, setRetry] = useState(0),
     [editing, setEditing] = useState(null),
     [extra, setExtra] = useState(null);
   const [drafts, setDrafts] = useState([]);
@@ -639,49 +672,76 @@ export function AdaptationSection({ respondentId, onOpenEvent }) {
       return dirty ? [...ids, id] : ids.filter((item) => item !== id);
     });
   }, []);
-  const query = new URLSearchParams(window.location.search),
-    selected = query.get("stage");
+  const { search } = useLocation();
+  const selected = new URLSearchParams(search).get("stage");
+  const load = useCallback(async () => {
+    if (!periodId) return adaptation.list(respondentId);
+    const period = await adaptation.getPeriod(periodId);
+    return { items:[period], can_create:false, can_write:period.can_write, registrars:period.registrars };
+  }, [respondentId, periodId]);
   useEffect(() => {
     let live = true;
-    adaptation
-      .list(respondentId)
-      .then((v) => {
-        if (live) setData(v);
-      })
-      .catch((e) => {
-        if (live) setErr(e.message);
-      });
+    let request = 0;
+    async function refresh() {
+      const current = ++request;
+      try {
+        const v = await load();
+        if (live && request === current) {
+          setData(v);
+          setErr("");
+        }
+      } catch (e) {
+        if (live && request === current) {
+          if ([401, 403, 404].includes(e.status)) setData(null);
+          setErr(e.message);
+        }
+      }
+    }
+    refresh();
+    window.addEventListener("oscar:day-updated", refresh);
     return () => {
       live = false;
+      window.removeEventListener("oscar:day-updated", refresh);
     };
-  }, [respondentId]);
+  }, [load, retry]);
   async function reload(updated) {
     if (updated?.id) {
       setData((d) => ({
         ...d,
-        items: d.items.map((p) => (p.id === updated.id ? updated : p)),
+        items: d.items.map((p) => (p.id === updated.id ? { ...p, ...updated } : p)),
       }));
-    } else setData(await adaptation.list(respondentId));
+    } else setData(await load());
   }
-  if (err) return <p role="alert">{err}</p>;
-  if (!data) return <p role="status">Завантаження…</p>;
+  const errorNotice = err && (
+    <p role="alert">{err}{" "}
+      <button className="text-btn" onClick={() => setRetry((v) => v + 1)}>Повторити</button>
+    </p>
+  );
+  if (!data) return errorNotice || <p role="status">Завантаження…</p>;
   return (
     <section className="care-stack">
       <UnsavedNavigationGuard when={drafts.length > 0} />
+      {errorNotice}
       <div className="care-heading">
-        <h2>Адаптація</h2>
+        {periodId ? (
+          <div>
+            <h1 className="list-h1">Період адаптації</h1>
+            <p>{data.items[0].person}</p>
+          </div>
+        ) : <h2>Адаптація</h2>}
         {data.can_create && !data.items.some((p) => !p.closed) && (
           <button
             className="btn primary small"
             onClick={() => setEditing("new")}
           >
-            Додати період
+            {data.first_contract ? "Відкрити період за першим контрактом" : "Додати період"}
           </button>
         )}
       </div>
       {editing === "new" && (
         <PeriodForm
           person={respondentId}
+          source={data.first_contract}
           done={reload}
           cancel={() => setEditing(null)}
         />
@@ -710,6 +770,7 @@ export function AdaptationSection({ respondentId, onOpenEvent }) {
               </button>
             )}
           </div>
+          {periodId && p.transfer_options?.length > 0 && <SubjectTransfer kind="periods" subject={p} onChange={()=>reload()} />}
           {editing === p.id && data.can_create && !p.closed && (
             <button
               className="btn ghost care-inline-action"
@@ -726,7 +787,7 @@ export function AdaptationSection({ respondentId, onOpenEvent }) {
           )}
           {editing === p.id && (
             <PeriodForm
-              person={respondentId}
+              person={p.respondent_id || respondentId}
               p={p}
               done={reload}
               cancel={() => setEditing(null)}
@@ -762,9 +823,10 @@ export function AdaptationSection({ respondentId, onOpenEvent }) {
   );
 }
 export function AdaptationQueue() {
-  const [open, setOpen] = useState(false),
-    [view, setView] = useState("all"),
-    [offset, setOffset] = useState(0),
+  const location = useLocation(), previous = location.state?.adaptationQueue;
+  const [open, setOpen] = useState(!!previous),
+    [view, setView] = useState(previous?.view || "all"),
+    [offset, setOffset] = useState(previous?.offset || 0),
     [data, setData] = useState(null),
     [err, setErr] = useState("");
   const navigate = useNavigate();
@@ -789,6 +851,7 @@ export function AdaptationQueue() {
   return (
     <details
       className="care-card"
+      open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
       <summary>Строки адаптації</summary>
@@ -816,9 +879,12 @@ export function AdaptationQueue() {
           key={s.period_id + s.stage}
           className="care-row"
           onClick={() =>
-            navigate(
-              `/respondents/${s.respondent_id}?section=adaptation&stage=${s.id}`,
-            )
+            navigate(adaptationStagePath(s.period_id, s.id), {
+              state: {
+                returnTo: location.pathname + location.search,
+                returnState: { ...location.state, adaptationQueue: { view, offset } },
+              },
+            })
           }
         >
           {s.person} · {title(s.stage)} · {labels[s.status]}
@@ -843,6 +909,7 @@ export function AdaptationQueue() {
 export function AdaptationRegister() {
   const [list, setList] = useState([]),
     [err, setError] = useState(""),
+    [registered, setRegistered] = useState(""),
     [item, choose] = useState(null),
     [key, setKey] = useState(null),
     [busy, saving] = useState(false);
@@ -860,17 +927,21 @@ export function AdaptationRegister() {
       live = false;
     };
   }, []);
-  if (!list.length && !err) return null;
+  if (!list.length && !err && !registered) return null;
   return (
     <section className="care-card">
       <h3>Реєстрація довідок адаптації</h3>
+      {registered && <p role="status">Довідку зареєстровано за № {registered}.</p>}
       {err && <p role="alert">{err}</p>}
       {list.map((r) => (
         <button
           className="care-row"
           key={r.id}
+          disabled={busy}
           onClick={() => {
             choose(r);
+            setRegistered("");
+            setError("");
             setKey(crypto.randomUUID());
           }}
         >
@@ -879,6 +950,7 @@ export function AdaptationRegister() {
       ))}
       {item && (
         <form
+          key={item.id}
           className="care-stack"
           onSubmit={async (e) => {
             e.preventDefault();
@@ -893,6 +965,7 @@ export function AdaptationRegister() {
                 ...Object.fromEntries(data),
               });
               setList((old) => old.filter((r) => r.id !== item.id));
+              setRegistered(String(data.get("number")).trim());
               choose(null);
               setError("");
             } catch (e) {
@@ -943,6 +1016,7 @@ export function AdaptationRegister() {
             <button
               type="button"
               className="btn ghost"
+              disabled={busy}
               onClick={() => choose(null)}
             >
               Скасувати

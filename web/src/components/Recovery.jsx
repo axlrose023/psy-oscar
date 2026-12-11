@@ -1,53 +1,43 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { validRecoveryAttendance } from "../lib/recovery.js";
+import { StatusBadge } from "./StatusBadge.jsx";
 import { recovery } from "../api/index.js";
-import { pickerLabel } from "../lib/people.js";
+import { formatPlanningDate } from "../lib/planning-calendar.js";
+import { fmtKyivDateTime, pickerLabel } from "../lib/people.js";
 
 export function RecoveryHistory({ person, id, onOpen, onNew }) {
   const [state, setState] = useState(null);
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
-    recovery
-      .history(id)
-      .then((v) => {
-        if (active) setState(v);
-      })
-      .catch((e) => {
-        if (active) setState({ error: e.message });
-      });
-    return () => {
-      active = false;
-    };
-  }, [id]);
-  if (!state || state.error)
-    return state?.error ? (
-      <p className="hint">Історія відновлення недоступна. {state.error}</p>
-    ) : null;
+    recovery.history(id).then((value) => {
+      if (active) setState({ id, ...value });
+    }).catch((e) => {
+      if (active) setState({ id, error: e.message });
+    });
+    return () => { active = false; };
+  }, [id, retry]);
+
+  if (state?.id !== id) return <p role="status">Завантаження зустрічей відновлення…</p>;
+  if (state.error) return <p role="alert">{state.error} <button type="button" className="text-btn" onClick={() => setRetry(n => n + 1)}>Повторити</button></p>;
+
   return (
-    <section className="ef-block">
-      <h3>Відновлення</h3>
-      {state.items.length ? (
-        <ul>
-          {state.items.map((i) => (
-            <li key={i.id}>
-              <button className="text-btn" onClick={() => onOpen(i.id)}>
-                {i.date} · {i.label}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="hint">Підтверджених зустрічей поки немає.</p>
+    <section className="ef-block recovery-history">
+      <div className="workspace-section-head">
+        <h3>Відновлення</h3>
+        {state.can_create && onNew && <button className="btn small" onClick={() => onNew({
+          id, label: pickerLabel(person), unit: person?.department, personnel_category: person?.personnel_category,
+        })}>Запланувати відновлення</button>}
+      </div>
+      {[[state.upcoming || [], "Заплановані та відкриті"], [state.items, "Підтверджена участь"]].map(([rows, title]) =>
+        rows.length > 0 && <div key={title}>
+          <h4>{title}</h4>
+          {rows.map(item => <button type="button" key={item.id} className="care-row recovery-row" onClick={() => onOpen(item.id)}>
+            <span>{formatPlanningDate(item.date)}</span><strong>{item.label}</strong>{item.status && <StatusBadge status={item.status} />}
+          </button>)}
+        </div>
       )}
-      {state.can_create && (
-        <button
-          className="btn small"
-          onClick={() =>
-            onNew({ id, label: pickerLabel(person), unit: person?.department })
-          }
-        >
-          Запланувати відновлення
-        </button>
-      )}
+      {!state.items.length && !state.upcoming?.length && <p className="hint">Зустрічей відновлення поки немає.</p>}
     </section>
   );
 }
@@ -61,20 +51,44 @@ export function RecoveryFields({
   history,
   onCorrect,
   people,
+  canCorrect, editing, onEdit, onCancelEdit, changed,
 }) {
+  const firstInput = useRef(null);
+  const editButton = useRef(null);
+  const wasEditing = useRef(false);
+  useEffect(() => {
+    if (editing) firstInput.current?.focus();
+    else if (wasEditing.current) editButton.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  const invalidCount = !validRecoveryAttendance(data.actual_count, individual, data.confirmed);
   return (
-    <section className="ef-block">
-      <div className="ef-block-label">Професійний запис відновлення</div>
+    <section className="ef-block recovery-fields">
+      <div className="workspace-section-head">
+        <h3 className="ef-block-label">Професійний запис відновлення</h3>
+        {canCorrect && !editing && <button ref={editButton} type="button" className="btn ghost small" onClick={onEdit}>Уточнити запис</button>}
+      </div>
       <p className="hint">
-        {people.length === 1
+        {individual
           ? "Доступ мають фахівці, які ведуть цю зустріч і мають доступ до супроводу людини."
           : "Запишіть загальні спостереження групи. Індивідуальну консультацію можна оформити у картці людини."}
       </p>
-      <div className="row-2-1">
+      <label className="check-row">
+        <input
+          type="checkbox"
+          ref={firstInput}
+          checked={Boolean(data.decompression)}
+          disabled={disabled}
+          onChange={(e) => onChange("decompression", e.target.checked)}
+        />{" "}
+        Декомпресія
+      </label>
+      <div className="recovery-method-row">
         <label className="field">
           <span className="field-label">Метод відновлення</span>
           <input
             className="input"
+            maxLength={200}
             disabled={disabled}
             value={data.method || ""}
             onChange={(e) => onChange("method", e.target.value)}
@@ -106,6 +120,7 @@ export function RecoveryFields({
         <label className="field" key={k}>
           <span className="field-label">{v}</span>
           <textarea
+            maxLength={5000}
             aria-label={v}
             className="textarea"
             rows="2"
@@ -142,24 +157,27 @@ export function RecoveryFields({
               onChange={(ids) => onChange("confirmed", ids)}
             />
           )}
-          {!disabled && (
+          {editing && (
             <>
               <label className="field">
                 <span className="field-label">Підстава уточнення</span>
                 <input
                   className="input"
+                  maxLength={200} disabled={disabled}
                   value={data.reason || ""}
                   onChange={(e) => onChange("reason", e.target.value)}
                 />
               </label>
+              {invalidCount && <p className="hint">Перевірте кількість присутніх і поіменні відмітки.</p>}
+              <div className="care-actions"><button type="button" className="btn ghost" disabled={disabled} onClick={onCancelEdit}>Скасувати уточнення</button>
               <button
                 type="button"
                 className="btn"
-                disabled={!data.reason?.trim()}
+                disabled={disabled || !changed || !data.reason?.trim() || invalidCount}
                 onClick={onCorrect}
               >
                 Зберегти уточнення
-              </button>
+              </button></div>
             </>
           )}
         </>
@@ -170,7 +188,7 @@ export function RecoveryFields({
           <ul>
             {history.map((h) => (
               <li key={h.revision}>
-                {h.date.slice(0, 10)} · Редакція {h.revision}
+                {fmtKyivDateTime(h.date)} · Редакція {h.revision}
                 {h.reason && " · " + h.reason}
                 <details>
                   <summary>Переглянути запис</summary>
@@ -191,12 +209,9 @@ export function RecoveryFields({
                         .join(", ")}
                     </p>
                   )}
-                  {[
-                    "method",
-                    "observation",
-                    "conclusion",
-                    "recommendation",
-                  ].map((k) => h.snapshot[k] && <p key={k}>{h.snapshot[k]}</p>)}
+                  {h.snapshot.decompression && <p>Декомпресія</p>}
+                  {Object.entries({method: "Метод", observation: "Спостереження", conclusion: "Висновок", recommendation: "Рекомендації"}).map(([k,label]) =>
+                    h.snapshot[k] && <p key={k}><strong>{label}</strong> · {h.snapshot[k]}</p>)}
                 </details>
               </li>
             ))}
@@ -213,8 +228,7 @@ export function Attendance({ people, value, onChange, disabled = false }) {
     <fieldset className="ef-block" disabled={disabled}>
       <legend>Присутність за іменами</legend>
       <p className="hint">
-        Позначте людей, чию присутність підтверджено. Решта враховується лише у
-        загальній кількості.
+        Позначте тих, хто був на зустрічі. До особистої історії потраплять лише позначені учасники.
       </p>
       {people.map((p) => (
         <label key={p.id} className="check-row">

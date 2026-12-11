@@ -23,7 +23,20 @@ async def published(client, admin):
 
 
 async def complete(device, prefix, headers=None):
-    start = await device.post(prefix + "/start", headers=headers)
+    options = {}
+    if prefix.endswith("/handoff"):
+        current = (await device.get(prefix + "/current")).json()
+        assert (
+            current["content"]["requires_consent"]
+            and not current["content"]["questions"]
+        )
+        assert (await device.post(prefix + "/start")).status_code == 400
+        options["json"] = {
+            "attempt_id": current["id"],
+            "understood": True,
+            "consent": True,
+        }
+    start = await device.post(prefix + "/start", headers=headers, **options)
     assert start.status_code == 200, start.text
     revision = start.json()["revision"]
     for id, answer in [("1", "yes"), ("2", "no")]:
@@ -293,6 +306,7 @@ async def test_handoff_advances_once_in_order_without_exposing_staff_data(
         )
         assert returned.status_code == 200, returned.text
         assert returned.json()["attempt_id"] == b["id"]
+        assert returned.json()["assessment_id"] == result.json()["id"]
 
 
 @pytest.mark.asyncio

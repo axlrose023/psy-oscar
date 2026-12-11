@@ -250,6 +250,85 @@ async def test_missing_hours_are_not_zero_and_uninvited_participant_is_rejected(
         )
     ).json()
     row = next(p for p in report["plans"] if p["id"] == plan.json()["id"])
-    assert row["missing_hours"] == 1 and row["remaining"] is None
+    assert (
+        row["missing_hours"] == 1 and row["remaining"] is None and row["actual"] is None
+    )
     individual = next(p for p in report["individuals"] if p["topic"] == topic)
-    assert individual["missing"] and individual["remaining"] is None
+    assert (
+        individual["missing"]
+        and individual["remaining"] is None
+        and individual["credited"] is None
+    )
+
+
+@pytest.mark.asyncio
+async def test_training_journal_is_the_source_for_attendance_and_workload(
+    client, authenticated_psychologist, respondent_user
+):
+    worker = headers(authenticated_psychologist)
+    person = str(respondent_user.id)
+    period = {
+        "start": "2038-01-01",
+        "end": "2038-12-31",
+        "scope": "psychologist",
+        "direction": "ppsp",
+        "sections": ["events", "training"],
+    }
+    for day, minutes, civil, hours in (
+        ("2038-02-01", 45, 2, 1.5),
+        ("2038-02-02", 60, 0, 1.5),
+        ("2038-02-03", 30, 0, None),
+        ("2038-02-04", 50, 0, 0),
+    ):
+        event = await client.post(
+            "/events",
+            headers=worker,
+            json={
+                "date": day,
+                "activity_type": "ppsp",
+                "status": "planned",
+                "respondent_id": person,
+                "planned_count": 1 + civil,
+                "actual_count": 4,
+            },
+        )
+        event.raise_for_status()
+        path = "/events/" + event.json()["id"]
+        record_path = "/testing/training/sessions/" + event.json()["id"]
+        detail = (await client.get(record_path, headers=worker)).json()
+        record = {
+            "unit": "Навчальна група",
+            "topic": "Групова взаємодія",
+            "method": "Практичне заняття",
+            "location": "Клас",
+            "revision": 0,
+            "leader_name": detail["leader_name"],
+            "leader_id": detail["leader_id"],
+            "unit_minutes": minutes,
+            "planned_units": 2,
+            "actual_units": hours,
+            "civilian_count": civil,
+            "session_kind": "lesson",
+            "attendance": [{"respondent_id": person, "status": "absent"}],
+        }
+        (await client.put(record_path, headers=worker, json=record)).raise_for_status()
+        result = await client.post(
+            path + "/complete", headers=worker, json={"actual_count": None}
+        )
+        result.raise_for_status()
+        assert result.json()["actual_count"] == civil
+    report = (await client.post("/reports/preview", headers=worker, json=period)).json()
+    assert report["people"] == 0
+    assert report["training_hours"]["30"]["sum"] is None
+    assert float(report["training_hours"]["50"]["sum"]) == 0
+    volumes = {
+        line["label"]: line["amount"]
+        for line in report["workload"]["lines"]
+        if line["unit"] == "навч. год"
+    }
+    assert volumes == {
+        "Заняття · відомий обсяг (30 хв)": None,
+        "Заняття · відомий обсяг (45 хв)": 1.5,
+        "Заняття · відомий обсяг (50 хв)": 0,
+        "Заняття · відомий обсяг (60 хв)": 1.5,
+    }

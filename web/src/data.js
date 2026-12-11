@@ -35,6 +35,8 @@ export const MILITARY_RANKS = [
 ];
 
 export const PERSONNEL_CATEGORIES = [
+  { value: "candidate", label: "Кандидат", short:"К", extended:true },
+  { value: "discharged", label: "Звільнений з військової служби", short:"ЗВ", extended:true },
   { value: "officer",  label: "Офіцер",      short: "ОФ" },
   { value: "contract", label: "Контрактник", short: "КС" },
   { value: "employee", label: "Працівник",   short: "ПР" },

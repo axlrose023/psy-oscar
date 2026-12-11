@@ -2,7 +2,7 @@ from uuid import UUID
 
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from sqlalchemy import select
 
 from app.api.modules.auth.services.auth import (
@@ -13,6 +13,7 @@ from app.api.modules.users.manager import UserService
 from app.api.modules.users.models import StaffAccessEvent, User
 from app.api.modules.users.schema import (
     CreateUserRequest,
+    DeletionProtocol,
     StaffAccessEventResponse,
     UpdateUserProfileRequest,
     UserCourseCreate,
@@ -35,6 +36,8 @@ from app.api.modules.users.schema import (
     WorkloadParams,
     WorkloadResponse,
 )
+from app.api.modules.users.services.open_work import outstanding
+from app.api.modules.users.services.professional_access import may_manage_staff
 from app.api.modules.users.services.staff_access import restore_staff_access
 from app.database.uow import UnitOfWork
 
@@ -79,6 +82,17 @@ async def create_user(
     return await service.create_user(request, current_user)
 
 
+@router.get("/{user_id}/open-work")
+async def open_work(
+    user_id: UUID,
+    service: FromDishka[UserService],
+    current_user: User = Depends(AuthenticatePsychologist()),
+):
+    return await outstanding(
+        service.uow, await service.get_user_by_id(user_id), current_user
+    )
+
+
 @router.post("/{user_id}/archive", response_model=UserResponse)
 async def archive_user(
     service: FromDishka[UserService],
@@ -101,10 +115,14 @@ async def update_user_profile(
 @router.get("/{user_id}/workload", response_model=WorkloadResponse)
 async def get_psychologist_workload(
     service: FromDishka[UserService],
-    current_user: User = Depends(AuthenticateAdmin()),
+    current_user: User = Depends(AuthenticatePsychologist()),
     user_id: UUID = Path(...),
     params: WorkloadParams = Query(),
 ) -> WorkloadResponse:
+    if not await may_manage_staff(service.uow.session, current_user, user_id):
+        raise HTTPException(
+            403, "Навантаження іншого психолога доступне керівнику його підрозділу"
+        )
     return await service.get_psychologist_workload(user_id, params)
 
 
@@ -153,8 +171,11 @@ async def delete_family_member(
     current_user: User = Depends(AuthenticateAdmin()),
     user_id: UUID = Path(...),
     entry_id: UUID = Path(...),
+    protocol: DeletionProtocol | None = None,
 ) -> None:
-    await service.delete_related("family_members", user_id, entry_id, current_user)
+    await service.delete_related(
+        "family_members", user_id, entry_id, current_user, protocol
+    )
 
 
 # --- Education ---
@@ -202,8 +223,9 @@ async def delete_education(
     current_user: User = Depends(AuthenticateAdmin()),
     user_id: UUID = Path(...),
     entry_id: UUID = Path(...),
+    protocol: DeletionProtocol | None = None,
 ) -> None:
-    await service.delete_related("education", user_id, entry_id, current_user)
+    await service.delete_related("education", user_id, entry_id, current_user, protocol)
 
 
 # --- Courses ---
@@ -251,8 +273,9 @@ async def delete_course(
     current_user: User = Depends(AuthenticateAdmin()),
     user_id: UUID = Path(...),
     entry_id: UUID = Path(...),
+    protocol: DeletionProtocol | None = None,
 ) -> None:
-    await service.delete_related("courses", user_id, entry_id, current_user)
+    await service.delete_related("courses", user_id, entry_id, current_user, protocol)
 
 
 # --- Disciplines ---
@@ -300,8 +323,11 @@ async def delete_discipline(
     current_user: User = Depends(AuthenticateAdmin()),
     user_id: UUID = Path(...),
     entry_id: UUID = Path(...),
+    protocol: DeletionProtocol | None = None,
 ) -> None:
-    await service.delete_related("disciplines", user_id, entry_id, current_user)
+    await service.delete_related(
+        "disciplines", user_id, entry_id, current_user, protocol
+    )
 
 
 # --- Documents ---
@@ -349,5 +375,6 @@ async def delete_document(
     current_user: User = Depends(AuthenticateAdmin()),
     user_id: UUID = Path(...),
     entry_id: UUID = Path(...),
+    protocol: DeletionProtocol | None = None,
 ) -> None:
-    await service.delete_related("documents", user_id, entry_id, current_user)
+    await service.delete_related("documents", user_id, entry_id, current_user, protocol)

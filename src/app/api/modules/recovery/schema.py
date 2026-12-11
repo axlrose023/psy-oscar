@@ -7,6 +7,7 @@ from app.api.modules.care.schema import Input, Note, Short
 
 class RecoveryInput(Input):
     revision: int = Field(ge=0)
+    decompression: bool | None = None
     method: Short = ""
     minutes: int | None = Field(default=None, ge=1, le=1440)
     observation: Note = ""

@@ -46,3 +46,7 @@ export const safeReturn = (value, fallback = "/respondents") =>
   typeof value === "string" && value.startsWith("/") && !value.startsWith("//")
     ? value
     : fallback;
+
+export function adaptationStagePath(periodId, stageId) {
+  return `/adaptation/periods/${periodId}?stage=${stageId}`;
+}

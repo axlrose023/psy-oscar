@@ -1,7 +1,7 @@
 import ClimateCollection from "./ClimateCollection.jsx";
 import "../wellbeing.css";
 import { downloadBase64 } from "../lib/downloads.js";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { groupStudies } from "../api/index.js";
 
 const methods = {
@@ -11,6 +11,13 @@ const methods = {
   readiness: "Готовність до виконання обов’язків",
   leadership: "Авторитет і лідерство",
 };
+const requiredToFinalize = new Set([
+  "approved_by",
+  "listed",
+  "conclusion",
+  "recipient",
+  "registration",
+]);
 
 function empty(event, method) {
   return {
@@ -45,23 +52,47 @@ function Editor({ event, rows, onSaved, readOnly }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [missing, setMissing] = useState(null);
+  const formRef = useRef(null);
+  const messageId = useId();
+  const notice = useRef(null);
+  useEffect(() => {
+    if (missing) formRef.current?.elements.namedItem(missing.key)?.focus();
+  }, [missing]);
+  useEffect(() => {
+    if (error || message) notice.current?.focus();
+  }, [error, message]);
   const closed = !!value.finalized_at || readOnly;
   function change(key, v) {
     setValue((old) => ({ ...old, [key]: v }));
     setDirty(true);
     setMessage("");
     setError("");
+    if (missing?.key === key) setMissing(null);
   }
   function choose(name) {
     setMethod(name);
     setValue(initial(name));
     setMessage("");
     setError("");
+    setMissing(null);
   }
   async function save(e) {
     e.preventDefault();
     if (busy || closed) return;
     const finalize = e.nativeEvent.submitter?.value === "finalize";
+    if (finalize) {
+      const emptyField = Array.from(e.currentTarget.elements).find(
+        (el) => requiredToFinalize.has(el.name) && !el.value.trim(),
+      );
+      if (emptyField) {
+        setMessage("");
+        setError("");
+        setMissing({ key: emptyField.name });
+        return;
+      }
+    }
+    setMissing(null);
     setBusy(true);
     setError("");
     setMessage("");
@@ -120,10 +151,13 @@ function Editor({ event, rows, onSaved, readOnly }) {
   }
   function field(key, label, type = "text", required = false, maxLength = 200) {
     const props = {
+      name: key,
+      "aria-invalid": missing?.key === key || undefined,
+      "aria-describedby": missing?.key === key ? messageId : undefined,
       value: value[key] ?? "",
       onChange: (e) => change(key, e.target.value),
       required,
-      maxLength,
+      maxLength: type === "text" || type === "note" ? maxLength : undefined,
     };
     return (
       <label className="field">
@@ -137,16 +171,29 @@ function Editor({ event, rows, onSaved, readOnly }) {
           <input
             className="input"
             type={type}
-            min={type === "number" ? 0 : undefined}
-            max={type === "number" ? 100000 : undefined}
+            min={
+              type === "number" ? 0 : key === "ends" ? value.starts : undefined
+            }
+            max={type === "number" ? countLimit(key) : undefined}
             {...props}
           />
+        )}
+        {missing?.key === key && (
+          <small className="group-field-error" id={messageId}>
+            Заповніть це поле, щоб завершити протокол.
+          </small>
         )}
       </label>
     );
   }
+  function countLimit(key) {
+    if (key === "excluded") return value.received || 0;
+    if (key === "received" && value.listed !== "" && value.listed != null)
+      return value.listed;
+    return 100000;
+  }
   return (
-    <form className="ef-block group-study" onSubmit={save}>
+    <form className="ef-block group-study" ref={formRef} onSubmit={save}>
       <label className="field">
         <span className="field-label">Методика групового дослідження</span>
         <select
@@ -301,11 +348,15 @@ function Editor({ event, rows, onSaved, readOnly }) {
         </div>
       )}
       {error && (
-        <p className="ef-error" role="alert">
+        <p className="ef-error" role="alert" ref={notice} tabIndex={-1}>
           {error}
         </p>
       )}
-      {message && <p role="status">{message}</p>}
+      {message && (
+        <p role="status" ref={notice} tabIndex={-1}>
+          {message}
+        </p>
+      )}
       {!closed && (
         <div className="ef-footer-actions">
           <button type="submit" className="btn primary small" disabled={busy}>
@@ -351,7 +402,10 @@ export default function GroupStudyProtocol({ event }) {
     groupStudies
       .list(event.id)
       .then((result) => {
-        if (live) setRows(result);
+        if (live) {
+          setRows(result);
+          setError("");
+        }
       })
       .catch((e) => {
         if (live) setError(e.message);

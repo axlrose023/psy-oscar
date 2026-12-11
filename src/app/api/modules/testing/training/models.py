@@ -42,6 +42,8 @@ class TrainingRecord(Base, DateTimeMixin):
     unit_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
     planned_units: Mapped[Decimal] = mapped_column(Numeric(10, 2))
     actual_units: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    session_kind: Mapped[str | None] = mapped_column(String(16))
+    civilian_count: Mapped[int | None] = mapped_column(Integer)
     attendance: Mapped[list] = mapped_column(JSON, default=list)
     revision: Mapped[int] = mapped_column(Integer, default=0)
 

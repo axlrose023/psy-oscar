@@ -80,3 +80,19 @@ class CareCertificate(Base, UUID7IDMixin, DateTimeMixin):
     scan: Mapped[bytes]
     mime: Mapped[str] = mapped_column(String(40))
     fingerprint: Mapped[str] = mapped_column(String(64))
+
+
+class CareRegistrationRequest(Base, UUID7IDMixin, DateTimeMixin):
+    __tablename__ = "care_registration_requests"
+    __table_args__ = (UniqueConstraint("event_id", "revision"),)
+    event_id: Mapped[UUID] = mapped_column(
+        ForeignKey("care_visits.event_id", ondelete="RESTRICT")
+    )
+    revision: Mapped[int] = mapped_column(Integer)
+    sender_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"))
+    registrar_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT"), index=True
+    )
+    certificate_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("care_certificates.id", ondelete="RESTRICT")
+    )

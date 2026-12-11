@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { training } from "../api/index.js";
 import { Materials } from "../components/TrainingExtras.jsx";
 import DateField from "../components/DateField.jsx";
@@ -8,6 +8,8 @@ import TrainingPlanForm from "../components/TrainingPlanForm.jsx";
 import Icon from "../components/Icon.jsx";
 import { fmtDate } from "../lib/people.js";
 import useListView from "../hooks/useListView.js";
+import { kyivCalendarDay } from "../lib/planning-calendar.js";
+import { safeReturn } from "../lib/clinical-workflow.jsx";
 
 const statuses = {
   draft: "Чернетка",
@@ -39,12 +41,12 @@ function weekAt(day, offset = 0) {
     page: 1,
   };
 }
-export default function TrainingPage({ onOpenEvent, onNewEvent }) {
+export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEventId }) {
   const navigate = useNavigate(),
     [params, setParams] = useSearchParams(),
     [view, setView] = useListView("ppsp", {
       tab: "journal",
-      year: new Date().getFullYear(),
+      year: Number(kyivCalendarDay().slice(0, 4)),
       from: "",
       to: "",
       page: 1,
@@ -52,9 +54,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
     });
   const from = view.from || `${view.year}-01-01`,
     to = view.to || `${view.year}-12-31`;
-  const today = new Intl.DateTimeFormat("sv-SE", {
-    timeZone: "Europe/Kyiv",
-  }).format(new Date());
+  const today = kyivCalendarDay();
   const weekAnchor =
     view.from || (Number(today.slice(0, 4)) === view.year ? today : from);
   const [sessionData, setSessions] = useState(null),
@@ -77,6 +77,24 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
   const plans = loaded.plans === scope ? planData : null;
   const report = loaded.report === scope ? reportData : null;
   const selected = params.get("event");
+  const { state } = useLocation();
+  const returnReport = state?.fromReport && safeReturn(state.returnTo, null);
+  const trainingReturn = returnReport || safeReturn(state?.trainingReturn, null);
+  function closeSession() {
+    if (trainingReturn) {
+      navigate(trainingReturn, { state: state.returnState });
+      return;
+    }
+    setParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        next.delete("event");
+        next.delete("plan");
+        return next;
+      },
+      { replace: true, state },
+    );
+  }
   useEffect(() => {
     let active = true;
     const job =
@@ -128,6 +146,16 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
     setView({ tab, page: 1, ...(acrossYears ? { from: "", to: "" } : {}) });
     setError("");
   };
+  function openSchedule() {
+    const query = new URLSearchParams({ activity: "ppsp" });
+    if (view.unit && view.tab === "journal") query.set("unit", view.unit);
+    navigate("/planning?" + query, {
+      state: {
+        trainingSearch: params.toString(),
+        planningView: { cursor: weekAnchor, period: { from, to }, activeStatuses: [] },
+      },
+    });
+  }
   return (
     <div className="page training-page">
       <div className="workspace-page-heading">
@@ -139,16 +167,16 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
         <div className="catalog-actions">
           <button
             className="btn ghost"
-            onClick={() => navigate("/planning?activity=ppsp")}
+            onClick={openSchedule}
           >
             Розклад
           </button>
           <button
             className="btn primary"
-            onClick={() => onNewEvent(undefined, view.from)}
+            onClick={() => view.tab === "plans" ? setEditingPlan({}) : onNewEvent(undefined, view.from || (view.year === Number(today.slice(0, 4)) ? today : from))}
           >
             <Icon name="plus" size={17} />
-            Запланувати заняття
+            {view.tab === "plans" ? "Додати тему" : "Запланувати заняття"}
           </button>
         </div>
       </div>
@@ -188,10 +216,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
             onBlur={(e) => {
               const n = Number(e.target.value);
               if (n >= 2000 && n <= 2200 && Number.isInteger(n)) {
-                setView({ year: n, from: "", to: "", page: 1 });
-                setSessions(null);
-                setPlans(null);
-                setReport(null);
+                if (n !== view.year) setView({ year: n, from: "", to: "", page: 1 });
               } else e.target.value = String(view.year);
             }}
           />
@@ -206,8 +231,6 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
               value={from}
               onChange={(value) => {
                 setView({ from: value, page: 1 });
-                setSessions(null);
-                setReport(null);
               }}
             />
           </label>
@@ -218,8 +241,6 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
               value={to}
               onChange={(value) => {
                 setView({ to: value, page: 1 });
-                setSessions(null);
-                setReport(null);
               }}
             />
           </label>
@@ -292,7 +313,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
         ) : (
           <>
             <div className="qt-table-wrap">
-              <table className="tbl">
+              <table className="tbl training-list">
                 <thead>
                   <tr>
                     <th>Дата й час</th>
@@ -306,14 +327,14 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
                 <tbody>
                   {sessions.items.map((r) => (
                     <tr key={r.id}>
-                      <td>
+                      <td data-label="Дата й час">
                         {fmtDate(r.date)}
                         <small className="sub">
                           {r.start_time?.slice(0, 5) || ""}
                           {r.end_time ? `–${r.end_time.slice(0, 5)}` : ""}
                         </small>
                       </td>
-                      <td>
+                      <td data-label="Тема">
                         <button
                           className="table-link"
                           onClick={() => onOpenEvent(r.id)}
@@ -321,13 +342,13 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
                           {r.title || "Заняття ППсП"}
                         </button>
                       </td>
-                      <td>{r.unit || "Не вказано"}</td>
-                      <td>{statuses[r.status]}</td>
-                      <td>
+                      <td data-label="Підрозділ">{r.unit || "Не вказано"}</td>
+                      <td data-label="Стан">{statuses[r.status]}</td>
+                      <td data-label="Фактичні години">
                         {hours(r.actual_units)}
                         <small className="sub">{unit(r.unit_minutes)}</small>
                       </td>
-                      <td>
+                      <td data-label="Облік">
                         <button
                           className="btn ghost small"
                           onClick={() =>
@@ -338,7 +359,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
                             })
                           }
                         >
-                          {r.recorded ? "Переглянути" : "Внести облік"}
+                          {r.recorded || r.status === "cancelled" ? "Переглянути" : "Внести облік"}
                         </button>
                       </td>
                     </tr>
@@ -347,7 +368,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
               </table>
             </div>
             <div className="qt-pagination">
-              <span>{sessions.total} занять</span>
+              <span>Усього занять · {sessions.total}</span>
               <div>
                 <button
                   className="btn ghost small"
@@ -375,18 +396,6 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
         ))}
       {!error && view.tab === "plans" && (
         <>
-          <div className="workspace-section-head">
-            <p className="hint">
-              Обсяг за програмою підготовки для підрозділу та теми.
-            </p>
-            <button
-              className="btn primary small"
-              onClick={() => setEditingPlan({})}
-            >
-              <Icon name="plus" size={15} />
-              Додати тему
-            </button>
-          </div>
           {!plans ? (
             <p role="status">Завантаження плану…</p>
           ) : !plans.length ? (
@@ -396,7 +405,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
             </div>
           ) : (
             <div className="qt-table-wrap">
-              <table className="tbl">
+              <table className="tbl training-list">
                 <thead>
                   <tr>
                     <th>Підрозділ</th>
@@ -409,11 +418,11 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
                 <tbody>
                   {plans.map((p) => (
                     <tr key={p.id}>
-                      <td>{p.unit}</td>
-                      <td>{p.topic}</td>
-                      <td>{hours(p.planned_units)}</td>
-                      <td>{unit(p.unit_minutes)}</td>
-                      <td>
+                      <td data-label="Підрозділ">{p.unit}</td>
+                      <td data-label="Тема">{p.topic}</td>
+                      <td data-label="План, навч. год">{hours(p.planned_units)}</td>
+                      <td data-label="Одиниця">{unit(p.unit_minutes)}</td>
+                      <td data-label="Дії">
                         <div className="catalog-actions">
                           <button
                             className="text-btn"
@@ -465,7 +474,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
           <div className="training-report">
             <div className="training-report-intro">
               <strong>
-                {report.sessions} проведених занять за обраний період
+                Проведено занять за обраний період · {report.sessions}
               </strong>
               <p>
                 У звіті враховуються виконані заняття. Навчальні години різної
@@ -473,20 +482,17 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
               </p>
               {report.unrecorded_sessions > 0 && (
                 <p className="workspace-warning">
-                  Для {report.unrecorded_sessions} виконаних занять облік ще не
-                  внесено.
+                  Виконані заняття без запису в журналі · {report.unrecorded_sessions}
                 </p>
               )}
               {report.missing_hours > 0 && (
                 <p className="workspace-warning">
-                  Для {report.missing_hours} занять фактичні години ще не
-                  внесено.
+                  Заняття без зазначених фактичних годин · {report.missing_hours}
                 </p>
               )}
               {report.unplanned_sessions > 0 && (
                 <p className="hint">
-                  {report.unplanned_sessions} занять проведено без прив’язки до
-                  річного плану.
+                  Проведено занять поза річним планом · {report.unplanned_sessions}
                 </p>
               )}
             </div>
@@ -728,34 +734,14 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
             </section>
           </div>
         ))}
-      {selected && (
+      {selected && selected !== openCalendarEventId && (
         <TrainingSessionForm
           key={selected}
           eventId={selected}
-          onClose={() =>
-            setParams(
-              (previous) => {
-                const next = new URLSearchParams(previous);
-                next.delete("event");
-                next.delete("plan");
-                return next;
-              },
-              { replace: true },
-            )
-          }
+          onClose={closeSession}
+          closeLabel={returnReport ? "До звіту" : trainingReturn ? "Повернутися" : undefined}
           onSaved={refresh}
-          onOpenEvent={(id) => {
-            setParams(
-              (previous) => {
-                const next = new URLSearchParams(previous);
-                next.delete("event");
-                next.delete("plan");
-                return next;
-              },
-              { replace: true },
-            );
-            onOpenEvent(id);
-          }}
+          onOpenEvent={onOpenEvent}
         />
       )}
       {materialPlan && (
@@ -766,7 +752,10 @@ export default function TrainingPage({ onOpenEvent, onNewEvent }) {
           year={view.year}
           initial={editingPlan.id ? editingPlan : undefined}
           onClose={() => setEditingPlan(null)}
-          onSaved={refresh}
+          onSaved={(year) => {
+            if (year !== view.year) setView({ year, from: "", to: "", page: 1 });
+            refresh();
+          }}
         />
       )}
     </div>

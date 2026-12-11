@@ -1,5 +1,5 @@
 from datetime import date
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -7,9 +7,15 @@ from app.api.modules.care.models import CareVisit
 from app.api.modules.events.models import Event
 from app.api.modules.reports import routes
 from app.api.modules.testing.enums import MethodicCategory
-from app.api.modules.testing.models import Methodic, TestResult
+from app.api.modules.testing.models import (
+    Methodic,
+    QuestionnaireAttempt,
+    QuestionnaireVersion,
+    TestResult,
+)
 from app.settings import get_config
 from tests.api.modules.testing.test_questionnaires import headers
+from tests.api.modules.testing.test_questionnaires import version as make_version
 
 
 @pytest.mark.asyncio
@@ -160,3 +166,96 @@ async def test_report_counts_access_and_immutable_issue(
     assert (await client.get(path + "/pdf", headers=h)).json()["data"] == "b3JpZ2luYWw="
     monkeypatch.setattr(get_config(), "care_leaders", frozenset())
     assert (await client.get(path + "/pdf", headers=h)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_reports_distinguish_source_and_recorded_validity(
+    client,
+    session,
+    user,
+    psychologist_user,
+    respondent_user,
+    authenticated_user,
+    authenticated_psychologist,
+    monkeypatch,
+):
+    monkeypatch.setattr(get_config(), "care_leaders", frozenset({user.id}))
+    day = date(2026, 3, 5)
+    version_id, _ = await make_version(client, headers(authenticated_user))
+    version = await session.get(QuestionnaireVersion, UUID(version_id))
+    created = []
+    expected = {}
+    for mode, validity, label in [
+        ("electronic", "valid", "Оцінено за правилами методики"),
+        ("electronic", "indeterminate", "Потрібна методична перевірка"),
+        ("paper", "invalid", "Є ознаки недостовірності"),
+        ("paper", "not_evaluated", "Достовірність не оцінено автоматично"),
+        (None, None, "Позначено як недостовірний"),
+    ]:
+        attempt = None
+        if mode:
+            attempt = QuestionnaireAttempt(
+                version_id=version.id,
+                respondent_id=respondent_user.id,
+                assigned_by_id=psychologist_user.id,
+                request_id=uuid4(),
+                activity_type="screening",
+                status="scored",
+                source_mode=mode,
+                calculation={"validity": validity},
+            )
+            created.append(attempt)
+            session.add(attempt)
+            await session.flush()
+        result = TestResult(
+            respondent_id=respondent_user.id,
+            psychologist_id=psychologist_user.id,
+            methodic_id=version.methodic_id,
+            test_date=day,
+            activity_type="screening",
+            attempt_id=attempt.id if attempt else None,
+            is_valid=validity == "valid",
+            scan_type=None if attempt else "application/pdf",
+        )
+        created.append(result)
+        session.add(result)
+        await session.flush()
+        source = {
+            "electronic": "Електронна спроба",
+            "paper": "Паперовий бланк · перенесено відповіді",
+            None: "Паперовий бланк · готові показники",
+        }[mode]
+        expected[str(result.id)] = (source, label)
+    await session.commit()
+    listing = await client.get(
+        "/testing/results",
+        params={"for_report": "true", "respondent_id": str(respondent_user.id)},
+        headers=headers(authenticated_user),
+    )
+    assert listing.status_code == 200
+    labels = {
+        (r["source_mode"], r["questionnaire_version"]) for r in listing.json()["items"]
+    }
+    assert labels == {("electronic", "1"), ("paper", "1"), (None, None)}
+    period = {"start": str(day), "end": str(day), "sections": ["tests"]}
+    for identity, scope in [
+        (authenticated_user, {"scope": "person", "person": str(respondent_user.id)}),
+        (authenticated_psychologist, {"scope": "psychologist"}),
+    ]:
+        resp = await client.post(
+            "/reports/preview", headers=headers(identity), json={**period, **scope}
+        )
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()["rows"]["tests"]
+        assert len(rows) == len(expected)
+        for row in rows:
+            source, label = expected[row["id"]]
+            assert source in row["detail"]
+            if scope["scope"] == "person":
+                assert label in row["detail"]
+            else:
+                assert row["detail"] == source
+    for record in reversed(created):
+        await session.delete(record)
+        await session.flush()
+    await session.commit()

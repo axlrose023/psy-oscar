@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { users } from "../api/index.js";
 import { fmtKyivDateTime, personLabel } from "../lib/people.js";
+import OpenWork from "./OpenWork.jsx";
+import useOpenWork from "../lib/use-open-work.js";
 import AdaptiveDrawer from "./AdaptiveDrawer.jsx";
 
 export default function StaffAccessDrawer({
@@ -9,6 +11,7 @@ export default function StaffAccessDrawer({
   onClose,
   onRestored,
 }) {
+  const { work, error: workError } = useOpenWork(!user.is_active ? user.id : null);
   const [history, setHistory] = useState([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -46,6 +49,7 @@ export default function StaffAccessDrawer({
     <AdaptiveDrawer title="Доступ до Oscar" busy={restoring} onClose={onClose}>
       <div className="drawer-body">
         <h3>{personLabel(user)}</h3>
+        {!user.is_active && <OpenWork work={work} error={workError} onNavigate={onClose} />}
         <p>Остання активність: {fmtKyivDateTime(access?.last_activity_at)}</p>
         {access?.warning && (
           <p>Можлива деактивація з {fmtKyivDateTime(access.deadline)}.</p>

@@ -392,7 +392,7 @@
 .care-card h2,.care-card h3,.care-stack h3 {margin:0;}
 .care-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.8rem;}
 .care-card label {display:grid;gap:.3rem;font-size:.94rem;min-width:0;}
-.care-card :is(input:not([type=checkbox]),select,textarea) {width:100%;min-width:0;box-sizing:border-box;font:inherit;}
+.care-card :is(input:not([type=checkbox],[type=radio]),select,textarea) {width:100%;min-width:0;box-sizing:border-box;font:inherit;}
 .care-card textarea {resize:vertical;min-height:4rem;}
 .care-card fieldset {border:0;padding:0;margin:0;min-width:0;}
 .care-actions,.care-heading {display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;}
@@ -412,7 +412,27 @@
 .adaptation-period-heading p { margin: .25rem 0 0; color: var(--text-faint); }
 .adaptation-stage { padding: .8rem 1rem; }
 .adaptation-stage > summary { cursor: pointer; overflow-wrap: anywhere; }
+.adaptation-result {
+  display: grid;
+  gap: .75rem;
+  margin: .5rem 0 0;
+  overflow-wrap: anywhere;
+}
+.adaptation-result dt { color: var(--text-faint); font-size: .875rem; }
+.adaptation-result dd { margin: .15rem 0 0; white-space: pre-wrap; }
 .adaptation-stage[open] > summary {
   padding-block-end: .75rem;
   border-block-end: 1px solid var(--border, #d5d6cb);
 }
+
+:is(.confirm-dialog:has(.ui-preferences), .confirm-dialog.planning-confirm) {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 2rem);
+}
+:is(.confirm-dialog:has(.ui-preferences), .confirm-dialog.planning-confirm) .confirm-content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+:is(.confirm-dialog:has(.ui-preferences), .confirm-dialog.planning-confirm) :is(.confirm-head, .confirm-actions) { flex-shrink: 0; }

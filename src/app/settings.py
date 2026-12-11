@@ -90,6 +90,11 @@ class Config(BaseSettings):
     report_writes_enabled: bool = True
     training_extras_enabled: bool = True
     selection_writes_enabled: bool = True
+    workspace_processes_enabled: bool = False
+    workspace_process_users: frozenset[UUID] = frozenset()
+    workspace_process_units: frozenset[UUID] = frozenset()
+    assignment_writes_enabled: bool = True
+    extended_categories_enabled: bool = False
     adaptation_writes_enabled: bool = True
     adaptation_calendar_confirmed: bool = True
     care_writes_enabled: bool = True

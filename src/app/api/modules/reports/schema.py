@@ -22,7 +22,7 @@ LABELS = {
     "recovery": "Відновлювальні зустрічі",
     "events": "Заходи календаря",
     "visits": "Прийоми",
-    "tests": "Обстеження",
+    "tests": "Результати методик",
     "interviews": "Бесіди",
     "adaptation": "Етапи адаптації",
     "documents": "Документи",
@@ -57,9 +57,12 @@ class ReportFilter(Input):
         return self
 
 
-class Issue(Input):
+class SummaryPrint(Input):
     filters: ReportFilter
     version: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+class Issue(SummaryPrint):
     number: Short = Field(min_length=1, max_length=100)
     recipient: Short = Field(min_length=1)
     previous_id: UUID | None = None

@@ -4,11 +4,12 @@ import json
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import and_, exists, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 
+from app.api.common.dates import kyiv_day
 from app.api.modules.care.access import has_care_scope
-from app.api.modules.care.models import CareVisit
+from app.api.modules.care.models import CarePlan, CareVisit
 from app.api.modules.events.enums import EventStatus
 from app.api.modules.events.manager import EventManager
 from app.api.modules.events.models import Event, EventAssignee
@@ -28,8 +29,13 @@ from app.api.modules.testing.interactive.scoring import calculate
 from app.api.modules.testing.models import TestResult, TestResultHistory
 from app.api.modules.testing.workflow.models import AssessmentItem
 from app.api.modules.users.enums import UserRole
-from app.api.modules.users.models import RespondentAssignment, User
+from app.api.modules.users.models import ProfessionalMandate, RespondentAssignment, User
 from app.api.modules.users.services.assignment import is_assigned_psychologist
+from app.api.modules.users.services.professional_access import (
+    current_assignment,
+    is_centre_leader,
+    valid_dates,
+)
 from app.database.uow import UnitOfWork
 
 
@@ -41,29 +47,60 @@ def as_utc(value):
     )
 
 
+def visit_grant(event_id, respondent_id, owner_id):
+    return (
+        select(ProfessionalMandate.id)
+        .select_from(ProfessionalMandate)
+        .join(CarePlan, CarePlan.id == ProfessionalMandate.plan_id)
+        .join(CareVisit, CareVisit.plan_id == CarePlan.id)
+        .join(Event, Event.id == CareVisit.event_id)
+        .join(User, User.id == ProfessionalMandate.recipient_id)
+        .where(
+            User.is_active.is_(True),
+            User.is_archived.is_(False),
+            Event.id == event_id,
+            Event.respondent_id == respondent_id,
+            Event.psychologist_id == owner_id,
+            CarePlan.primary_id == owner_id,
+            CarePlan.respondent_id == respondent_id,
+            ProfessionalMandate.recipient_id == owner_id,
+            ProfessionalMandate.applied_at.is_not(None),
+            ProfessionalMandate.revoked_at.is_(None),
+            *valid_dates(ProfessionalMandate, kyiv_day()),
+        )
+    )
+
+
 def visibility(user: User):
-    """SQL predicate reused by lists, result journal and dossier."""
-    if user.role == UserRole.admin:
-        return True
+    """Apply the original source of authority to all reads, including clinical reports."""
+    active = (
+        visit_grant(Attempt.event_id, Attempt.respondent_id, Attempt.assigned_by_id)
+        .where(ProfessionalMandate.id == Attempt.mandate_id)
+        .correlate(Attempt)
+        .exists()
+    )
     if user.role == UserRole.respondent:
-        return Attempt.respondent_id == user.id
-    return staff_visibility(user, Attempt.respondent_id, Attempt.assigned_by_id)
+        return and_(
+            Attempt.respondent_id == user.id, or_(Attempt.mandate_id.is_(None), active)
+        )
+    normal = staff_visibility(user, Attempt.respondent_id, Attempt.assigned_by_id)
+    if is_centre_leader(user):
+        return normal
+    return or_(
+        and_(Attempt.mandate_id.is_(None), normal),
+        and_(Attempt.assigned_by_id == user.id, active),
+    )
 
 
 def staff_visibility(user, respondent_id, author_id):
     if user.role == UserRole.admin:
         return True
-    today = datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
+    today = kyiv_day()
     assigned = exists(
         select(RespondentAssignment.id).where(
             RespondentAssignment.respondent_id == respondent_id,
             RespondentAssignment.psychologist_id == user.id,
-            RespondentAssignment.is_active.is_(True),
-            RespondentAssignment.start_date <= today,
-            or_(
-                RespondentAssignment.end_date.is_(None),
-                RespondentAssignment.end_date >= today,
-            ),
+            *current_assignment(today),
         )
     )
     return or_(author_id == user.id, assigned)
@@ -126,6 +163,33 @@ class QuestionnaireService:
                 # A competing submit or last answer won the version check.
                 return await self.get(attempt_id, user)
         return a
+
+    async def care_visit_id(self, attempt, user):
+        if (
+            not attempt.event_id
+            or attempt.activity_type != "aid"
+            or user.role == UserRole.respondent
+        ):
+            return None
+        query = select(Event.id).where(
+            Event.id == attempt.event_id, Event.respondent_id == attempt.respondent_id
+        )
+        if user.role != UserRole.admin:
+            query = query.where(
+                or_(
+                    Event.psychologist_id == user.id,
+                    Event.assignees.any(EventAssignee.user_id == user.id),
+                )
+            )
+        if not await has_care_scope(self.uow, attempt.respondent_id, user):
+            if not attempt.mandate_id or user.id != attempt.assigned_by_id:
+                return None
+            query = query.where(
+                visit_grant(attempt.event_id, attempt.respondent_id, user.id)
+                .where(ProfessionalMandate.id == attempt.mandate_id)
+                .exists()
+            )
+        return await self.db.scalar(query)
 
     async def serialize(self, a, user, detail=False, *, references=None):
         if references is None:
@@ -192,27 +256,7 @@ class QuestionnaireService:
                     == "Автоматичний розрахунок. Достовірність і одиниці показників див. у профілі тестування."
                 ):
                     observations = None
-                if a.event_id and a.activity_type == "aid":
-                    care_query = (
-                        select(CareVisit.event_id)
-                        .join(Event)
-                        .where(
-                            CareVisit.event_id == a.event_id,
-                            Event.respondent_id == a.respondent_id,
-                        )
-                    )
-                    if user.role != UserRole.admin:
-                        care_query = care_query.where(
-                            or_(
-                                Event.psychologist_id == user.id,
-                                Event.assignees.any(EventAssignee.user_id == user.id),
-                            )
-                        )
-                    visit_id = await self.db.scalar(care_query)
-                    if visit_id and await has_care_scope(
-                        self.uow, a.respondent_id, user
-                    ):
-                        result["care_visit_id"] = visit_id
+                result["care_visit_id"] = await self.care_visit_id(a, user)
                 self.audit(a, user, "viewed")
                 await self.db.commit()
                 result.update(
@@ -578,24 +622,33 @@ class QuestionnaireService:
         ):
             raise HTTPException(400, "Оберіть передбачену методикою таблицю норм")
         if packaged(v) and v.code == "raven" and respondent.birth_date:
-            date = (
-                getattr(request, "test_date", None)
-                or datetime.datetime.now(ZoneInfo("Europe/Kyiv")).date()
-            )
+            date = getattr(request, "test_date", None) or kyiv_day()
             expected = raven_age_group(respondent.birth_date, date)
             if request.norm_group != expected:
                 raise HTTPException(
                     400,
                     "Для віку на дату обстеження оберіть «" + groups[expected] + "».",
                 )
-        # Naming a person in the existing directory is not a write grant.
-        if user.role != UserRole.admin and not await is_assigned_psychologist(
+        mandate_id = None
+        if (
+            request.event_id
+            and request.activity_type == "aid"
+            and not await has_care_scope(self.uow, respondent.id, user)
+        ):
+            if user.role == UserRole.psychologist:
+                mandate_id = await self.db.scalar(
+                    visit_grant(request.event_id, respondent.id, user.id)
+                )
+            if mandate_id is None:
+                raise HTTPException(
+                    403,
+                    "Для тестування у прийомі потрібне закріплення ПсС або допуск до цього плану",
+                )
+        elif user.role != UserRole.admin and not await is_assigned_psychologist(
             self.uow, respondent.id, user.id
         ):
-            raise HTTPException(
-                403, "Призначити тест може адміністратор або закріплений психолог"
-            )
-        return respondent, v
+            raise HTTPException(403, "Призначення потребує чинного закріплення")
+        return respondent, v, mandate_id
 
     async def assign(self, request: AssignAttempt, user):
         await self.resolve_event(request, user)
@@ -625,10 +678,11 @@ class QuestionnaireService:
                 raise HTTPException(
                     409, "Ключ повторного запиту використано з іншими даними"
                 )
-            return await self.serialize(old, user)
-        respondent, v = await self.validate_assignment(request, user)
+            return await self.serialize(await self.get(old.id, user), user)
+        respondent, v, mandate_id = await self.validate_assignment(request, user)
         a = Attempt(
             version_id=v.id,
+            mandate_id=mandate_id,
             event_id=request.event_id,
             respondent_id=respondent.id,
             assigned_by_id=user.id,
@@ -689,12 +743,12 @@ class QuestionnaireService:
                 "Цю редакцію МБДО замінено через помилку таблиці норм. Психолог має призначити виправлену версію",
             )
 
-    async def start(self, attempt_id, user, confirmations=None):
+    async def start(self, attempt_id, user, confirmations=None, *, supervised=False):
         a = await self.get(attempt_id, user)
         version = await self.version(a.version_id)
         self.ensure_runnable(version)
         if a.status == "assigned":
-            if version.content.get("requires_consent"):
+            if supervised or version.content.get("requires_consent"):
                 if not confirmations or not (
                     confirmations.understood and confirmations.consent
                 ):
@@ -735,10 +789,10 @@ class QuestionnaireService:
             raise HTTPException(409, "Тестування вже завершене або скасоване")
         return await self.serialize(a, user, True)
 
-    async def decline(self, attempt_id, request, user):
+    async def decline(self, attempt_id, request, user, *, supervised=False):
         a = await self.get(attempt_id, user)
         v = await self.version(a.version_id)
-        if not v.content.get("requires_consent"):
+        if not supervised and not v.content.get("requires_consent"):
             raise HTTPException(400, "Дія недоступна для цієї редакції")
         if a.status == "cancelled":
             return {"status": a.status}
@@ -912,12 +966,13 @@ class QuestionnaireService:
                 raise HTTPException(
                     409, "Ключ повторного запиту використано з іншими даними"
                 )
-            return await self.serialize(prior, user)
-        await self.validate_assignment(body, user)
+            return await self.serialize(await self.get(prior.id, user), user)
+        _, _, mandate_id = await self.validate_assignment(body, user)
         a = Attempt(
             version_id=v.id,
             respondent_id=body.respondent_id,
             event_id=body.event_id,
+            mandate_id=mandate_id,
             assigned_by_id=user.id,
             request_id=body.request_id,
             activity_type=body.activity_type.value,

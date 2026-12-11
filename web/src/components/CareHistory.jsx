@@ -3,7 +3,7 @@ import { care } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
 import { StatusBadge } from "./StatusBadge.jsx";
 
-export function AppointmentForm({ respondentId, previous, onOpen, onCancel }) {
+export function AppointmentForm({ respondentId, previous, planId, controlReason, onOpen, onCancel }) {
   const [date, setDate] = useState(todayLocal),
     [start, setStart] = useState(""),
     [end, setEnd] = useState("");
@@ -21,6 +21,8 @@ export function AppointmentForm({ respondentId, previous, onOpen, onCancel }) {
         start_time: start || null,
         end_time: end || null,
         previous_id: previous || null,
+        ...(planId ? { plan_id: planId } : {}),
+        ...(controlReason ? { control_reason: controlReason } : {}),
       });
       onOpen(v.event_id);
     } catch (err) {

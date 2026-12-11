@@ -39,7 +39,8 @@ def register_routers(router: APIRouter) -> None:
         common_router as users_common_router,
     )
     from app.api.modules.users.routes.assignments import assignments_router
-
+    from app.api.modules.workspace.routes import router as workspace_router
+    router.include_router(workspace_router, prefix="/workspace", tags=["Робочий стіл"])
     router.include_router(auth_router, prefix="/auth", tags=["Auth"])
     router.include_router(users_common_router, prefix="/users", tags=["Users"])
     router.include_router(users_admin_router, prefix="/users", tags=["Users - Admin"])

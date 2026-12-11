@@ -17,6 +17,13 @@ import {
   useLocation,
 } from "react-router-dom";
 import { useClinicalWorkflow } from "./lib/clinical-workflow.jsx";
+const CarePlanPage = lazy(() => import("./pages/CarePlan.jsx"));
+const ResponsibilityPage = lazy(() =>
+  import("./components/SubjectTransfer.jsx").then((m) => ({
+    default: m.ResponsibilityPage,
+  })),
+);
+const AdaptationPeriodPage = lazy(() => import("./pages/AdaptationPeriod.jsx"));
 const CareVisitPage = lazy(() => import("./pages/CareVisit.jsx"));
 const RespondentWorkspace = lazy(
   () => import("./pages/RespondentWorkspace.jsx"),
@@ -36,6 +43,8 @@ import { TopBar, Sidebar, StatusBar } from "./components/Shell.jsx";
 const EventForm = lazy(() => import("./components/EventForm.jsx"));
 const TaskForm = lazy(() => import("./components/TaskForm.jsx"));
 import LoginPage from "./pages/Login.jsx";
+const CaseloadPage=lazy(()=>import("./pages/ProcessDay.jsx").then(m=>({default:m.CaseloadPage})));
+const BasisPage=lazy(()=>import("./pages/ProcessDay.jsx").then(m=>({default:m.BasisPage})));
 const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
 const PlanningPage = lazy(() => import("./pages/Planning.jsx"));
 const TasksPage = lazy(() => import("./pages/Tasks.jsx"));
@@ -79,6 +88,8 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
         onToggleNavigation={() => setExpanded((v) => !v)}
       />
       <Sidebar
+        currentUser={currentUser}
+        canManageStaff={currentUser?.can_manage_staff}
         role={role}
         expanded={expanded}
         onNavigate={() => setExpanded(false)}
@@ -121,10 +132,21 @@ export default function App() {
       document.removeEventListener("keydown", recordActivity, true);
     };
   }, [currentUser?.id, currentUser?.role]);
-  const [authChecked, setAuthChecked] = useState(false);
+  const [authStatus, setAuthStatus] = useState("checking");
   // drawer: null | { type: "event"|"task", id?, linkedTaskId?, tab? }
   const [calendarRevision, setCalendarRevision] = useState(0);
+  const [reportRevision, setReportRevision] = useState(0);
   const [drawer, setDrawer] = useState(null);
+  const signedInId = currentUser?.id;
+  useEffect(() => {
+    if (!location.state?.reopenEvent || !signedInId || isHandoffActive()) return;
+    const { reopenEvent, ...state } = location.state;
+    const timer = window.setTimeout(() => {
+      navigate(location.pathname + location.search + location.hash, { replace: true, state });
+      setDrawer({ type: "event", id: reopenEvent });
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [location, navigate, signedInId]);
   // Досьє ППВ живе окремо від drawer: з нього відкриваються форми поверх нього
   const [dossierId, setDossierId] = useState(null);
 
@@ -161,17 +183,19 @@ export default function App() {
     }
   }
 
-  function reloadTesting() {
-    if (window.__testingReload) window.__testingReload();
+  function reloadTesting(saved) {
+    setReportRevision((n) => n + 1);
+    if (window.__testingReload) window.__testingReload(saved);
     if (window.__dossierReload) window.__dossierReload();
     if (window.__assessmentReload) window.__assessmentReload();
   }
 
   useEffect(() => {
+    if (authStatus !== "checking") return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (isHandoffActive() || !isLoggedIn()) {
-        if (!cancelled) setAuthChecked(true);
+        if (!cancelled) setAuthStatus("ready");
         return;
       }
 
@@ -181,11 +205,11 @@ export default function App() {
           if (!cancelled) {
             if (me.role === "respondent") logout();
             else setCurrentUser(me);
+            setAuthStatus("ready");
           }
         })
-        .catch(() => {})
-        .finally(() => {
-          if (!cancelled) setAuthChecked(true);
+        .catch(() => {
+          if (!cancelled) setAuthStatus(isLoggedIn() ? "unavailable" : "ready");
         });
     }, 0);
 
@@ -193,10 +217,11 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, []);
+  }, [authStatus]);
 
   const doLogout = useCallback(() => {
     logout();
+    setAuthStatus("ready");
     setCurrentUser(null);
     setDrawer(null);
     setDossierId(null);
@@ -251,14 +276,6 @@ export default function App() {
     };
   }, [doLogout]);
 
-  // Expose global hook so task form can navigate to subtask
-  useEffect(() => {
-    window.__openTask = (id) => setDrawer({ type: "task", id });
-    return () => {
-      window.__openTask = null;
-    };
-  }, []);
-
   async function handleLogin() {
     const me = await usersApi.me();
     if (me.role === "respondent") {
@@ -269,14 +286,18 @@ export default function App() {
     navigate("/");
   }
 
-  async function openResult(id) {
+  async function openResult(id, reportOrigin) {
     try {
       const result = await testingApi.getResult(id);
       if (result.attempt_id) {
         setDossierId(null);
         setDrawer(null);
         navigate(`/questionnaires/${result.attempt_id}`, {
-          state: { returnTo: location.pathname + location.search },
+          state: {
+            fromReport: !!reportOrigin,
+            returnTo: location.pathname + location.search,
+            returnState: reportOrigin || location.state,
+          },
         });
       } else setDrawer({ type: "testResult", id });
     } catch (e) {
@@ -306,16 +327,17 @@ export default function App() {
       setDrawer({ type: "protocol", respondentId }),
   };
 
-  const createCalendarEvent = useCallback((date, time, initialActivityType) => {
+  const createCalendarEvent = useCallback((date, time, initialActivityType, initialUnit) => {
     setDrawer({
       type: "event",
       initialDate: date,
       initialStartTime: time,
       initialActivityType,
+      initialUnit,
     });
   }, []);
 
-  if (!authChecked)
+  if (authStatus === "checking")
     return (
       <div className="app-loading" role="status">
         Відкриваємо кабінет…
@@ -328,6 +350,16 @@ export default function App() {
   if (isHandoffActive() || window.location.pathname === "/test-session") {
     return <SupervisedTestPage />;
   }
+  if (authStatus === "unavailable")
+    return (
+      <main className="app-error">
+        <h1>Не вдалося відкрити кабінет</h1>
+        <p role="alert">Перевірте з’єднання та спробуйте ще раз.</p>
+        <button className="btn primary" onClick={() => setAuthStatus("checking")}>
+          Спробувати знову
+        </button>
+      </main>
+    );
 
   return (
     <>
@@ -453,7 +485,10 @@ export default function App() {
                     onLogout={doLogout}
                   >
                     <Reports
-                      onOpenRecord={(type, id) => setDrawer({ type, id })}
+                      sourceRevision={reportRevision}
+                      onOpenRecord={(type, id, returnState) =>
+                        type === "testResult" ? openResult(id, returnState) : setDrawer({ type, id })
+                      }
                     />
                   </ProtectedLayout>
                 )
@@ -470,8 +505,49 @@ export default function App() {
               ) : (
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
                   <RespondentReportPage
+                    sourceRevision={reportRevision}
                     key={location.pathname}
                     onOpenResult={openResult}
+                  />
+                </ProtectedLayout>
+              )
+            }
+          />
+          <Route
+            path="/responsibility/:kind/:id"
+            element={
+              !loggedIn ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
+                  <ResponsibilityPage key={location.pathname} />
+                </ProtectedLayout>
+              )
+            }
+          />
+          <Route path="/workspace/caseload" element={!loggedIn ? <Navigate to="/login" replace/> : <ProtectedLayout currentUser={currentUser} onLogout={doLogout}><CaseloadPage currentUser={currentUser}/></ProtectedLayout>}/>
+          <Route path="/care/visits/:id/basis" element={!loggedIn ? <Navigate to="/login" replace/> : <ProtectedLayout currentUser={currentUser} onLogout={doLogout}><BasisPage/></ProtectedLayout>}/>
+          <Route
+            path="/care/plans/:id"
+            element={
+              !loggedIn ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
+                  <CarePlanPage />
+                </ProtectedLayout>
+              )
+            }
+          />
+          <Route
+            path="/adaptation/periods/:id"
+            element={
+              !loggedIn ? (
+                <Navigate to="/login" replace />
+              ) : (
+                <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
+                  <AdaptationPeriodPage
+                    onOpenEvent={(id) => setDrawer({ type: "event", id })}
                   />
                 </ProtectedLayout>
               )
@@ -541,6 +617,7 @@ export default function App() {
               ) : (
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
                   <TrainingPage
+                    openCalendarEventId={drawer?.type === "event" ? drawer.id : null}
                     onOpenEvent={(id) => setDrawer({ type: "event", id })}
                     onNewEvent={(initialPlan, initialDate) =>
                       setDrawer({
@@ -641,11 +718,12 @@ export default function App() {
           <Route
             path="/psychologists"
             element={
-              !loggedIn || role !== "admin" ? (
+              !loggedIn ||
+              (role !== "admin" && !currentUser?.can_manage_staff) ? (
                 <Navigate to="/" replace />
               ) : (
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
-                  <PsychologistsPage />
+                  <PsychologistsPage accountAdmin={role === "admin"} />
                 </ProtectedLayout>
               )
             }
@@ -685,29 +763,14 @@ export default function App() {
             respondentId={dossierId}
             currentUser={currentUser}
             onClose={closeDossier}
-            onOpenEvent={(id) => setDrawer({ type: "event", id })}
-            onOpenResult={openResult}
-            onOpenInterview={(id) => setDrawer({ type: "interview", id })}
-            onOpenCertificate={(id) => setDrawer({ type: "certificate", id })}
-            onOpenProtocol={(id) => setDrawer({ type: "protocol", id })}
-            onNewResult={(rid) =>
-              setDrawer({ type: "testResult", respondentId: rid })
-            }
-            onNewInterview={(rid) =>
-              setDrawer({ type: "interview", respondentId: rid })
-            }
-            onNewCertificate={(rid) =>
-              setDrawer({ type: "certificate", respondentId: rid })
-            }
-            onNewProtocol={(rid) =>
-              setDrawer({ type: "protocol", respondentId: rid })
-            }
+            {...dossierActions}
           />
         )}
 
         {/* Event form drawer */}
         {drawer?.type === "event" && (
           <EventForm
+            key={drawer.id || "new-event"}
             eventId={drawer.id}
             isAdmin={role === "admin"}
             currentUser={currentUser}
@@ -716,12 +779,40 @@ export default function App() {
             initialDate={drawer.initialDate}
             initialStartTime={drawer.initialStartTime}
             initialActivityType={drawer.initialActivityType}
+            initialTestPerson={drawer.testPerson}
+            focusResults={drawer.focusResults}
+            initialUnit={drawer.initialUnit}
+            onScreeningResult={(event, respondentId, resultId) => setDrawer({
+              type: "testResult",
+              id: resultId,
+              respondentId,
+              sourceEvent: event,
+              returnDrawer: { ...drawer, testPerson: respondentId },
+            })}
             initialPerson={drawer.initialPerson}
             initialPlan={drawer.initialPlan}
-            onClose={() => setDrawer(null)}
+            onClose={() =>
+              setDrawer((current) => {
+                if (current !== drawer) return current;
+                return drawer.returnTask
+                  ? { type: "task", id: drawer.returnTask, backTask: drawer.returnTaskParent, focusEvent: drawer.id }
+                  : null;
+              })
+            }
             onSaved={(event) => {
-              setDrawer(null);
+              setDrawer(
+                drawer.returnTask
+                  ? {
+                      type: "task",
+                      id: drawer.returnTask,
+                      backTask: drawer.returnTaskParent,
+                      focusEvent: event?.id,
+                    }
+                  : null,
+              );
               setCalendarRevision((n) => n + 1);
+              setReportRevision((n) => n + 1);
+              window.dispatchEvent(new Event("oscar:day-updated"));
               if (window.__planningReload) window.__planningReload(event);
               if (window.__trainingReload) window.__trainingReload();
               if (
@@ -743,15 +834,17 @@ export default function App() {
           <TestResultForm
             resultId={drawer.id}
             initialRespondentId={drawer.respondentId}
+            sourceEvent={drawer.sourceEvent}
             initialMethodicId={
               drawer.type === "testResult" ? drawer.methodicId : undefined
             }
             currentUser={currentUser}
-            onClose={() => setDrawer(null)}
-            onSaved={() => {
-              setDrawer(null);
-              reloadTesting();
-            }}
+            onClose={(reason) => setDrawer(
+              drawer.returnDrawer && reason !== "navigate"
+                ? { ...drawer.returnDrawer, focusResults: reason === "saved" || !!drawer.id }
+                : null,
+            )}
+            onSaved={reloadTesting}
             onDeleted={reloadTesting}
           />
         )}
@@ -763,10 +856,7 @@ export default function App() {
             initialRespondentId={drawer.respondentId}
             currentUser={currentUser}
             onClose={() => setDrawer(null)}
-            onSaved={() => {
-              setDrawer(null);
-              reloadTesting();
-            }}
+            onSaved={reloadTesting}
             onDeleted={reloadTesting}
           />
         )}
@@ -778,10 +868,7 @@ export default function App() {
             initialRespondentId={drawer.respondentId}
             currentUser={currentUser}
             onClose={() => setDrawer(null)}
-            onSaved={() => {
-              setDrawer(null);
-              reloadTesting();
-            }}
+            onSaved={reloadTesting}
             onDeleted={reloadTesting}
           />
         )}
@@ -793,10 +880,7 @@ export default function App() {
             initialRespondentId={drawer.respondentId}
             currentUser={currentUser}
             onClose={() => setDrawer(null)}
-            onSaved={() => {
-              setDrawer(null);
-              reloadTesting();
-            }}
+            onSaved={reloadTesting}
             onDeleted={reloadTesting}
           />
         )}
@@ -804,24 +888,31 @@ export default function App() {
         {/* Task form drawer */}
         {drawer?.type === "task" && (
           <TaskForm
-            key={drawer.id || drawer.parentTaskId || "new-task"}
+            key={drawer.id || `new-task-${drawer.parentTaskId || "root"}`}
             taskId={drawer.id}
+            focusEvent={drawer.focusEvent}
+            focusChild={drawer.focusChild}
             initialParentTaskId={drawer.parentTaskId}
             currentUser={currentUser}
-            onClose={() => setDrawer(null)}
-            onSaved={() => {
-              setDrawer(null);
-              if (window.__tasksReload) window.__tasksReload();
+            backToParent={!!drawer.backTask}
+            onClose={() => setDrawer(drawer.backTask ? { type: "task", id: drawer.backTask, focusChild: drawer.id } : null)}
+            onSaved={(saved) => {
+              if (drawer.parentTaskId) setDrawer({ type: "task", id: drawer.parentTaskId, focusChild: saved?.id });
+              else if (!drawer.id && saved) setDrawer({ type: "task", id: saved.id });
+              else if (!saved) setDrawer(drawer.backTask ? { type: "task", id: drawer.backTask } : null);
+              window.dispatchEvent(new Event("oscar:day-updated"));
+              window.__tasksReload?.();
             }}
-            onNewSubtask={(parentTaskId) =>
-              setDrawer({ type: "task", parentTaskId })
-            }
+            onOpenSubtask={(id) => setDrawer({ type: "task", id, backTask: drawer.id })}
+            onNewSubtask={(id) => setDrawer({ type: "task", parentTaskId: id, backTask: id })}
             onOpenEvent={(eventId, linkedTaskId) => {
-              if (linkedTaskId && !eventId) {
-                setDrawer({ type: "event", linkedTaskId });
-              } else {
-                setDrawer({ type: "event", id: eventId });
-              }
+              setDrawer({
+                type: "event",
+                id: eventId,
+                linkedTaskId: linkedTaskId || drawer.id,
+                returnTask: drawer.id,
+                returnTaskParent: drawer.backTask,
+              });
             }}
           />
         )}

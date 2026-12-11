@@ -20,7 +20,7 @@ export default function useListView(prefix, defaults) {
       return [key, value];
     }),
   );
-  function update(patch) {
+  function update(patch, nextState = state) {
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
@@ -36,7 +36,7 @@ export default function useListView(prefix, defaults) {
         }
         return next;
       },
-      { replace: true, preventScrollReset: true, state },
+      { replace: true, preventScrollReset: true, state: nextState },
     );
   }
   return [view, update];

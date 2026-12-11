@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { groupWellbeing } from "../api/index.js";
 import { OscarLogo } from "../components/Icon.jsx";
 import "../questionnaires.css";
 import "../wellbeing.css";
 
 export default function GroupWellbeing() {
-  const [code] = useState(() => window.location.hash.slice(1));
+  const { hash } = useLocation();
+  return <GroupForm key={hash} code={hash.slice(1)} />;
+}
+
+function GroupForm({ code }) {
   const [form, setForm] = useState(null);
   const [position, setPosition] = useState(-1);
   const [answers, setAnswers] = useState({});

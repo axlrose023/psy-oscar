@@ -78,6 +78,9 @@ class QuestionnaireAttempt(Base, UUID7IDMixin, DateTimeMixin):
     assigned_by_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT"), index=True
     )
+    mandate_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("professional_mandates.id", ondelete="RESTRICT")
+    )
     request_id: Mapped[uuid.UUID] = mapped_column()
     event_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("events.id", ondelete="RESTRICT"), index=True

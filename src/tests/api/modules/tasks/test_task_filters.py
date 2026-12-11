@@ -1,6 +1,8 @@
 import pytest
 from httpx import AsyncClient
 
+from app.settings import get_config
+
 
 @pytest.mark.asyncio
 class TestTaskFilters:
@@ -60,3 +62,90 @@ class TestTaskFilters:
         statuses = {item["status"] for item in items}
         assert titles == {"status-filter-assigned", "status-filter-completed"}
         assert statuses == {"assigned", "completed"}
+
+    async def test_independently_assigned_child_visible_without_parent(
+        self,
+        client,
+        authenticated_user,
+        authenticated_psychologist,
+        psychologist_user,
+        monkeypatch,
+    ):
+        head = {"Authorization": f"Bearer {authenticated_user['access_token']}"}
+        worker = {
+            "Authorization": f"Bearer {authenticated_psychologist['access_token']}"
+        }
+        monkeypatch.setattr(get_config(), "workspace_processes_enabled", True)
+        monkeypatch.setattr(
+            get_config(), "workspace_process_users", {psychologist_user.id}
+        )
+        parent = (
+            await client.post("/tasks", headers=head, json={"title": "План відділу"})
+        ).json()
+        child = (
+            await client.post(
+                "/tasks",
+                headers=head,
+                json={
+                    "title": "Узгодити час",
+                    "parent_task_id": parent["id"],
+                    "deadline": "2027-01-15T22:30:00Z",
+                    "assigned_to_ids": [str(psychologist_user.id)],
+                },
+            )
+        ).json()
+        personal = (
+            await client.get("/tasks?include_subtasks=true", headers=worker)
+        ).json()
+        queue = (await client.get("/workspace/day?view=tasks", headers=worker)).json()
+        queued = {row["id"]: row["due_on"] for row in queue["items"]}
+        assert queued[child["id"]] == "2027-01-16"
+        assert parent["id"] not in queued
+        visible = {task["id"] for task in personal["items"]}
+        assert child["id"] in visible and parent["id"] not in visible
+        assert (
+            await client.get("/tasks/" + parent["id"], headers=worker)
+        ).status_code == 403
+        assert not next(t for t in personal["items"] if t["id"] == child["id"])[
+            "can_review"
+        ]
+
+        assigned = await client.post(
+            "/tasks/" + parent["id"] + "/assign",
+            headers=head,
+            json={"assigned_to_ids": [str(psychologist_user.id)]},
+        )
+        assert assigned.is_success, assigned.text
+        family = (await client.get("/workspace/day?view=tasks", headers=worker)).json()
+        rows = {item["id"] for item in family["items"]}
+        assert parent["id"] in rows and child["id"] not in rows
+
+    async def test_clear_optional_fields_and_preserve_omitted_values(
+        self, client, authenticated_psychologist
+    ):
+        auth = {"Authorization": f"Bearer {authenticated_psychologist['access_token']}"}
+        task = (
+            await client.post(
+                "/tasks",
+                headers=auth,
+                json={
+                    "title": "Підготувати запис",
+                    "description": "Опис",
+                    "deadline": "2027-01-15T15:30:00Z",
+                },
+            )
+        ).json()
+        url = "/tasks/" + task["id"]
+        changed = await client.patch(url, headers=auth, json={"priority": "high"})
+        assert changed.json()["description"] == "Опис" and changed.json()["deadline"]
+        assert (
+            await client.patch(
+                url, headers=auth, json={"description": None, "deadline": None}
+            )
+        ).status_code == 200
+        saved = (await client.get(url, headers=auth)).json()
+        assert (
+            saved["description"] is None
+            and saved["deadline"] is None
+            and saved["priority"] == "high"
+        )
