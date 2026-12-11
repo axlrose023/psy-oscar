@@ -49,3 +49,11 @@ export function useDebouncedSearch(value) {
   }, [value]);
   return query;
 }
+
+export function useLastAvailablePage(page, total, size, setView) {
+  useEffect(() => {
+    if (total == null) return;
+    const last = Math.max(1, Math.ceil(total / size));
+    if (page > last) setView({ page: last });
+  }, [page, total, size, setView]);
+}

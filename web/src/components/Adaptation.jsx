@@ -1,3 +1,4 @@
+import DateField from "./DateField.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import { DraftStatus } from "./ProfessionalDraft.jsx";
 import SubjectTransfer from "./SubjectTransfer.jsx";
@@ -195,11 +196,9 @@ function Stage({
                 ].map(([k, l]) => (
                   <label key={k}>
                     {l}
-                    <input
-                      className="input"
-                      type="date"
+                    <DateField aria-label={l}
                       value={value[k] || ""}
-                      onChange={(e) => field(k, e.target.value || null)}
+                      onChange={(iso) => field(k, iso || null)}
                     />
                   </label>
                 ))}
@@ -207,12 +206,10 @@ function Stage({
               {s.ordinal === 2 && (
                 <label>
                   Дата проведеної співбесіди
-                  <input
-                    className="input"
-                    type="date"
+                  <DateField aria-label="Дата проведеної співбесіди"
                     value={value.interview_day || ""}
-                    onChange={(e) =>
-                      field("interview_day", e.target.value || null)
+                    onChange={(iso) =>
+                      field("interview_day", iso || null)
                     }
                   />
                 </label>
@@ -243,12 +240,10 @@ function Stage({
                   </label>
                   <label>
                     Дата оцінки
-                    <input
-                      className="input"
-                      type="date"
+                    <DateField aria-label="Дата оцінки"
                       value={value.manager_date || ""}
-                      onChange={(e) =>
-                        field("manager_date", e.target.value || null)
+                      onChange={(iso) =>
+                        field("manager_date", iso || null)
                       }
                     />
                   </label>
@@ -340,12 +335,10 @@ function Stage({
                 {mode === "meeting" && (
                   <label>
                     Дата зустрічі
-                    <input
-                      type="date"
-                      className="input"
+                    <DateField aria-label="Дата зустрічі"
                       required
                       value={day}
-                      onChange={(e) => setDay(e.target.value)}
+                      onChange={(iso) => setDay(iso)}
                     />
                   </label>
                 )}
@@ -560,11 +553,9 @@ function PeriodForm({ person, p, source, done, cancel }) {
       <div className="care-fields">
         <label>
           Дата зарахування
-          <input
-            className="input"
-            type="date"
+          <DateField aria-label="Дата зарахування"
             value={enrolled}
-            onChange={(e) => date(e.target.value)}
+            onChange={(iso) => date(iso)}
           />
         </label>
         <label>
@@ -640,11 +631,11 @@ function Extra({ p, done, cancel }) {
       <div className="care-fields">
         <label>
           Початок
-          <input type="date" className="input" name="starts" required />
+          <DateField aria-label="Початок" name="starts" required />
         </label>
         <label>
           Завершення
-          <input type="date" className="input" name="ends" required />
+          <DateField aria-label="Завершення" name="ends" required />
         </label>
       </div>
       {err && <p role="alert">{err}</p>}
@@ -822,9 +813,17 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
     </section>
   );
 }
-export function AdaptationQueue() {
+export function AdaptationList() {
+  return <div className="page process-day">
+    <header className="process-page-head"><h1>Адаптація</h1></header>
+    <AdaptationQueue initiallyOpen />
+    <AdaptationRegister />
+  </div>;
+}
+
+export function AdaptationQueue({ initiallyOpen = false }) {
   const location = useLocation(), previous = location.state?.adaptationQueue;
-  const [open, setOpen] = useState(!!previous),
+  const [open, setOpen] = useState(initiallyOpen || !!previous),
     [view, setView] = useState(previous?.view || "all"),
     [offset, setOffset] = useState(previous?.offset || 0),
     [data, setData] = useState(null),
@@ -997,10 +996,8 @@ export function AdaptationRegister() {
               </label>
               <label>
                 Дата видачі
-                <input
-                  className="input"
+                <DateField aria-label="Дата видачі"
                   name="issued"
-                  type="date"
                   required
                   defaultValue={todayLocal()}
                 />

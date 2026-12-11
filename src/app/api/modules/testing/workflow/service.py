@@ -349,24 +349,26 @@ class WorkflowService:
             "revision": row.revision,
         }
 
-    async def for_person(self, respondent_id, user):
+    async def for_person(self, respondent_id, user, offset=0, limit=100, search=""):
         # The overview needs summaries, not N full questionnaire DTOs per examination.
         total = func.count(Attempt.id)
         scored = func.sum(case((Attempt.status == "scored", 1), else_=0))
         cancelled = func.sum(case((Attempt.status == "cancelled", 1), else_=0))
         started = func.sum(case((Attempt.started_at.is_not(None), 1), else_=0))
-        rows = (
-            await self.db.execute(
-                select(Assessment, total, scored, cancelled, started)
-                .join(AssessmentItem, AssessmentItem.assessment_id == Assessment.id)
-                .join(Attempt, AssessmentItem.attempt_id == Attempt.id)
-                .where(Assessment.respondent_id == respondent_id)
-                .group_by(Assessment.id)
-                .having(func.sum(case((visibility(user), 1), else_=0)) == total)
-                .order_by(Assessment.created_at.desc())
-                .limit(100)
-            )
-        ).all()
+        query = (
+            select(Assessment, total, scored, cancelled, started)
+            .join(AssessmentItem, AssessmentItem.assessment_id == Assessment.id)
+            .join(Attempt, AssessmentItem.attempt_id == Attempt.id)
+            .where(Assessment.respondent_id == respondent_id)
+            .group_by(Assessment.id)
+            .having(func.sum(case((visibility(user), 1), else_=0)) == total)
+            .order_by(Assessment.created_at.desc(), Assessment.id.desc())
+            .offset(offset)
+            .limit(limit)
+        )
+        if term := search.strip():
+            query = query.where(Assessment.name.icontains(term, autoescape=True))
+        rows = (await self.db.execute(query)).all()
         return [
             {
                 "id": row.id,

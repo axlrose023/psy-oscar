@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useLocation } from "react-router-dom";
 import { workflow } from "../api/index.js";
 import { fmtDate } from "../lib/people.js";
+import { useDebouncedSearch } from "../hooks/useListView.js";
 import Icon from "./Icon.jsx";
 
 const labels = {
@@ -19,28 +20,31 @@ export default function DossierOverview({
   onOpenCertificate,
   onOpenProtocol,
 }) {
-  const navigate = useNavigate(),
+  const navigate = useNavigate(), location = useLocation(),
     [sets, setSets] = useState(null),
-    [error, setError] = useState(""),
-    [showAll, setShowAll] = useState(false),
+    [offset, setOffset] = useState(location.state?.assessmentOffset || 0),
+    [search, setSearch] = useState(location.state?.assessmentSearch || ""),
     [retry, setRetry] = useState(0);
+  const term = useDebouncedSearch(search.trim());
   useEffect(() => {
     let active = true;
     workflow
-      .personAssessments(respondentId)
+      .personAssessments(respondentId, { offset, limit: 6, search: term })
       .then((d) => {
         if (active) {
-          setSets(d);
-          setError("");
+          if (!d.length && offset) setOffset(0);
+          else setSets({ respondentId, offset, term, rows: d });
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setSets({ respondentId, offset, term, error: e.message });
       });
     return () => {
       active = false;
     };
-  }, [respondentId, retry]);
+  }, [respondentId, offset, retry, term]);
+  const current = sets?.respondentId === respondentId && sets.offset === offset && sets.term === term && term === search.trim() ? sets : null;
+  const error = current?.error;
   const entries = [
     ...data.test_results.map((r) => ({
       id: `r-${r.id}`,
@@ -85,7 +89,7 @@ export default function DossierOverview({
     .slice(0, 20);
   return (
     <>
-      {(error || sets?.length > 0) && (
+      {(error || sets?.rows?.length > 0 || search || offset > 0 || sets?.term) && (
         <section className="dossier-assessments">
           <div className="workspace-section-head">
             <h3>Обстеження</h3>
@@ -93,6 +97,14 @@ export default function DossierOverview({
               Усі тестування
             </button>
           </div>
+          {(search || sets?.term || offset || sets?.rows?.length > 5) ? (
+            <label className="field">
+              <span className="field-label">Пошук обстеження за назвою</span>
+              <input className="input" type="search" value={search} maxLength={200}
+                onChange={(e) => { setSearch(e.target.value); setOffset(0); }} />
+            </label>
+          ) : null}
+          {current?.rows?.length === 0 && search && <p className="hint">За цією назвою обстежень немає.</p>}
           {error ? (
             <p role="alert" className="ef-error">
               {error}{" "}
@@ -104,13 +116,18 @@ export default function DossierOverview({
               </button>
             </p>
           ) : (
-            sets.slice(0, showAll ? sets.length : 5).map((a) => (
+            current?.rows?.slice(0, 5).map((a) => (
               <button
                 className="dossier-assessment-row"
                 key={a.id}
                 onClick={() =>
                   navigate(`/assessments/${a.id}`, {
-                    state: { returnTo: `/respondents/${respondentId}` },
+                    state: {
+                      returnTo: location.pathname === `/respondents/${respondentId}`
+                        ? location.pathname + location.search
+                        : `/respondents/${respondentId}?section=legacy-overview`,
+                      returnState: { ...location.state, assessmentOffset: offset, assessmentSearch: search },
+                    },
                   })
                 }
               >
@@ -130,18 +147,13 @@ export default function DossierOverview({
               </button>
             ))
           )}
-          {!error && sets?.length > 5 && (
-            <button className="text-btn" onClick={() => setShowAll((v) => !v)}>
-              {showAll
-                ? "Згорнути"
-                : `Попередні обстеження (${sets.length - 5})`}
-            </button>
-          )}
-          {sets?.length === 100 && showAll && (
-            <p className="hint">
-              Показано 100 останніх обстежень. Окремі результати доступні у
-              вкладці «Тестування».
-            </p>
+          {!current && <p role="status">Завантаження обстежень…</p>}
+          {(offset > 0 || current?.rows?.length > 5) && (
+            <div className="catalog-actions">
+              <button className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 5)}>Новіші</button>
+              <span className="hint">Сторінка {offset / 5 + 1}</span>
+              <button className="btn ghost small" disabled={!(current?.rows?.length > 5)} onClick={() => setOffset(offset + 5)}>Попередні обстеження</button>
+            </div>
           )}
         </section>
       )}
@@ -167,17 +179,6 @@ export default function DossierOverview({
               </li>
             ))}
           </ol>
-        )}
-        {[
-          data.test_results,
-          data.interviews,
-          data.certificates,
-          data.protocols,
-        ].some((items) => items.length >= 500) && (
-          <p className="hint">
-            Для повнішої історії відкрийте відповідний журнал із фільтром
-            респондента. У досьє завантажено до 500 записів кожного виду.
-          </p>
         )}
       </section>
     </>

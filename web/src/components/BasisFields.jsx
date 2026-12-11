@@ -1,3 +1,4 @@
+import DateField from "./DateField.jsx";
 const bases = {
   "": "Не вказано",
   self: "Самозвернення",
@@ -51,12 +52,10 @@ export default function BasisFields({ notes, setNotes, disabled = false }) {
         <>
           <label>
             Дата направлення
-            <input
-              className="input"
-              type="date"
+            <DateField aria-label="Дата направлення"
               required
               value={notes.referral_date || ""}
-              onChange={(e) => set("referral_date", e.target.value)}
+              onChange={(iso) => set("referral_date", iso)}
             />
           </label>
           <label>

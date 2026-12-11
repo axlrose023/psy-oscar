@@ -18,3 +18,9 @@ export function interviewLabel(item) {
   return [fmtDate(item.interview_date), activity, item.psychologist && shortName(item.psychologist), item.id.slice(-8)]
     .filter(Boolean).join(" · ");
 }
+
+export function eventLabel(event) {
+  const activity = ACTIVITY_TYPES.find((option) => option.value === event.activity_type);
+  return [fmtDate(event.date), event.content || activity?.label || event.activity_type]
+    .filter(Boolean).join(" · ");
+}

@@ -1,3 +1,4 @@
+import DateField from "./DateField.jsx";
 import { encodeScan } from "../lib/scans.js";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -181,14 +182,12 @@ export default function CareCertificates({ visit, onIssued, disabled }) {
             </label>
             <label>
               Дата видачі
-              <input
-                className="input"
+              <DateField aria-label="Дата видачі"
                 required
-                type="date"
                 min={visit.occurred}
                 max={todayLocal()}
                 value={date}
-                onChange={(e) => setDate(e.target.value)}
+                onChange={(iso) => setDate(iso)}
               />
             </label>
           </div>

@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select, true
 
 from app.api.common.dates import kyiv_day
 from app.api.common.utils import build_filters
@@ -17,6 +17,8 @@ from app.api.modules.tasks.schema import (
     RevisionRequestBody,
     TasksPaginationParams,
     TasksPaginationResponse,
+    TaskWorklist,
+    TaskWorklistParams,
     UnassignTaskRequest,
     UpdateTaskRequest,
 )
@@ -365,6 +367,19 @@ class TaskService(TaskManager):
             filters.append(Task.parent_task_id.is_(None))
         covered = await subordinate_ids(self.uow.session, current_user, kyiv_day())
 
+        filters.append(self._visible_to(current_user, covered))
+        tasks = await self.uow.tasks.get_all(
+            limit=params.page_size, offset=params.offset, filters=filters
+        )
+        total = await self.uow.tasks.get_total_count(filters)
+
+        await self._set_review_access(tasks, current_user, covered)
+        return TasksPaginationResponse(
+            total=total, items=tasks, page=params.page, page_size=params.page_size
+        )
+
+    @staticmethod
+    def _visible_to(current_user, covered):
         if current_user.role == UserRole.psychologist:
             allowed = [
                 Task.assignees.any(TaskAssignee.user_id == current_user.id),
@@ -380,12 +395,10 @@ class TaskService(TaskManager):
                     )
                 )
             if covered is not None:
-                filters.append(or_(*allowed))
-        tasks = await self.uow.tasks.get_all(
-            limit=params.page_size, offset=params.offset, filters=filters
-        )
-        total = await self.uow.tasks.get_total_count(filters)
+                return or_(*allowed)
+        return true()
 
+    async def _set_review_access(self, tasks, current_user, covered):
         linked = set()
         if current_user.role == UserRole.admin and covered is not None and tasks:
             linked = set(
@@ -399,8 +412,86 @@ class TaskService(TaskManager):
             task.can_review = self._reviews_team(
                 covered, {a.user_id for a in task.assignees}, current_user.id
             ) or (current_user.role == UserRole.admin and task.id not in linked)
-        return TasksPaginationResponse(
-            total=total, items=tasks, page=params.page, page_size=params.page_size
+
+    async def worklist(self, params: TaskWorklistParams, user: User) -> TaskWorklist:
+        covered = await subordinate_ids(self.uow.session, user, kyiv_day())
+        active = Task.status != TaskStatus.COMPLETED
+        visible = select(
+            Task.id,
+            Task.parent_task_id,
+            Task.status,
+            Task.created_at,
+            true().label("all_tasks"),
+            active.label("active"),
+            Task.assignees.any(TaskAssignee.user_id == user.id).label("mine"),
+            and_(
+                active, Task.deadline.is_not(None), Task.deadline < datetime.now(UTC)
+            ).label("overdue"),
+        ).where(self._visible_to(user, covered))
+        if term := params.search.strip():
+            visible = visible.where(Task.title.icontains(term, autoescape=True))
+        rows = visible.cte("visible_tasks")
+        parent = rows.alias("parent")
+        family = rows.outerjoin(parent, parent.c.id == rows.c.parent_task_id)
+        # Promote a matching child only when its parent is outside the same quick filter.
+        flags = {
+            group: rows.c[col] & (parent.c.id.is_(None) | ~parent.c[col])
+            for group, col in (
+                ("all", "all_tasks"),
+                ("active", "active"),
+                ("mine", "mine"),
+                ("overdue", "overdue"),
+            )
+        }
+        groups = dict.fromkeys(flags, 0)
+        statuses = {}
+        counts = (
+            select(
+                rows.c.status,
+                *(func.count().filter(flag).label(key) for key, flag in flags.items()),
+            )
+            .select_from(family)
+            .group_by(rows.c.status)
+        )
+        for record in (await self.uow.session.execute(counts)).mappings():
+            for key in groups:
+                groups[key] += record[key]
+            statuses[record["status"]] = record[params.group]
+
+        board = params.view == "board"
+        total = (
+            groups[params.group]
+            if board or not params.status
+            else statuses.get(params.status, 0)
+        )
+        size = 10 if board else 15
+        page = 1 if board else min(params.page, max(1, (total + size - 1) // size))
+        order = (rows.c.created_at.desc(), rows.c.id.desc())
+        ids = select(rows.c.id).select_from(family).where(flags[params.group])
+        if board:
+            ranked = ids.add_columns(
+                func.row_number()
+                .over(partition_by=rows.c.status, order_by=order)
+                .label("position")
+            ).subquery()
+            ids = select(ranked.c.id).where(ranked.c.position <= size)
+        else:
+            if params.status:
+                ids = ids.where(rows.c.status == params.status)
+            ids = ids.order_by(*order).offset((page - 1) * size).limit(size)
+        tasks = await self.uow.tasks.get_all(
+            limit=size * len(TaskStatus) if board else size,
+            offset=0,
+            filters=[Task.id.in_(ids)],
+        )
+        await self._set_review_access(tasks, user, covered)
+        return TaskWorklist(
+            items=tasks,
+            groups=groups,
+            statuses=statuses,
+            page=page,
+            page_size=size,
+            total=total,
         )
 
     async def get_task(self, task_id: UUID, current_user: User) -> Task:

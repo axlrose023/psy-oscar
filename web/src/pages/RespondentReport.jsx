@@ -1,3 +1,4 @@
+import { countedNoun, editionLabel } from "../lib/test-labels.js";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { users, testing, questionnaires, reporting } from "../api/index.js";
@@ -96,7 +97,7 @@ export function ReportRecord({
           <p className="report-record-meta">
             {sourceLabel(record, detail)} ·{" "}
             {detail.norm_group_label || "Без нормативного перетворення"} ·
-            Редакція {detail.version} · Відповідей {detail.answered} /{" "}
+            Редакція {editionLabel(detail.version)} · Відповідей {detail.answered} /{" "}
             {detail.total}
           </p>
           <p className="report-validity">
@@ -295,6 +296,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     from: "",
     to: "",
     activity: "",
+    page: 1,
   });
   const [records, setRecords] = useState(null),
     [loadedRevision, setLoadedRevision] = useState(null),
@@ -308,15 +310,41 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     [generatedAt, setGeneratedAt] = useState(null),
     [printError, setPrintError] = useState(""),
     [checkingPrint, setCheckingPrint] = useState(false);
+  const printView =
+    location.state?.reportPrint?.person === id
+      ? location.state.reportPrint
+      : {};
+  const choosing = !!printView.choosing;
+  const picked = printView.picked || [];
+  const showScales = !!printView.showScales;
+  const pageSize = 12;
+  const query = JSON.stringify(choosing ? { choosing: true } : {
+    page: view.page, page_size: pageSize, test_date__gte: view.from,
+    test_date__lte: view.to, activity_type: view.activity,
+  });
+  const invalidPeriod = !!view.from && !!view.to && view.from > view.to;
   useEffect(() => {
+    if (invalidPeriod) return;
     let active = true;
+    const params = JSON.parse(query);
     Promise.all([
       users.get(id),
-      loadRespondentResults(
-        (params) => testing.listResults({ ...params, for_report: true }),
-        id,
-        () => active,
-      ),
+      params.choosing
+        ? loadRespondentResults(
+          (params) => testing.listResults({ ...params, for_report: true }), id, () => active,
+        ).then((items) => ({ items, total: items.length }))
+        : testing.listResults({ ...params, respondent_id: id, for_report: true })
+            .then((result) => {
+              const { items, total } = result;
+              const remaining = Math.max(0, total - (params.page - 1) * pageSize);
+              if (!Number.isInteger(total) || total < 0 || !Array.isArray(items) ||
+                  items.length !== Math.min(pageSize, remaining) ||
+                  items.some((item) => !item.id || item.respondent?.id !== id) ||
+                  new Set(items.map((item) => item.id)).size !== items.length) {
+                throw new Error("Не вдалося перевірити сторінку результатів. Оновіть звіт.");
+              }
+              return result;
+            }),
       reporting.personOptions(id),
     ])
       .then(([p, results, access]) => {
@@ -325,7 +353,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           setPerson(p);
           setLoadedRevision(sourceRevision);
           setDetails(null);
-          setRecords(results);
+          setRecords({ ...results, query });
           setError("");
         }
       })
@@ -341,20 +369,21 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     return () => {
       active = false;
     };
-  }, [id, retry, sourceRevision]);
-  const printView =
-    location.state?.reportPrint?.person === id
-      ? location.state.reportPrint
-      : {};
-  const choosing = !!printView.choosing;
-  const picked = printView.picked || [];
-  const showScales = !!printView.showScales;
-  const available = reportRecords(records || [], view);
+  }, [id, retry, sourceRevision, query, invalidPeriod]);
+  const loaded = records?.query === query ? records : null;
+  const available = reportRecords(loaded?.items || [], view);
+  const count = choosing ? available.length : loaded?.total || 0;
+  const pages = Math.ceil(count / pageSize);
+  const page = Math.max(1, Math.min(view.page, pages));
+  const choiceRows = available.slice((page - 1) * pageSize, page * pageSize);
+  const pickedIds = new Set(picked);
   const selected = choosing
-    ? available.filter((r) => picked.includes(r.id))
+    ? available.filter((r) => pickedIds.has(r.id))
     : available;
   const selectionKey = JSON.stringify(selected.map((r) => r.id));
-  const invalidPeriod = !!view.from && !!view.to && view.from > view.to;
+  useEffect(() => {
+    if (loaded && !choosing && view.page > Math.max(1, pages)) setView({ page });
+  }, [loaded, choosing, view.page, pages, page, setView]);
   const selectionHeading = useRef(null);
   const focusPicker = useRef(false);
   useEffect(() => {
@@ -407,12 +436,13 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
   }
   function changeFilters(change) {
     setPrintError("");
+    change = { ...change, page: 1 };
     const next = { ...view, ...change };
-    if (!records || (next.from && next.to && next.from > next.to)) {
+    if (!choosing || !loaded || (next.from && next.to && next.from > next.to)) {
       setView(change);
       return;
     }
-    const visible = new Set(reportRecords(records, next).map((r) => r.id));
+    const visible = new Set(reportRecords(loaded.items, next).map((r) => r.id));
     setView(
       change,
       printState({ picked: picked.filter((key) => visible.has(key)) }),
@@ -435,10 +465,10 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
   ]);
   useEffect(() => {
     let active = true;
-    if (records && !error && !invalidPeriod) {
+    if (loaded && !error && !invalidPeriod) {
       const chosen = new Set(JSON.parse(selectionKey));
       loadAttempts(
-        records.filter((r) => chosen.has(r.id)),
+        loaded.items.filter((r) => chosen.has(r.id)),
         id,
         () => active,
         setProgress,
@@ -460,9 +490,9 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     return () => {
       active = false;
     };
-  }, [records, selectionKey, id, error, invalidPeriod]);
+  }, [loaded, selectionKey, id, error, invalidPeriod]);
   const ready =
-    records &&
+    loaded &&
     loadedRevision === sourceRevision &&
     details?.key === selectionKey &&
     !error &&
@@ -526,7 +556,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
   }
   function chooseForPrint() {
     focusPicker.current = true;
-    updatePrintView({ choosing: true });
+    setView({ page: 1 }, printState({ choosing: true }));
   }
   return (
     <div
@@ -558,7 +588,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
         {choosing && (
           <button
             className="btn ghost"
-            onClick={() => updatePrintView({ choosing: false })}
+            onClick={() => setView({ page: 1 }, printState({ choosing: false }))}
           >
             До перегляду
           </button>
@@ -650,7 +680,14 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           Оновити
         </button>
       </div>
-      {choosing && records && !invalidPeriod && (
+      {loaded && pages > 1 && !invalidPeriod && (
+        <nav className="catalog-actions qt-no-print" aria-label="Сторінки результатів">
+          <button className="btn ghost small" disabled={page === 1} onClick={() => setView({ page: page - 1 })}>Новіші</button>
+          <span>{page} / {pages} · {count} {countedNoun(count, "результат", "результати", "результатів")}</span>
+          <button className="btn ghost small" disabled={page >= pages} onClick={() => setView({ page: page + 1 })}>Попередні результати</button>
+        </nav>
+      )}
+      {choosing && loaded && !invalidPeriod && (
         <section
           className="qt-no-print report-pick"
           aria-labelledby="report-pick-heading"
@@ -678,7 +715,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
             )}
           </div>
           <div className="report-choice-list">
-            {available.map((r, index) => {
+            {choiceRows.map((r, index) => {
               const attempt = details?.items[r.attempt_id];
               const source = sourceLabel(r, attempt);
               const edition = r.questionnaire_version || attempt?.version;
@@ -689,7 +726,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
                 <label className="report-print-choice" key={r.id}>
                   <input
                     type="checkbox"
-                    checked={picked.includes(r.id)}
+                    checked={pickedIds.has(r.id)}
                     onChange={(e) =>
                       updatePrintView({
                         picked: e.target.checked
@@ -706,7 +743,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
                         direction,
                         source,
                         edition && "Редакція " + edition,
-                        "Запис " + (index + 1),
+                        "Запис " + ((page - 1) * pageSize + index + 1),
                       ]
                         .filter(Boolean)
                         .join(" · ")}
@@ -749,8 +786,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
         <>
           {selected.length > 0 && (
             <p className="report-scope-note">
-              Результатів у звіті — {selected.length}. Методик —{" "}
-              {new Set(selected.map((r) => r.methodic?.id)).size}. Наведено
+              {choosing ? `Результатів у звіті — ${selected.length}. Методик — ${new Set(selected.map((r) => r.methodic?.id)).size}.` : `Результатів за обраними умовами — ${count}.`} Наведено
               окремі збережені результати за обраний період. Загальний висновок
               ППВ оформлюється психологом у довідці.
             </p>

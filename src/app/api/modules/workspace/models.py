@@ -1,9 +1,19 @@
 from uuid import UUID
 
-from sqlalchemy import JSON, ForeignKey, String, delete
+from sqlalchemy import JSON, ForeignKey, String, Text, delete
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database.base import Base
+
+
+class PersonalNote(Base):
+    __tablename__ = "workspace_personal_notes"
+
+    author_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int]
+    text: Mapped[str] = mapped_column(Text)
 
 
 class ProfessionalDraft(Base):

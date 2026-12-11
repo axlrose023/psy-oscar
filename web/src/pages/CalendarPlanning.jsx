@@ -1,3 +1,4 @@
+import RespondentPicker from "../components/RespondentPicker.jsx";
 import PlanningFilters from "../components/PlanningFilters.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
@@ -10,7 +11,7 @@ import ukLocale from "@fullcalendar/react/locales/uk";
 import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/classic/theme.css";
 import "@fullcalendar/react/themes/classic/palette.css";
-import { events as eventsApi, users } from "../api/index.js";
+import { events as eventsApi } from "../api/index.js";
 import { ACTIVITY_TYPES } from "../data.js";
 import {
   calendarEvent,
@@ -31,6 +32,7 @@ const mobileViews = {
   timeGridWeek: { dayHeaderFormat: { day: "numeric", weekday: "short" } },
 };
 export default function CalendarPlanning({
+  title = "Планування заходів",
   mobile,
   calendar,
   calendarView,
@@ -59,7 +61,6 @@ export default function CalendarPlanning({
   const [range, setRange] = useState(null);
   const [typedDate, setTypedDate] = useState(null);
   const jump = typedDate?.anchor === cursor ? typedDate.value : cursor;
-  const [people, setPeople] = useState([]);
   const [loaded, setLoaded] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(true),
@@ -79,19 +80,6 @@ export default function CalendarPlanning({
     revision,
   ]);
   useEffect(() => {
-    if (!isAdmin) return;
-    let active = true;
-    users
-      .list({ role: "psychologist", page_size: 100 })
-      .then((r) => {
-        if (active) setPeople(r.items || []);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [isAdmin]);
-  useEffect(() => {
     if (!range) return;
     let active = true;
     const timer = setTimeout(() => {
@@ -100,6 +88,7 @@ export default function CalendarPlanning({
       let counts = {};
       loadCalendarEvents(
         async (params) => {
+          if (!active) throw new Error("Запит змінено");
           const r = await eventsApi.list(params);
           if (params.page === 1) counts = r.status_counts || {};
           return r;
@@ -133,7 +122,7 @@ export default function CalendarPlanning({
         .finally(() => {
           if (active) setBusy(false);
         });
-    }, 0);
+    }, search || unit ? 250 : 0);
     return () => {
       active = false;
       clearTimeout(timer);
@@ -185,7 +174,7 @@ export default function CalendarPlanning({
     <div className="list-page calendar-planning">
       <div className="list-toolbar">
         <div>
-          <h1 className="list-h1">Планування заходів</h1>
+          <h1 className="list-h1">{title}</h1>
           <p className="hint">
             Час заходів — за Києвом. Події без часу показані як заходи на весь
             день.
@@ -200,8 +189,8 @@ export default function CalendarPlanning({
           </button>
         </div>
       </div>
-      <PlanningFilters mobile={mobile} statuses={statuses}>
-        <div className="filterbar ready-filterbar">
+      <section className="planning-filters" aria-label="Фільтри заходів">
+        <div className="planning-primary-filters">
           <div className="field">
             <label className="field-label" htmlFor="planning-jump">
               Перейти до дати
@@ -224,26 +213,7 @@ export default function CalendarPlanning({
               </button>
             </div>
           </div>
-          {activityFilter}
-          {isAdmin && (
-            <label className="field">
-              <span className="field-label">Психолог</span>
-              <select
-                className="select"
-                value={psychologist}
-                onChange={(e) => setPsychologist(e.target.value)}
-              >
-                <option value="all">Усі психологи</option>
-                {people.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {[p.last_name, p.first_name].filter(Boolean).join(" ") ||
-                      p.username}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {subjectFilters}
+
           <label className="field grow">
             <span className="field-label">Пошук у періоді</span>
             <input
@@ -265,6 +235,15 @@ export default function CalendarPlanning({
             Скинути
           </button>
         </div>
+        <PlanningFilters activeCount={[activity !== "all", isAdmin && psychologist !== "all", objectKind, unit, calendarScope].filter(Boolean).length}>
+          {activityFilter}
+          {isAdmin && (
+            <RespondentPicker personRole="psychologist" label="Психолог" placeholder="Усі психологи"
+              required={false} hint="" value={psychologist === "all" ? "" : psychologist}
+              onChange={(id) => setPsychologist(id || "all")} />
+          )}
+          {subjectFilters}
+        </PlanningFilters>
         <div className="statusbar-pills">
           <span className="lbl">Статус</span>
           {EVENT_STATUSES.map((s) => (
@@ -286,7 +265,7 @@ export default function CalendarPlanning({
             </button>
           ))}
         </div>
-      </PlanningFilters>
+      </section>
       <div className="calendar-load-status" role="status">
         {busy || (!error && loaded?.key !== queryKey)
           ? "Завантаження всіх заходів видимого періоду…"
@@ -321,6 +300,9 @@ export default function CalendarPlanning({
             </select>
           </label>
         )}
+        <p className="hint calendar-help">
+          Натисніть захід, щоб відкрити картку. Натисніть вільний день або час, щоб запланувати захід.
+        </p>
         <FullCalendar
           ref={calendar}
           plugins={plugins}
@@ -349,6 +331,15 @@ export default function CalendarPlanning({
           selectable={false}
           eventInteractive
           events={calendarEvents}
+          eventContent={({ event, timeText, view }) => (
+            <span className={`planning-event-content${view.type === "dayGridMonth" ? " is-month" : ""}`}>
+              <span className="planning-event-title">
+                {timeText && !view.type.startsWith("list") && <strong>{timeText} </strong>}
+                {event.title}
+              </span>
+              <small className="planning-event-status">{event.extendedProps.status}</small>
+            </span>
+          )}
           datesSet={datesSet}
           eventClick={(info) => onOpenEvent(info.event.id)}
           dateClick={(info) =>
@@ -379,10 +370,6 @@ export default function CalendarPlanning({
           }}
         />
       </div>
-      <p className="hint calendar-help">
-        Натисніть захід, щоб відкрити його картку, або вільний день/час, щоб
-        створити новий. Зміна дат виконується у формі заходу.
-      </p>
     </div>
   );
 }

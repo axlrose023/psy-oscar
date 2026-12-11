@@ -21,6 +21,17 @@ async def person_scopes(db, user, pid):
     return {scope for group in await db.scalars(query) for scope in group}
 
 
+async def dossier_access(db, user, person, scopes=None):
+    if scopes is None:
+        scopes = await person_scopes(db, user, person.id)
+    return {
+        **await report_access(db, user, person.id, scopes),
+        "can_assign_questionnaires": person.is_active
+        and not person.is_archived
+        and (user.role == UserRole.admin or bool(scopes)),
+    }
+
+
 def report_result_filter(user, scopes):
     if user.role == UserRole.admin and user.id in get_config().care_leaders:
         return true()

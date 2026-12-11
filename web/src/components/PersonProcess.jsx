@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { testing, users } from "../api/index.js";
-import { fmtDate, personLabel } from "../lib/people.js";
+import { fmtDate, fullName } from "../lib/people.js";
+import PersonPortrait from "./PersonPortrait.jsx";
 import { adaptationStagePath } from "../lib/clinical-workflow.jsx";
 import { PERSONNEL_CATEGORIES } from "../data.js";
 import { RespondentForm } from "../pages/Respondents.jsx";
@@ -83,6 +84,7 @@ export default function PersonProcess({
   onClose,
   openLegacy,
   onOpenEvent,
+  onPlanEvent,
   onOpenResult,
   onOpenInterview,
   onOpenCertificate,
@@ -292,9 +294,19 @@ export default function PersonProcess({
         }
       >
         <header className="person-process-heading">
-          <div>
+          <div className="person-heading-identity">
+            {person && <PersonPortrait person={person} />}
+            <div>
             <small>Картка психологічного супроводу</small>
-            <h1>{person ? personLabel(person) : "КПС"}</h1>
+            <h1>{person ? fullName(person) || person.username : "КПС"}</h1>
+            {person && <div className="person-heading-facts">
+              {person.military_rank && <span>{person.military_rank}</span>}
+              {person.department && <span>{person.department}</span>}
+              {person.birth_date && <span>Дата народження {fmtDate(person.birth_date)}</span>}
+              <span>{person.tax_number ? `ІПН ${person.tax_number}` : "ІПН не вказано"}</span>
+              {person.is_archived && <strong>Архівна картка</strong>}
+            </div>}
+            </div>
           </div>
           <button className="btn ghost small" onClick={onClose}>
             {full ? "До списку" : "Закрити"}
@@ -339,6 +351,9 @@ export default function PersonProcess({
           <div className="care-stack">
             {person && (
               <dl className="person-data">
+                <div><dt>ІПН</dt><dd>{person.tax_number || "Не вказано"}</dd></div>
+                <div><dt>Дата народження</dt><dd>{fmtDate(person.birth_date)}</dd></div>
+                <div><dt>Звання</dt><dd>{person.military_rank || "Не вказано"}</dd></div>
                 <div>
                   <dt>Категорія</dt>
                   <dd>
@@ -438,14 +453,14 @@ export default function PersonProcess({
                 </label>
                 <label>
                   Від
-                  <DateField
+                  <DateField aria-label="Від"
                     value={filters.from || ""}
                     onChange={(v) => filter("from", v)}
                   />
                 </label>
                 <label>
                   До
-                  <DateField
+                  <DateField aria-label="До"
                     value={filters.to || ""}
                     onChange={(v) => filter("to", v)}
                   />
@@ -466,6 +481,32 @@ export default function PersonProcess({
             {!data && !error && <p role="status">Завантаження…</p>}
             {section === "work" && data && (
               <>
+                {person?.is_active && !person.is_archived && (
+                  <div className="person-work-actions">
+                    <div className="care-actions">
+                      {data.can_start_visit && !adding && (
+                        <button className="btn primary" onClick={() => setAdding(true)}>Новий прийом</button>
+                      )}
+                      {data.can_assign_questionnaires && (
+                        <button className={data.can_start_visit ? "btn" : "btn primary"} onClick={() => go(`/questionnaires?respondent=${respondentId}&new=1`)}>Призначити тестування</button>
+                      )}
+                      {onPlanEvent && <button className="btn" onClick={() => onPlanEvent(person)}>Запланувати захід</button>}
+                    </div>
+                    {!data.can_view_care && (
+                      <p className="hint">
+                        {data.can_assign_questionnaires
+                          ? "Для нового прийому потрібне закріплення за напрямом ПсС."
+                          : "Для тестування потрібне чинне закріплення, для прийому — закріплення за напрямом ПсС."}
+                        {" "}Його оформлює керівник підрозділу.{" "}
+                        <button className="text-btn" onClick={() => select("access")}>Переглянути закріплення</button>
+                      </p>
+                    )}
+                    {data.can_view_care && !data.can_start_visit && <p className="hint">Створення нових прийомів вимкнено в налаштуваннях системи.</p>}
+                  </div>
+                )}
+                {adding && (
+                  <AppointmentForm respondentId={respondentId} onCancel={() => setAdding(false)} onOpen={(id) => go("/care/visits/" + id)} />
+                )}
                 {Object.entries(directions).map(([k, label]) => {
                   const rows = data.items.filter(
                     (r) => group(r.direction) === k,
@@ -478,29 +519,6 @@ export default function PersonProcess({
                   ) : null;
                 })}
                 {!data.items.length && <p>Відкритої роботи немає.</p>}
-                {data.can_start_visit && !adding && (
-                  <button
-                    className={
-                      data.items.length ? "btn ghost small" : "btn primary"
-                    }
-                    onClick={() => setAdding(true)}
-                  >
-                    Розпочати прийом
-                  </button>
-                )}
-                {adding && (
-                  <AppointmentForm
-                    respondentId={respondentId}
-                    onCancel={() => setAdding(false)}
-                    onOpen={(id) => go("/care/visits/" + id)}
-                  />
-                )}
-                {!data.can_view_care && !person?.is_archived && (
-                  <p className="hint">
-                    Для нового індивідуального прийому потрібне чинне
-                    закріплення за ПсС.
-                  </p>
-                )}
               </>
             )}
             {section === "history" &&

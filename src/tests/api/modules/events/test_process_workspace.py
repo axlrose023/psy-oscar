@@ -57,6 +57,11 @@ async def test_caseload_counts_only_current_pss_and_binds_cursor(
         and other["items"] != first["items"]
         and other["next_cursor"] is None
     )
+    previous = await client.get(
+        url, headers=headers, params={"limit": 1, "cursor": other["previous_cursor"]}
+    )
+    assert previous.json()["items"] == first["items"]
+    assert previous.json()["previous_cursor"] is None
     assert (
         await client.get(
             url,

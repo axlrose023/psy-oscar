@@ -31,6 +31,7 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
   const [endBasis, setEndBasis] = useState("");
   const [notice, setNotice] = useState("");
   const launch = useRef(null);
+  const dates = useRef(null);
 
   const [psychologistId, setPsychologistId] = useState("");
   const [startDate, setStartDate] = useState(todayIso());
@@ -120,6 +121,8 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
   }
 
   async function save() {
+    const invalidDate = dates.current?.querySelector("input:invalid");
+    if (invalidDate && !invalidDate.reportValidity()) return;
     if (!psychologistId) {
       setError("Оберіть психолога");
       return;
@@ -287,17 +290,18 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
           </label>
 
           <div
+            ref={dates}
             style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}
           >
             <label className="field">
               <span className="field-label">
                 Строк з <span className="req">*</span>
               </span>
-              <DateField value={startDate} onChange={(v) => setStartDate(v)} />
+              <DateField required aria-label="Строк з" value={startDate} onChange={(v) => setStartDate(v)} />
             </label>
             <label className="field">
               <span className="field-label">Строк по</span>
-              <DateField value={endDate} onChange={(v) => setEndDate(v)} />
+              <DateField min={startDate || undefined} aria-label="Строк по" value={endDate} onChange={(v) => setEndDate(v)} />
             </label>
           </div>
 

@@ -282,7 +282,7 @@ async def snapshot(db, user, f):
                 await db.execute(
                     select(EventHistory.event_id, ScheduleChange.details)
                     .join(ScheduleChange)
-                    .where(EventHistory.event_id.in_([e.id for e in events]))
+                    .where(EventHistory.event_id.in_(calendar.with_only_columns(evt.id, maintain_column_froms=True)))
                     .order_by(EventHistory.id)
                 )
             ).all()

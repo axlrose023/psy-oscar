@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import BinaryExpression, func, select
+from sqlalchemy import BinaryExpression, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -9,6 +9,19 @@ from app.api.modules.users.models import RespondentAssignment, User
 from app.api.modules.users.services.professional_access import (
     current_assignment,
 )
+
+
+def matches_person(term: str):
+    full_name = (
+        func.coalesce(User.last_name, "") + " "
+        + func.coalesce(User.first_name, "") + " "
+        + func.coalesce(User.patronymic, "")
+    )
+    return or_(
+        full_name.icontains(term, autoescape=True),
+        User.username.icontains(term, autoescape=True),
+        User.tax_number.icontains(term, autoescape=True),
+    )
 
 
 class UserGateway:

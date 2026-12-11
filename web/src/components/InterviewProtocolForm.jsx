@@ -1,9 +1,10 @@
+import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
 import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi, events as eventsApi } from "../api/index.js";
 import { ACTIVITY_TYPES } from "../data.js";
-import { fmtDate } from "../lib/people.js";
+import { eventLabel } from "../lib/clinical-document-options.js";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import HistoryLog from "./HistoryLog.jsx";
 import RespondentPicker from "./RespondentPicker.jsx";
@@ -33,6 +34,7 @@ function InterviewProtocolFormFields({
   const [error, setError] = useState(null);
   const [deleteDialog, setDeleteDialog] = useState(false);
 
+  const dateInput = useRef(null);
   const errorRef = useRef(null);
 
   // помилка вгорі, кнопка внизу — прокручуємо до повідомлення, щоб його не пропустили
@@ -46,7 +48,6 @@ function InterviewProtocolFormFields({
   const [eventId, setEventId] = useState(initialEventId || "");
   const [interviewDate, setInterviewDate] = useState(todayIso());
   const [activityType, setActivityType] = useState("ppv");
-  const [respondentEvents, setRespondentEvents] = useState([]);
   const [questions, setQuestions] = useState("");
   const [observations, setObservations] = useState("");
   const [conclusion, setConclusion] = useState("");
@@ -57,29 +58,6 @@ function InterviewProtocolFormFields({
   const ownerName = owner
     ? [owner.last_name, owner.first_name].filter(Boolean).join(" ")
     : "";
-
-  // Заходи респондента — для прив'язки бесіди до заходу
-  useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      if (!respondentId) {
-        setRespondentEvents([]);
-        return;
-      }
-      eventsApi
-        .list({ respondent_id: respondentId, page_size: 50 })
-        .then((res) => {
-          if (active) setRespondentEvents(res.items || []);
-        })
-        .catch(() => {
-          if (active) setRespondentEvents([]);
-        });
-    }, 0);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [respondentId]);
 
   // Load existing interview for editing
   useEffect(() => {
@@ -108,6 +86,7 @@ function InterviewProtocolFormFields({
   }, [interviewId, isNew]);
 
   async function save() {
+    if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
       return;
@@ -243,7 +222,7 @@ function InterviewProtocolFormFields({
                     <span className="field-label">
                       Дата бесіди <span className="req">*</span>
                     </span>
-                    <DateField
+                    <DateField inputRef={dateInput} aria-label="Дата бесіди"
                       value={interviewDate}
                       onChange={(v) => setInterviewDate(v)}
                     />
@@ -263,37 +242,16 @@ function InterviewProtocolFormFields({
                     </select>
                   </label>
                 </div>
-                <label className="field">
-                  <span className="field-label">Захід</span>
-                  <select
-                    className="select"
-                    value={eventId}
-                    onChange={(e) => {
-                      const id = e.target.value;
+                <LinkedRecordSelect
+                    label="Захід" respondentId={respondentId}
+                    list={eventsApi.list} format={eventLabel} value={eventId}
+                    empty="— Без прив’язки до заходу —" hint="Дата й напрям підставляться з обраного заходу."
+                    onChange={(id, event) => {
                       setEventId(id);
-                      const ev = respondentEvents.find((x) => x.id === id);
-                      if (ev) {
-                        if (ev.date) setInterviewDate(ev.date);
-                        if (ev.activity_type) setActivityType(ev.activity_type);
-                      }
+                      if (event?.date) setInterviewDate(event.date);
+                      if (event?.activity_type) setActivityType(event.activity_type);
                     }}
-                  >
-                    <option value="">— Без прив'язки до заходу —</option>
-                    {respondentEvents.map((ev) => (
-                      <option key={ev.id} value={ev.id}>
-                        {fmtDate(ev.date)} ·{" "}
-                        {ev.content
-                          ? ev.content.slice(0, 50)
-                          : ev.activity_type}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="hint">
-                    {respondentId
-                      ? "Дата й напрям підставляться із заходу, а бесіда буде видна в його картці."
-                      : "Спочатку оберіть респондента"}
-                  </div>
-                </label>
+                  />
               </div>
 
               {/* ── Протокол ── */}

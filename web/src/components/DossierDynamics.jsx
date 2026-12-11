@@ -1,3 +1,4 @@
+import { editionLabel } from "../lib/test-labels.js";
 import { useEffect, useState, lazy, Suspense } from "react";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
@@ -153,7 +154,7 @@ export default function DossierDynamics({ respondentId, onOpen }) {
           >
             {groups.map((a) => (
               <option key={key(a)} value={key(a)}>
-                {a.title} · {a.version} · {a.norm_group_label || "Без норм"}
+                {a.title} · {editionLabel(a.version)} · {a.norm_group_label || "Без норм"}
               </option>
             ))}
           </select>

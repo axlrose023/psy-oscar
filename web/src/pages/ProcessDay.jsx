@@ -1,3 +1,5 @@
+import DateField from "../components/DateField.jsx";
+import { useDebouncedSearch } from "../hooks/useListView.js";
 import { useCallback, useEffect, useState } from "react";
 import {
   Link,
@@ -19,6 +21,7 @@ import {
 } from "../components/Adaptation.jsx";
 import { CareRegistrationQueue } from "../components/CareCertificates.jsx";
 import BrowserNotes from "../components/BrowserNotes.jsx";
+import WorkspaceOrganizer from "../components/WorkspaceOrganizer.jsx";
 import BasisFields from "../components/BasisFields.jsx";
 import { fmtDate } from "../lib/people.js";
 
@@ -176,12 +179,10 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
               <h2>Моя робота</h2>
               <label className="field">
                 <span className="sr-only">Дата робочого дня</span>
-                <input
+                <DateField
                   aria-label="Дата робочого дня"
-                  className="input"
-                  type="date"
                   value={date}
-                  onChange={(e) => patch({ date: e.target.value, page: null })}
+                  onChange={(iso) => patch({ date: iso, page: null })}
                 />
               </label>
             </div>
@@ -295,6 +296,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
             )}
           </section>
           <BrowserNotes userId={currentUser.id} />
+          <WorkspaceOrganizer userId={currentUser.id} />
           <Birthdays />
         </aside>
       </div>
@@ -309,18 +311,19 @@ export function CaseloadPage({ currentUser }) {
     search = params.get("search") || "",
     mine = params.get("mine") === "1",
     cursor = params.get("cursor") || "";
+  const term = useDebouncedSearch(search);
   const read = useCallback(
     () =>
       workspace.caseload({
         as_of: date,
-        search,
+        search: term,
         mine,
         cursor: cursor || undefined,
         limit: 30,
       }),
-    [date, search, mine, cursor],
+    [date, term, mine, cursor],
   );
-  const state = useRead(read, pilot === true);
+  const state = useRead(read, pilot === true && term === search);
   const home = safeReturn(location.state?.returnTo, "/");
   if (pilot === null) return <p role="status">Завантаження…</p>;
   if (!pilot)
@@ -343,12 +346,10 @@ export function CaseloadPage({ currentUser }) {
       <div className="day-filters">
         <label className="field">
           Станом на
-          <input
-            className="input"
-            type="date"
+          <DateField aria-label="Станом на"
             value={date}
             max={todayInKyiv()}
-            onChange={(e) => patch({ as_of: e.target.value, cursor: null })}
+            onChange={(iso) => patch({ as_of: iso, cursor: null })}
           />
         </label>
         <label className="field">
@@ -357,7 +358,8 @@ export function CaseloadPage({ currentUser }) {
             className="input"
             type="search"
             value={search}
-            placeholder="Прізвище або логін"
+            placeholder="ПІБ, логін або ІПН"
+            maxLength={160}
             onChange={(e) => patch({ search: e.target.value, cursor: null })}
           />
         </label>
@@ -415,6 +417,9 @@ export function CaseloadPage({ currentUser }) {
               )}
               {(cursor || state.data.next_cursor) && (
                 <div className="care-actions">
+                  {state.data.previous_cursor && (
+                    <button className="btn small" onClick={() => patch({ cursor: state.data.previous_cursor })}>Попередня сторінка</button>
+                  )}
                   {cursor && (
                     <button
                       className="btn small"

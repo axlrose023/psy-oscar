@@ -1,4 +1,4 @@
-import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
+import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import { useState, useEffect } from "react";
 import { users } from "../api/index.js";
 import { MILITARY_RANKS, ACTIVITY_TYPES } from "../data.js";
@@ -272,7 +272,7 @@ function PsychologistForm({ user, onClose, onSaved }) {
               <label className="field">
                 <span className="field-label">Дата народження</span>
                 <div style={{ maxWidth: 180 }}>
-                  <DateField
+                  <DateField aria-label="Дата народження"
                     value={form.birth_date || ""}
                     onChange={(v) => set("birth_date", v || null)}
                   />
@@ -396,7 +396,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
   const [view, setView] = useListView("", { q: "", inactive: false, page: 1 });
   const { q: search, inactive: showInactive, page } = view;
   const query = useDebouncedSearch(search);
-  const [data, setData] = useState(null);
+  const [response, setResponse] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [accessUser, setAccessUser] = useState(null),
     [accessById, setAccessById] = useState({}),
@@ -406,7 +406,11 @@ export default function PsychologistsPage({ accountAdmin = true }) {
     [archiveTarget, setArchiveTarget] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
-    [loading, setLoading] = useState(true);
+    [pending, setLoading] = useState(true);
+  const queryKey = JSON.stringify([page, query, showInactive, refresh, accountAdmin]);
+  const data = search === query && response?.key === queryKey ? response.data : null;
+  const loading = pending || search !== query;
+  useLastAvailablePage(page, data?.total, 20, setView);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
@@ -423,7 +427,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
         })
         .then((r) => {
           if (active) {
-            setData(r);
+            setResponse({ key: queryKey, data: r });
             setError("");
             setAccessById({});
             setAccessError("");
@@ -452,7 +456,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [page, query, showInactive, refresh, accountAdmin]);
+  }, [page, query, showInactive, refresh, accountAdmin, queryKey]);
   async function archive() {
     setBusy(true);
     try {

@@ -1,3 +1,4 @@
+import DateField from "./DateField.jsx";
 import ClimateCollection from "./ClimateCollection.jsx";
 import "../wellbeing.css";
 import { downloadBase64 } from "../lib/downloads.js";
@@ -167,13 +168,14 @@ function Editor({ event, rows, onSaved, readOnly }) {
         </span>
         {type === "note" ? (
           <textarea className="input" rows={2} {...props} />
+        ) : type === "date" ? (
+          <DateField aria-label={label} {...props} min={key === "ends" ? value.starts : undefined}
+            onChange={(iso) => change(key, iso)} />
         ) : (
           <input
             className="input"
             type={type}
-            min={
-              type === "number" ? 0 : key === "ends" ? value.starts : undefined
-            }
+            min={type === "number" ? 0 : undefined}
             max={type === "number" ? countLimit(key) : undefined}
             {...props}
           />

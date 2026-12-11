@@ -1,6 +1,7 @@
+import KyivDeadlineField from "./KyivDeadlineField.jsx";
 import { loadCalendarEvents, formatPlanningDate } from "../lib/planning-calendar.js";
 import { kyivDateTime, kyivDeadline } from "../lib/dates.js";
-import { useCallback, useState, useEffect } from "react";
+import { useCallback, useState, useEffect, useRef } from "react";
 import { tasks as tasksApi, events as eventsApi, users } from "../api/index.js";
 import { TaskStatusBadge, PriorityBadge, StatusBadge } from "./StatusBadge.jsx";
 import { ACTIVITY_TYPES, TASK_PRIORITIES } from "../data.js";
@@ -160,6 +161,7 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
   const [title, setTitle]         = useState("");
   const [desc, setDesc]           = useState("");
   const [priority, setPriority]   = useState("medium");
+  const deadlineDate = useRef(null);
   const [deadline, setDeadline]   = useState("");
   const parentId = initialParentTaskId || "";
   const [reload, setReload] = useState(0);
@@ -280,6 +282,7 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
   }
 
   async function handleCreate() {
+    if (deadlineDate.current?.reportValidity() === false) return;
     if (!title.trim()) { setError("Назва обов'язкова"); return; }
     setSaving(true); setError(null);
     try {
@@ -295,6 +298,7 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
   }
 
   async function handleUpdate() {
+    if (deadlineDate.current?.reportValidity() === false) return;
     if (!title.trim()) { setError("Назва обов'язкова"); return; }
     setSaving(true); setError(null);
     try {
@@ -449,9 +453,7 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
                       {TASK_PRIORITIES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
                     </select>
                   </label>
-                  <label className="field"><span className="field-label">Строк виконання (Київ)</span>
-                    <input className="input" type="datetime-local" value={deadline} disabled={isReadOnly} onChange={e => setDeadline(e.target.value)} />
-                  </label>
+                  <KyivDeadlineField inputRef={deadlineDate} value={deadline} onChange={setDeadline} disabled={isReadOnly} />
                 </div>
                 {isNew && parentId && (
                   <div className="subtask-parent-note">Підзадача для задачі #{parentId.slice(0, 8)}</div>

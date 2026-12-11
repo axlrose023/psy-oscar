@@ -16,7 +16,8 @@ import {
   useSearchParams,
   useLocation,
 } from "react-router-dom";
-import { useClinicalWorkflow } from "./lib/clinical-workflow.jsx";
+import { accountKey, useClinicalWorkflow } from "./lib/clinical-workflow.jsx";
+import { fullName } from "./lib/people.js";
 const CarePlanPage = lazy(() => import("./pages/CarePlan.jsx"));
 const ResponsibilityPage = lazy(() =>
   import("./components/SubjectTransfer.jsx").then((m) => ({
@@ -45,6 +46,7 @@ const TaskForm = lazy(() => import("./components/TaskForm.jsx"));
 import LoginPage from "./pages/Login.jsx";
 const CaseloadPage=lazy(()=>import("./pages/ProcessDay.jsx").then(m=>({default:m.CaseloadPage})));
 const BasisPage=lazy(()=>import("./pages/ProcessDay.jsx").then(m=>({default:m.BasisPage})));
+const AdaptationList = lazy(() => import("./components/Adaptation.jsx").then(m => ({ default: m.AdaptationList })));
 const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
 const PlanningPage = lazy(() => import("./pages/Planning.jsx"));
 const TasksPage = lazy(() => import("./pages/Tasks.jsx"));
@@ -71,7 +73,24 @@ const PpvProtocolForm = lazy(() => import("./components/PpvProtocolForm.jsx"));
 
 function ProtectedLayout({ currentUser, onLogout, children }) {
   const role = currentUser?.role || "psychologist";
-  const [expanded, setExpanded] = useState(false);
+  const [mobile, setMobile] = useState(() => !!window.matchMedia?.("(max-width: 800px)").matches);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [desktopOpen, setDesktopOpen] = useState(() => {
+    try { return localStorage.getItem(accountKey("sidebar")) !== "closed"; }
+    catch { return true; }
+  });
+  const expanded = mobile ? mobileOpen : desktopOpen;
+  const trigger = useRef(null);
+  function closeMenu() {
+    setMobileOpen(false);
+    trigger.current?.focus();
+  }
+  useEffect(() => {
+    const query = window.matchMedia?.("(max-width: 800px)");
+    function resize() { setMobile(query.matches); setMobileOpen(false); }
+    query?.addEventListener?.("change", resize);
+    return () => query?.removeEventListener?.("change", resize);
+  }, []);
   const mainRef = useRef(null);
   const location = useLocation();
   const { enabled } = useClinicalWorkflow();
@@ -85,16 +104,24 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
         currentUser={currentUser}
         onLogout={onLogout}
         expanded={expanded}
-        onToggleNavigation={() => setExpanded((v) => !v)}
+        navigationTrigger={trigger}
+        onToggleNavigation={() => {
+          if (mobile) { setMobileOpen(!mobileOpen); return; }
+          setDesktopOpen(!desktopOpen);
+          try { localStorage.setItem(accountKey("sidebar"), desktopOpen ? "closed" : "open"); }
+          catch { /* The menu also works without storage. */ }
+        }}
       />
+      {mobile && mobileOpen && <button className="navigation-backdrop" tabIndex={-1} aria-label="Закрити меню" onClick={closeMenu} />}
       <Sidebar
         currentUser={currentUser}
         canManageStaff={currentUser?.can_manage_staff}
         role={role}
         expanded={expanded}
-        onNavigate={() => setExpanded(false)}
+        onNavigate={() => { if (mobile) closeMenu(); }}
+        onDismiss={mobile && mobileOpen ? closeMenu : undefined}
       />
-      <main ref={mainRef} id="main-content" className="content" tabIndex={-1}>
+      <main ref={mainRef} id="main-content" className="content" tabIndex={-1} inert={mobile && mobileOpen}>
         {children}
       </main>
       <StatusBar />
@@ -306,6 +333,15 @@ export default function App() {
   }
   const dossierActions = {
     calendarRevision,
+    onPlanEvent: (person) => setDrawer({
+      type: "event",
+      initialPerson: {
+        id: person.id,
+        label: fullName(person) || person.username,
+        personnel_category: person.personnel_category,
+        unit: person.department,
+      },
+    }),
     onNewRecovery: (person) =>
       setDrawer({
         type: "event",
@@ -526,6 +562,7 @@ export default function App() {
             }
           />
           <Route path="/workspace/caseload" element={!loggedIn ? <Navigate to="/login" replace/> : <ProtectedLayout currentUser={currentUser} onLogout={doLogout}><CaseloadPage currentUser={currentUser}/></ProtectedLayout>}/>
+          <Route path="/adaptation" element={!loggedIn ? <Navigate to="/login" replace/> : <ProtectedLayout currentUser={currentUser} onLogout={doLogout}><AdaptationList /></ProtectedLayout>}/>
           <Route path="/care/visits/:id/basis" element={!loggedIn ? <Navigate to="/login" replace/> : <ProtectedLayout currentUser={currentUser} onLogout={doLogout}><BasisPage/></ProtectedLayout>}/>
           <Route
             path="/care/plans/:id"
@@ -619,12 +656,13 @@ export default function App() {
                   <TrainingPage
                     openCalendarEventId={drawer?.type === "event" ? drawer.id : null}
                     onOpenEvent={(id) => setDrawer({ type: "event", id })}
-                    onNewEvent={(initialPlan, initialDate) =>
+                    onNewEvent={(initialPlan, initialDate, initialUnit) =>
                       setDrawer({
                         type: "event",
                         initialActivityType: "ppsp",
                         initialPlan,
                         initialDate,
+                        initialUnit,
                         returnSearch: location.search,
                       })
                     }

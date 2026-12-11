@@ -1,3 +1,4 @@
+import DateField from "./DateField.jsx";
 import { useState, useEffect, useCallback } from "react";
 import { trainingExtras as api } from "../api/index.js";
 import { encodeScan } from "../lib/scans.js";
@@ -223,10 +224,8 @@ function Assignment({ r, data }) {
       </label>
       <label className="field">
         Виконати до
-        <input
+        <DateField aria-label="Виконати до"
           name="deadline"
-          className="input"
-          type="date"
           required
           min={data.date}
         />
@@ -396,9 +395,7 @@ function Details({ session }) {
                         );
                       }}
                     >
-                      <input
-                        className="input"
-                        type="date"
+                      <DateField
                         name="completed"
                         aria-label={"Дата виконання — " + p.name}
                         min={session.date}

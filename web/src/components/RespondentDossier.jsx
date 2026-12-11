@@ -10,6 +10,7 @@ import { AttemptList } from "../pages/Questionnaires.jsx";
 import AssignmentBlock from "./AssignmentBlock.jsx";
 import DossierDynamics from "./DossierDynamics.jsx";
 import Icon from "./Icon.jsx";
+import PersonPortrait from "./PersonPortrait.jsx";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 import DossierOverview from "./DossierOverview.jsx";
 
@@ -88,7 +89,7 @@ function LegacyDossier({
   };
   const load = useCallback(() => {
     testing
-      .dossier(respondentId)
+      .dossier(respondentId, { limit: 20 })
       .then((d) => {
         setData(d);
         setError("");
@@ -135,6 +136,10 @@ function LegacyDossier({
     interviews = data?.interviews || [],
     certificates = data?.certificates || [],
     protocols = data?.protocols || [];
+  const counts = data?.totals || {
+    results: results.length, interviews: interviews.length,
+    certificates: certificates.length, protocols: protocols.length,
+  };
   return (
     <>
       {!fullPage && <div className="scrim" onClick={onClose} />}
@@ -172,11 +177,7 @@ function LegacyDossier({
         {data && (
           <div className="dossier-layout">
             <aside className="dossier-identity">
-              <div className="dossier-avatar" aria-hidden="true">
-                {[p?.last_name?.[0], p?.first_name?.[0]]
-                  .filter(Boolean)
-                  .join("") || "О"}
-              </div>
+              <PersonPortrait person={p} />
               <h2>{fullName(p) || p?.username}</h2>
               <p>{p?.military_rank || "Звання не вказано"}</p>
               {workspaceEnabled && [ ["can_view_summary", "/report/summary", "Зведений звіт респондента"], ["can_view_testing_report","/report","Звіт за тестуванням"] ].filter(([key])=>data[key]).map(([key,path,label]) => (
@@ -214,6 +215,7 @@ function LegacyDossier({
                 </p>
               )}
               <dl>
+                <div><dt>ІПН</dt><dd>{p?.tax_number || "Не вказано"}</dd></div>
                 <div>
                   <dt>Дата народження</dt>
                   <dd>{fmtDate(p?.birth_date)}</dd>
@@ -252,13 +254,13 @@ function LegacyDossier({
                   >
                     {title}
                     {id === "results"
-                      ? ` (${results.length})`
+                      ? ` (${counts.results})`
                       : id === "interviews"
-                        ? ` (${interviews.length})`
+                        ? ` (${counts.interviews})`
                         : id === "certificates"
-                          ? ` (${certificates.length})`
+                          ? ` (${counts.certificates})`
                           : id === "protocols"
-                            ? ` (${protocols.length})`
+                            ? ` (${counts.protocols})`
                             : ""}
                   </button>
                 ))}
@@ -351,10 +353,10 @@ function LegacyDossier({
                     </div>
                     <div className="dossier-overview-cards">
                       {[
-                        ["Результати тестів", results.length, "results"],
-                        ["Бесіди", interviews.length, "interviews"],
-                        ["Довідки ППВ", certificates.length, "certificates"],
-                        ["Протоколи", protocols.length, "protocols"],
+                        ["Результати тестів", counts.results, "results"],
+                        ["Бесіди", counts.interviews, "interviews"],
+                        ["Довідки ППВ", counts.certificates, "certificates"],
+                        ["Протоколи", counts.protocols, "protocols"],
                       ].map(([title, count, id]) => (
                         <button key={id} onClick={() => setTab(id)}>
                           <strong>{count}</strong>
@@ -442,6 +444,15 @@ function LegacyDossier({
                     respondentId={respondentId}
                     onOpen={fullPage ? undefined : onClose}
                   />
+                )}
+                {counts[tab] > 20 && (
+                  <div className="dossier-section-heading">
+                    <span className="hint">Останні 20 із {counts[tab]}</span>
+                    <button className="text-btn" onClick={() => {
+                      if (!fullPage) onClose();
+                      navigate(`/testing?tab=${tab}&respondent=${respondentId}`);
+                    }}>Усі записи в журналі</button>
+                  </div>
                 )}
                 {tab === "results" && (
                   <>

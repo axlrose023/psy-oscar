@@ -1,15 +1,5 @@
 /* Compact controls, shared by the current and previous workspace views. */
 @media screen {
-  .directory-extra-filters:not([hidden]) {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 290px)) auto;
-    justify-content: start;
-    align-items: end;
-    flex-basis: 100%;
-    padding-top: 12px;
-    gap: 12px 16px;
-    border-top: 1px solid #dedfd4;
-  }
   .filter-multiselect .mantine-Input-input {
     min-height: 40px;
     background: #f8f8f5;
@@ -22,16 +12,6 @@
     font-weight: 500;
     margin-bottom: 5px;
   }
-  .directory-extra-filters .directory-filter-search {
-    flex: 1 1 8rem;
-    min-width: min(8rem, 100%);
-  }
-  .directory-extra-filters .directory-filter-pills {
-    gap: 5px;
-  }
-  .directory-filter-pills .mantine-MultiSelect-pill {
-    max-width: 100%;
-  }
   .filter-select-chevron {
     transform: rotate(90deg);
     color: #6b7059;
@@ -41,27 +21,6 @@
     background: white;
     outline: 2px solid #e79732;
     outline-offset: 2px;
-  }
-  .directory-extra-filters .directory-filter-search:focus-visible {
-    outline: none;
-  }
-  .directory-extra-filters > p {
-    grid-column: 1 / -1;
-    margin: 0;
-  }
-  .directory-filter-trigger svg {
-    transform: rotate(90deg);
-  }
-  .directory-filter-open svg {
-    transform: rotate(-90deg);
-  }
-  .directory-filter-trigger,
-  .directory-extra-filters > .btn {
-    min-height: 40px;
-  }
-  .directory-extra-filters button[aria-pressed="true"],
-  .directory-filter-open {
-    background: #eeeee3;
   }
   .staff-access-warning {
     color: #85551e;
@@ -81,19 +40,6 @@
   .staff-access-history li {
     padding: 9px 0;
     border-bottom: 1px solid #dedfd4;
-  }
-  @media (max-width: 720px) {
-    .directory-extra-filters:not([hidden]) {
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-    }
-    .directory-extra-filters > button {
-      justify-self: start;
-    }
-  }
-  @media (max-width: 480px) {
-    .directory-extra-filters:not([hidden]) {
-      grid-template-columns: minmax(0, 1fr);
-    }
   }
 }
 
@@ -173,6 +119,219 @@
     padding: 12px 14px;
     border-radius: 5px;
     margin-bottom: 14px;
+  }
+  .directory-filters {
+    --directory-control-height: 40px;
+    --directory-label-space: 22px;
+    container: directory-filters / inline-size;
+    margin: 0 36px;
+    padding: 14px 16px;
+    background: var(--bg-head);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .directory-filter-row {
+    display: grid;
+    grid-template-columns: minmax(0, 26rem) minmax(0, 21rem) 23rem;
+    gap: 10px 16px;
+    align-items: start;
+  }
+  .directory-extra-filters {
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  .directory-extra-filters[hidden] {
+    display: none;
+  }
+  .directory-extra-filters > [role="alert"] {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .directory-filter-row > * {
+    min-width: 0;
+  }
+  .directory-filters .directory-filter-label {
+    display: block;
+    font: 500 12px / 16px var(--sans);
+    color: var(--text-dim);
+    margin: 0 0 6px;
+  }
+  .directory-filters :is(.input, .select, .directory-filter-control) {
+    min-height: var(--directory-control-height);
+    background-color: var(--bg-panel);
+    border-radius: 4px;
+  }
+  .directory-search-input {
+    position: relative;
+  }
+  body[data-theme="pryzma"] .directory-search-input > .input {
+    padding-inline: 36px;
+  }
+  .directory-search-input input::-webkit-search-cancel-button {
+    appearance: none;
+  }
+  .directory-search-icon,
+  .directory-search-clear {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-faint);
+  }
+  .directory-search-icon {
+    inset-inline-start: 11px;
+    pointer-events: none;
+  }
+  .directory-search-clear {
+    inset-inline-end: 4px;
+    display: grid;
+    place-items: center;
+    inline-size: 30px;
+    block-size: 30px;
+    background: none;
+    border: 0;
+    border-radius: 4px;
+    cursor: pointer;
+  }
+  .directory-search-clear:hover {
+    background: var(--bg-hover);
+    color: var(--text-bright);
+  }
+  .directory-filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding-top: var(--directory-label-space);
+  }
+  .directory-filter-actions .btn {
+    min-height: var(--directory-control-height);
+    padding: 6px 8px;
+    border-radius: 4px;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .directory-filter-actions :is(.btn[aria-expanded="true"], .btn[aria-pressed="true"]) {
+    background: var(--accent-soft);
+    border-color: var(--line-strong);
+  }
+  .directory-filter-trigger svg {
+    transform: rotate(90deg);
+  }
+  .directory-filter-trigger[aria-expanded="true"] svg {
+    transform: rotate(-90deg);
+  }
+  .directory-filter-count {
+    min-width: 18px;
+    padding: 0 4px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: white;
+    font-size: 11px;
+    line-height: 18px;
+    text-align: center;
+  }
+  .directory-filter-actions .directory-filter-reset {
+    background: transparent;
+    border-color: transparent;
+    color: var(--accent);
+    padding-inline: 5px;
+  }
+  .directory-filter-reset:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .directory-filter-reset:disabled {
+    cursor: default;
+  }
+  .directory-filters .directory-filter-control {
+    display: flex;
+    align-items: center;
+    padding: 6px 34px 6px 11px;
+  }
+  .directory-filters .directory-filter-control:has(.mantine-MultiSelect-pill) {
+    padding-inline-end: 50px;
+  }
+  .directory-filter-pills {
+    width: 100%;
+    gap: 4px;
+    /* The field already reserves space for the arrow and clear button. */
+    padding-inline-end: 0 !important;
+  }
+  .directory-filter-pills .mantine-MultiSelect-pill {
+    max-width: calc(100% - 22px);
+    background: var(--accent-soft);
+    color: var(--text);
+  }
+  .directory-filters .directory-filter-search {
+    flex: 1 1 18px;
+    min-width: 18px;
+    height: 24px;
+    line-height: 24px;
+  }
+  .directory-filters .directory-filter-search:not(:placeholder-shown) {
+    flex-basis: 3.5rem;
+  }
+  .directory-filter-search::placeholder {
+    color: var(--text-faint);
+    opacity: 1;
+  }
+  .directory-filters .directory-filter-search:focus-visible {
+    outline: none;
+  }
+  .directory-visibility-option {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    width: fit-content;
+    min-height: var(--directory-control-height);
+    color: var(--text-dim);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .directory-visibility-option input {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: var(--accent);
+  }
+  @media (max-width: 800px) {
+    .directory-filters {
+      margin-inline: 20px;
+      padding: 12px;
+    }
+  }
+  @container directory-filters (max-width: 780px) {
+    .directory-filter-row {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .directory-filter-actions,
+    .directory-visibility {
+      grid-column: 1 / -1;
+    }
+    .directory-filter-actions {
+      padding-top: 0;
+    }
+  }
+  @container directory-filters (max-width: 460px) {
+    .directory-filter-row {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .directory-filter-actions {
+      gap: 4px;
+    }
+    .directory-filter-actions .btn {
+      padding-inline: 5px;
+      gap: 4px;
+      font-size: 12px;
+    }
+  }
+  @container directory-filters (max-width: 247px) {
+    .directory-filter-actions .directory-mine {
+      flex-basis: 0;
+      flex-grow: 1;
+      white-space: normal;
+      line-height: 1.25;
+    }
   }
   .app .filterbar :is(.hint, .field-label) {
     line-height: 1.4;

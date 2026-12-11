@@ -1,3 +1,4 @@
+import { editionLabel } from "../lib/test-labels.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { questionnaires, workflow } from "../api/index.js";
 import { hasAnswer } from "./questionnaire-answer.js";
@@ -242,7 +243,7 @@ export default function PaperAnswers({ methodicId, value, onChange }) {
             </option>
             {versions?.map((v) => (
               <option key={v.id} value={v.id}>
-                {v.version} · {v.total} запитань
+                {editionLabel(v.version)} · {v.total} запитань
               </option>
             ))}
           </select>

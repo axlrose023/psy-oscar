@@ -20,6 +20,14 @@ from app.api.modules.users.models import User
 router = APIRouter(route_class=DishkaRoute, dependencies=[Depends(no_cache)])
 
 
+@router.get("/units")
+async def units(
+    service: FromDishka[QuestionnaireService],
+    user: User = Depends(AuthenticatePsychologist()),
+) -> list[str]:
+    return await TrainingService(service).units(user)
+
+
 @router.get("/sessions")
 async def sessions(
     service: FromDishka[QuestionnaireService],

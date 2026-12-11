@@ -23,6 +23,7 @@ from app.api.modules.events.calendar_access import peers
 from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.events.schedule import mark_due
 from app.api.modules.tasks.models import Task, TaskAssignee
+from app.api.modules.users.gateway import matches_person
 from app.api.modules.users.models import (
     ProfessionalMandate,
     RespondentAssignment,
@@ -36,12 +37,14 @@ from app.api.modules.users.services.professional_access import (
     valid_dates,
 )
 from app.api.modules.workspace.drafts import router as drafts_router
+from app.api.modules.workspace.organizer import router as organizer_router
 from app.database.uow import UnitOfWork
 
 router = APIRouter(route_class=DishkaRoute, dependencies=[Depends(private_response)])
 
 
 router.include_router(drafts_router)
+router.include_router(organizer_router)
 
 
 class Card(BaseModel):
@@ -58,6 +61,7 @@ class Caseload(BaseModel):
     total: int | None
     items: list[Card]
     next_cursor: str | None
+    previous_cursor: str | None = None
 
 
 class DayRow(BaseModel):
@@ -158,14 +162,9 @@ async def caseload(
         roster = roster.where(a.psychologist_id.in_(leaders | colleagues))
     name = func.coalesce(func.nullif(User.last_name, ""), User.username)
     criteria = [User.id.in_(roster), User.is_archived.is_(False)]
-    term = search.strip()
+    term = " ".join(search.split())
     if term:
-        criteria.append(
-            or_(
-                User.last_name.icontains(term, autoescape=True),
-                User.username.icontains(term, autoescape=True),
-            )
-        )
+        criteria.append(matches_person(term))
     key = hashlib.sha256(f"{user.id}|{day}|{scope}|{term}".encode()).hexdigest()[:20]
     eligible = (
         select(
@@ -181,24 +180,25 @@ async def caseload(
     )
     size = select(func.count().label("size")).select_from(eligible).subquery()
     listing = select(eligible)
+    backward = bool(cursor and cursor.startswith("before."))
     if cursor:
-        listing = listing.where(
-            tuple_(eligible.c.sort_name, eligible.c.id) > read_cursor(key, cursor)
-        )
-    part = (
-        listing.order_by(eligible.c.sort_name, eligible.c.id)
-        .limit(limit + 1)
-        .subquery()
-    )
-    rows = (
-        await db.execute(
-            select(part, size.c.size)
-            .select_from(size.outerjoin(part, true()))
-            .order_by(part.c.sort_name, part.c.id)
-        )
-    ).all()
+        anchor = read_cursor(key, cursor.removeprefix("before."))
+        position = tuple_(eligible.c.sort_name, eligible.c.id)
+        listing = listing.where(position < anchor if backward else position > anchor)
+    def order(columns):
+        return (columns.sort_name.desc(), columns.id.desc()) if backward else (columns.sort_name, columns.id)
+    part = listing.order_by(*order(eligible.c)).limit(limit + 1).subquery()
+    rows = (await db.execute(
+        select(part, size.c.size)
+        .select_from(size.outerjoin(part, true()))
+        .order_by(*order(part.c))
+    )).all()
     result.total = rows[0].size
     people = [row for row in rows if row.id is not None]
+    more = len(people) > limit
+    people = people[:limit]
+    if backward:
+        people.reverse()
     result.items = [
         Card(
             id=row.id,
@@ -207,10 +207,13 @@ async def caseload(
             )
             or row.username,
         )
-        for row in people[:limit]
+        for row in people
     ]
-    if len(people) > limit:
-        last = people[limit - 1]
+    if people and (more if backward else cursor):
+        first = people[0]
+        result.previous_cursor = "before." + cursor_for(key, [first.sort_name, str(first.id)])
+    if people and (backward or more):
+        last = people[-1]
         result.next_cursor = cursor_for(key, [last.sort_name, str(last.id)])
     return result
 

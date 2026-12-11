@@ -4,7 +4,7 @@ import AdaptiveDrawer from "./AdaptiveDrawer.jsx";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import UnsavedNavigationGuard from "./UnsavedNavigationGuard.jsx";
 
-export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
+export default function TrainingPlanForm({ unitListId, year, initial, onClose, onSaved }) {
   const [values, setValues] = useState(
       initial || {
         year,
@@ -79,6 +79,7 @@ export default function TrainingPlanForm({ year, initial, onClose, onSaved }) {
             <input
               className="input"
               type={type}
+              list={key === "unit" ? unitListId : undefined}
               required={key !== "unit_minutes"}
               maxLength={type === "text" ? max : undefined}
               min={key === "year" ? 2000 : key === "unit_minutes" ? 1 : "0.01"}

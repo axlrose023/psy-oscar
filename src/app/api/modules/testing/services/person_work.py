@@ -5,7 +5,6 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import (
-    Integer,
     String,
     and_,
     case,
@@ -15,13 +14,13 @@ from sqlalchemy import (
     literal,
     or_,
     select,
-    text,
     union_all,
 )
 from sqlalchemy.orm import aliased
 
 from app.api.common.dates import kyiv_day
 from app.api.modules.adaptation.models import AdaptationPeriod, AdaptationStage
+from app.api.modules.adaptation.routes import month_after
 from app.api.modules.adaptation.routes import status as stage_status
 from app.api.modules.adaptation.routes import window as stage_window
 from app.api.modules.care.access import has_care_scope
@@ -41,7 +40,7 @@ from app.api.modules.testing.models import (
     PpvProtocol,
     TestResult,
 )
-from app.api.modules.testing.services.report_access import person_scopes, report_access
+from app.api.modules.testing.services.report_access import dossier_access, person_scopes
 from app.api.modules.testing.workflow.models import Assessment, AssessmentItem
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import ProfessionalMandate, User
@@ -200,24 +199,9 @@ async def timeline(
         obj_right(CarePlan, CarePlan.primary_id, ProfessionalMandate.plan_id),
     )
     enrolled = AdaptationPeriod.enrolled
-    if db.get_bind().dialect.name == "postgresql":
-        tenth_month = func.date(enrolled + text("interval '10 months'"))
-    else:
-        last_day = func.strftime(
-            "%d", func.date(enrolled, "start of month", "+11 months", "-1 day")
-        )
-        offset = (
-            func.min(
-                cast(func.strftime("%d", enrolled), Integer), cast(last_day, Integer)
-            )
-            - 1
-        )
-        tenth_month = func.date(
-            enrolled, "start of month", "+10 months", func.printf("+%d days", offset)
-        )
     stage_start = case(
         (AdaptationStage.ordinal == 1, enrolled),
-        (AdaptationStage.ordinal == 2, tenth_month),
+        (AdaptationStage.ordinal == 2, month_after(db, enrolled, 10)),
         else_=AdaptationStage.starts,
     )
     stages = (
@@ -503,7 +487,7 @@ async def timeline(
     return {
         "items": items,
         "can_view_care": care_scope,
-        **await report_access(db, user, pid, granted_scopes),
+        **await dossier_access(db, user, person, granted_scopes),
         "next": f"{last['day'] or ''}|{last['kind']}|{hour or ''}|{last['id']}"
         if last
         else None,

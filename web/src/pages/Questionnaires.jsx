@@ -1,5 +1,6 @@
+import { editionLabel } from "../lib/test-labels.js";
 import { useUiFeatures } from "../lib/ui-features.js";
-import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
+import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import AttemptDataTable from "../components/AttemptDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { reportSourceLabel } from "../lib/report-presentation.js";
@@ -68,10 +69,14 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
   const setSearch = (q) => setView({ q, page: 1 });
   const setPage = (next) =>
     setView({ page: typeof next === "function" ? next(page) : next });
-  const [data, setData] = useState(null),
+  const [response, setResponse] = useState(null),
     [error, setError] = useState("");
   const [retry, setRetry] = useState(0),
-    [loading, setLoading] = useState(true);
+    [pending, setLoading] = useState(true);
+  const queryKey = JSON.stringify([page, query, status, respondentId, refresh, retry]);
+  const data = search === query && response?.key === queryKey ? response.data : null;
+  const loading = pending || search !== query;
+  useLastAvailablePage(page, data?.total, 10, setView);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
@@ -86,7 +91,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
         })
         .then((r) => {
           if (active) {
-            setData(r);
+            setResponse({ key: queryKey, data: r });
             setError("");
           }
         })
@@ -101,7 +106,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
       active = false;
       clearTimeout(timer);
     };
-  }, [respondentId, refresh, page, status, query, retry]);
+  }, [respondentId, refresh, page, status, query, retry, queryKey]);
   function open(a) {
     onOpen?.();
     navigate(`/questionnaires/${a.id}`, {
@@ -253,7 +258,6 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
                       <button className="table-link" onClick={() => open(a)}>
                         {a.title}
                       </button>
-                      <small className="sub">Редакція {a.version}</small>
                     </td>
                     <td>
                       <Status value={a.status} />
@@ -318,6 +322,8 @@ export default function QuestionnairesPage({
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const originState = useLocation().state;
+  const origin = safeReturn(originState?.returnTo, null);
   const eventId = searchParams.get("event");
   const [linkedEvent, setLinkedEvent] = useState(null);
   const eventDirection =
@@ -424,6 +430,10 @@ export default function QuestionnairesPage({
       active = false;
     };
   }, [respondentId]);
+  function closeAssignment() {
+    if (autoNew && origin) navigate(origin, { replace: true, state: originState.returnState });
+    else setAssigning(false);
+  }
   async function assign(e) {
     e.preventDefault();
     if (busy) return;
@@ -438,7 +448,7 @@ export default function QuestionnairesPage({
         norm_group: group || null,
       });
       if (workspaceEnabled && selected) markRecent(selected.methodic_id);
-      navigate(`/questionnaires/${a.id}`);
+      navigate(`/questionnaires/${a.id}`, { replace: !!(autoNew && origin), state: origin ? originState : undefined });
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -555,7 +565,7 @@ export default function QuestionnairesPage({
   const filtered = catalog.filter(
     (v) =>
       (!versionFilter || v.status === versionFilter) &&
-      `${v.title} ${v.version} ${v.code}`
+      `${v.title} ${editionLabel(v.version)} ${v.version} ${v.code}`
         .toLocaleLowerCase()
         .includes(search.toLocaleLowerCase()),
   );
@@ -743,7 +753,7 @@ export default function QuestionnairesPage({
                             </small>
                           )}
                         </td>
-                        <td>{v.version}</td>
+                        <td>{editionLabel(v.version)}</td>
                         <td>{v.total}</td>
                         <td>
                           <Status value={v.status} />
@@ -777,7 +787,7 @@ export default function QuestionnairesPage({
                 <dl className="qt-assignment-summary">
                   <div>
                     <dt>Редакція</dt>
-                    <dd>{v.version}</dd>
+                    <dd>{editionLabel(v.version)}</dd>
                   </div>
                   <div>
                     <dt>Запитання</dt>
@@ -897,7 +907,7 @@ export default function QuestionnairesPage({
         <AdaptiveDrawer
           title="Призначити тестування"
           busy={busy}
-          onClose={() => setAssigning(false)}
+          onClose={closeAssignment}
         >
           <form className="drawer-body" onSubmit={assign}>
             {error && (
@@ -942,7 +952,7 @@ export default function QuestionnairesPage({
                   .filter((v) => v.status === "published")
                   .map((v) => (
                     <option key={v.id} value={v.id}>
-                      {v.title} · {v.version} · {v.total} запитань
+                      {v.title} · {editionLabel(v.version)} · {v.total} запитань
                     </option>
                   ))}
               </select>
@@ -1009,7 +1019,7 @@ export default function QuestionnairesPage({
                   className="btn ghost"
                   type="button"
                   disabled={busy}
-                  onClick={() => setAssigning(false)}
+                  onClick={closeAssignment}
                 >
                   Скасувати
                 </button>
@@ -1472,7 +1482,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
               </div>
               <div>
                 <dt>Редакція</dt>
-                <dd>{data.version}</dd>
+                <dd>{editionLabel(data.version)}</dd>
               </div>
               <div>
                 <dt>Відповіді</dt>

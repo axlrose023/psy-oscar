@@ -21,10 +21,8 @@ from app.api.modules.testing.schema import (
     TestResultResponse,
     TestResultUserResponse,
 )
-from app.api.modules.testing.services.report_access import report_access
-from app.api.modules.users.enums import UserRole
+from app.api.modules.testing.services.report_access import dossier_access
 from app.api.modules.users.models import User
-from app.api.modules.users.services.assignment import is_assigned_psychologist
 
 _MAX_ITEMS = 500
 
@@ -33,34 +31,27 @@ class RespondentDossierService(TestingManager):
     """Уся історія ППВ однієї людини одним запитом — основний робочий екран психолога."""
 
     async def get_dossier(
-        self, respondent_id: UUID, current_user: User
+        self, respondent_id: UUID, current_user: User, limit: int = _MAX_ITEMS
     ) -> RespondentDossierResponse:
         respondent = await self._ensure_respondent_exists(respondent_id)
 
         by_respondent = {"respondent_id": respondent_id}
-        test_results = await self.uow.test_results.get_all(
-            limit=_MAX_ITEMS,
-            offset=0,
-            filters=[
-                *build_filters(TestResult, by_respondent),
-                result_visibility(current_user),
-            ],
-        )
-        interviews = await self.uow.interview_protocols.get_all(
-            limit=_MAX_ITEMS,
-            offset=0,
-            filters=build_filters(InterviewProtocol, by_respondent),
-        )
-        certificates = await self.uow.ppv_certificates.get_all(
-            limit=_MAX_ITEMS,
-            offset=0,
-            filters=build_filters(PpvCertificate, by_respondent),
-        )
+        async def recent(gateway, filters):
+            rows = await gateway.get_all(limit=limit, offset=0, filters=filters)
+            count = len(rows) if len(rows) < limit else await gateway.get_total_count(filters)
+            return rows, count
 
-        protocols = await self.uow.ppv_protocols.get_all(
-            limit=_MAX_ITEMS,
-            offset=0,
-            filters=build_filters(PpvProtocol, by_respondent),
+        test_results, result_count = await recent(self.uow.test_results, [
+            *build_filters(TestResult, by_respondent), result_visibility(current_user)
+        ])
+        interviews, interview_count = await recent(
+            self.uow.interview_protocols, build_filters(InterviewProtocol, by_respondent)
+        )
+        certificates, certificate_count = await recent(
+            self.uow.ppv_certificates, build_filters(PpvCertificate, by_respondent)
+        )
+        protocols, protocol_count = await recent(
+            self.uow.ppv_protocols, build_filters(PpvProtocol, by_respondent)
         )
 
         last_certificate = max(
@@ -77,7 +68,9 @@ class RespondentDossierService(TestingManager):
         )
 
         return RespondentDossierResponse(
-            **await report_access(self.uow.session, current_user, respondent_id),
+            **await dossier_access(self.uow.session, current_user, respondent),
+            totals={"results": result_count, "interviews": interview_count,
+                    "certificates": certificate_count, "protocols": protocol_count},
             respondent=TestResultUserResponse.model_validate(respondent),
             test_results=[TestResultResponse.model_validate(r) for r in test_results],
             interviews=[
@@ -95,14 +88,4 @@ class RespondentDossierService(TestingManager):
             # висновок ще діє → повторне ППВ потребує окремої підстави
             ppv_locked=bool(records),
             can_view_care=await has_care_scope(self.uow, respondent_id, current_user),
-            can_assign_questionnaires=(
-                respondent.is_active
-                and not respondent.is_archived
-                and (
-                    current_user.role == UserRole.admin
-                    or await is_assigned_psychologist(
-                        self.uow, respondent_id, current_user.id
-                    )
-                )
-            ),
         )

@@ -1,19 +1,21 @@
+import asyncio
 import datetime
 from collections import Counter
 from uuid import UUID
 
-import bcrypt
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 
 from app.api.common.dates import kyiv_day
 from app.api.common.scans import decode_scan
 from app.api.common.utils import build_filters
 from app.api.modules.auth.manager import AuthService
+from app.api.modules.auth.services.passwords import password_matches
 from app.api.modules.events.enums import ActivityType
 from app.api.modules.events.models import Event
 from app.api.modules.testing.models import InterviewProtocol, PpvCertificate, TestResult
 from app.api.modules.users.enums import UserRole
+from app.api.modules.users.gateway import matches_person
 from app.api.modules.users.models import (
     CardDeletionRecord,
     RespondentAssignment,
@@ -170,17 +172,8 @@ class UserService:
             if params.without_psychologist:
                 matches.append(~assignment.exists())
             filters.append(or_(*matches))
-        if search:
-            term = f"%{search}%"
-            filters.append(
-                or_(
-                    User.last_name.ilike(term),
-                    User.first_name.ilike(term),
-                    User.patronymic.ilike(term),
-                    User.username.ilike(term),
-                    User.tax_number.ilike(term),
-                )
-            )
+        if search and (term := " ".join(search.split())):
+            filters.append(matches_person(term))
 
         users = await self.uow.users.get_all(
             limit=params.page_size,
@@ -262,7 +255,9 @@ class UserService:
         role = request.role
         if current_user.role != UserRole.admin:
             role = UserRole.respondent
-        hashed_password = self.auth_service.hash_password(request.password)
+        hashed_password = await asyncio.to_thread(
+            self.auth_service.hash_password, request.password
+        )
         user = User(
             username=request.username,
             password=hashed_password,
@@ -354,15 +349,23 @@ class UserService:
         self, current_user: User, request: ChangePasswordRequest
     ) -> None:
         user = await self._get_user_or_404(current_user.id)
-        if not bcrypt.checkpw(
-            request.old_password.encode("utf-8"), user.password.encode("utf-8")
-        ):
+        old_digest = user.password
+        if not await password_matches(request.old_password, old_digest):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Old password is incorrect",
             )
-        hashed = self.auth_service.hash_password(request.new_password)
-        await self.uow.users.update(user, {"password": hashed})
+        hashed = await asyncio.to_thread(
+            self.auth_service.hash_password, request.new_password
+        )
+        saved = await self.uow.session.scalar(
+            update(User)
+            .where(User.id == user.id, User.password == old_digest)
+            .values(password=hashed)
+            .returning(User.id)
+        )
+        if saved is None:
+            raise HTTPException(409, "Пароль уже змінено. Введіть актуальний пароль.")
         await self.uow.commit()
 
     # --- Related entities CRUD ---

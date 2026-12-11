@@ -3,9 +3,9 @@ import { additionalLabel } from "./additional-work.js";
 export const EVENT_STATUSES = [
   { value: "draft", label: "Чернетка", color: "#77796d" },
   { value: "planned", label: "Заплановано", color: "#70794e" },
-  { value: "completed", label: "Виконано", color: "#28784d" },
+  { value: "completed", label: "Виконано", color: "#afd7a4", contrast: "#233b24" },
   { value: "overdue", label: "Прострочено", color: "#a63d35" },
-  { value: "postponed", label: "Перенесено", color: "#89652b" },
+  { value: "postponed", label: "Перенесено", color: "#e7bc42", contrast: "#392e0b" },
   { value: "cancelled", label: "Скасовано", color: "#656976" },
 ];
 export function formatPlanningDate(iso) {
@@ -75,7 +75,7 @@ export function calendarEvent(event, activityLabel) {
       : {}),
     allDay: !timed,
     color: status?.color || "#70794e",
-    contrastColor: "#fff",
+    contrastColor: status?.contrast || "#fff",
     extendedProps: { status: status?.label || event.status, source: event },
   };
 }

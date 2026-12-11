@@ -1,3 +1,4 @@
+import DateField from "./DateField.jsx";
 import { useState, useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
 import { assignments, care } from "../api/index.js";
@@ -257,24 +258,20 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
                   <div className="care-fields">
                     <label>
                       Початок
-                      <input
-                        className="input"
-                        type="date"
+                      <DateField aria-label="Початок"
                         required
                         min={kyivDate()}
                         value={start}
-                        onChange={(e) => setStart(e.target.value)}
+                        onChange={(iso) => setStart(iso)}
                       />
                     </label>
                     <label>
                       Закінчення
-                      <input
-                        className="input"
-                        type="date"
+                      <DateField aria-label="Закінчення"
                         required
                         min={start}
                         value={end}
-                        onChange={(e) => setEnd(e.target.value)}
+                        onChange={(iso) => setEnd(iso)}
                       />
                     </label>
                   </div>

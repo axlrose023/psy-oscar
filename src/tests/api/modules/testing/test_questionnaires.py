@@ -226,13 +226,10 @@ async def test_complete_workflow_privacy_and_idempotency(
     assert point["version_id"] == vid and point["norm_group"] is None
     assert point["scales"][0]["raw"] == 1
     assert point["scales"][0]["t"] is None
-    dossier_url = f"/testing/respondents/{respondent_user.id}/dossier"
-    assert (await client.get(dossier_url, headers=admin)).json()[
-        "can_assign_questionnaires"
-    ] is True
-    assert (await client.get(dossier_url, headers=other)).json()[
-        "can_assign_questionnaires"
-    ] is False
+    for section in ("dossier", "work"):
+        url = f"/testing/respondents/{respondent_user.id}/{section}"
+        assert (await client.get(url, headers=admin)).json()["can_assign_questionnaires"]
+        assert not (await client.get(url, headers=other)).json()["can_assign_questionnaires"]
     assert not {"answers", "weights", "scoring"} & point.keys()
     assert not any(
         item["id"] == aid
@@ -272,6 +269,11 @@ async def test_complete_workflow_privacy_and_idempotency(
     rid = rows[0].id
     automatic = (await client.get(f"/testing/results/{rid}", headers=admin)).json()
     assert automatic["is_valid"] is None
+    invalid = await client.get(
+        "/testing/results", headers=admin,
+        params={"respondent_id": str(respondent_user.id), "invalid_only": True},
+    )
+    assert str(rid) not in {record["id"] for record in invalid.json()["items"]}
     assert (
         await client.get(f"/testing/results/{rid}", headers=other)
     ).status_code == 404

@@ -1,5 +1,5 @@
 import { useUiFeatures } from "../lib/ui-features.js";
-import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
+import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useState, useCallback, useEffect, useId, useRef } from "react";
@@ -9,6 +9,8 @@ import { PERSONNEL_CATEGORIES, MILITARY_RANKS } from "../data.js";
 import { todayLocal } from "../lib/people.js";
 import DateField from "../components/DateField.jsx";
 import Icon from "../components/Icon.jsx";
+import { readPortrait } from "../lib/portrait.js";
+import PersonPortrait from "../components/PersonPortrait.jsx";
 import ArchiveDialog from "../components/ArchiveDialog.jsx";
 
 function fullName(u) {
@@ -58,6 +60,8 @@ function filterOptions(options, selected) {
 }
 
 const filterSelectClasses = {
+  label: "directory-filter-label",
+  input: "directory-filter-control",
   inputField: "directory-filter-search",
   pillsList: "directory-filter-pills",
 };
@@ -80,6 +84,7 @@ export function RespondentForm({
     patronymic: user?.patronymic || "",
     birth_date: user?.birth_date || "",
     tax_number: user?.tax_number || "",
+    photo: user?.photo || "",
     phone: user?.phone || "",
     military_rank: user?.military_rank || "",
     personnel_category: user?.personnel_category || "",
@@ -96,6 +101,8 @@ export function RespondentForm({
       form.family_relation !== (user?.family_relation || "")) ||
     (form.personnel_category === "contract" && form.first_contract);
   const [saving, setSaving] = useState(false);
+  const [readingPhoto, setReadingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState("");
   const [createdId, setCreatedId] = useState(null);
   const [error, setError] = useState(null);
   const errorRef = useRef(null);
@@ -109,7 +116,7 @@ export function RespondentForm({
 
   async function submit(e) {
     e.preventDefault();
-    if (saving) return;
+    if (saving || readingPhoto) return;
     if (!form.username.trim()) {
       setError("Логін обов'язковий");
       return;
@@ -147,6 +154,7 @@ export function RespondentForm({
       profileFields.forEach((k) => {
         body[k] = form[k] || null;
       });
+      if (form.photo !== (user?.photo || "")) body.photo = form.photo || null;
       if (categoryChanged) {
         body.family_relation =
           form.personnel_category === "family"
@@ -219,6 +227,7 @@ export function RespondentForm({
                 className="input"
                 value={form.tax_number}
                 maxLength={10}
+                inputMode="numeric"
                 onChange={(e) => set("tax_number", e.target.value)}
               />
             </label>
@@ -262,12 +271,31 @@ export function RespondentForm({
             <label className="field">
               <span className="field-label">Дата народження</span>
               <div style={{ maxWidth: 180 }}>
-                <DateField
+                <DateField aria-label="Дата народження"
                   value={form.birth_date || ""}
                   onChange={(v) => set("birth_date", v || null)}
                 />
               </div>
             </label>
+            <div className="person-photo-field">
+              <PersonPortrait person={form} />
+              <div>
+                <label className="field"><span className="field-label">Фото респондента</span>
+                  <input type="file" accept="image/jpeg,image/png,image/webp" disabled={saving || readingPhoto} onChange={async (event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (!file) return;
+                    setReadingPhoto(true);
+                    setPhotoError("");
+                    try { set("photo", await readPortrait(file)); }
+                    catch (err) { setPhotoError(err.message || "Не вдалося прочитати фото."); }
+                    finally { setReadingPhoto(false); }
+                  }} />
+                </label>
+                {form.photo && <button className="text-btn" type="button" disabled={readingPhoto} onClick={() => set("photo", "")}>Прибрати фото</button>}
+                {photoError && <p role="alert" className="ef-error">{photoError}</p>}
+              </div>
+            </div>
           </div>
 
           <div className="form-section">
@@ -322,13 +350,11 @@ export function RespondentForm({
               <div className="care-fields">
                 <label>
                   Дата кадрового факту
-                  <input
-                    className="input"
-                    type="date"
+                  <DateField aria-label="Дата кадрового факту"
                     required
                     value={form.effective}
                     max={todayLocal()}
-                    onChange={(e) => set("effective", e.target.value)}
+                    onChange={(iso) => set("effective", iso)}
                   />
                 </label>
                 <label>
@@ -403,7 +429,7 @@ export function RespondentForm({
               >
                 Скасувати
               </button>
-              <button type="submit" className="btn primary" disabled={saving}>
+              <button type="submit" className="btn primary" disabled={saving || readingPhoto}>
                 {saving
                   ? "Збереження…"
                   : isNew
@@ -431,10 +457,15 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
   const { q: search, category, inactive: showInactive, page } = view;
   const departments = selectedValues(view.departments);
   const psychologists = selectedValues(view.psychologists);
-  const filterCount = departments.length + psychologists.length;
+  const filterCount =
+    departments.length + psychologists.length + Number(showInactive);
+  const hasFilters = !!(search || category || filterCount);
   const mine =
     psychologists.length === 1 && psychologists[0] === currentUser?.id;
   const filtersId = useId();
+  const searchId = useId();
+  const categoryId = useId();
+  const searchField = useRef(null);
   const [openFilters, setOpenFilters] = useState(null);
   const filtersVisible = openFilters ?? filterCount > 0;
   const [options, setOptions] = useState(null);
@@ -444,14 +475,18 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
   const setSearch = (q) => setView({ q, page: 1 });
   const setPage = (next) =>
     setView({ page: typeof next === "function" ? next(page) : next });
-  const [data, setData] = useState(null);
+  const [response, setResponse] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [editUser, setEditUser] = useState(undefined),
     [archiveTarget, setArchiveTarget] = useState(null),
     [actionErr, setActionErr] = useState(null),
     [busy, setBusy] = useState(false),
-    [loading, setLoading] = useState(true);
+    [pending, setLoading] = useState(true);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
+  const queryKey = JSON.stringify([page, query, category, showInactive, view.departments, view.psychologists, refresh]);
+  const data = search === query && response?.key === queryKey ? response.data : null;
+  const loading = pending || search !== query;
+  useLastAvailablePage(page, data?.total, 20, setView);
   useEffect(() => {
     let active = true;
     users
@@ -488,7 +523,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
         })
         .then((r) => {
           if (active) {
-            setData(r);
+            setResponse({ key: queryKey, data: r });
             setActionErr(null);
           }
         })
@@ -511,6 +546,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
     refresh,
     view.departments,
     view.psychologists,
+    queryKey,
   ]);
   async function archive() {
     setBusy(true);
@@ -540,76 +576,113 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
           </button>
         </div>
       </div>
-      <div
-        className={features.tables ? "filterbar ready-filterbar" : "filterbar"}
-      >
-        <label className="field grow">
-          <span className="field-label">Пошук</span>
-          <input
-            className="input"
-            placeholder="ПІБ, логін або ІПН"
-            value={search}
-            maxLength={200}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-        </label>
-        <label className="field">
-          <span className="field-label">Категорія</span>
-          <select
-            className="select"
-            value={category}
-            onChange={(e) => {
-              setView({ category: e.target.value, page: 1 });
-            }}
-          >
-            <option value="">Усі категорії</option>
-            {PERSONNEL_CATEGORIES.map((c) => (
-              <option key={c.value} value={c.value}>
-                {c.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="respondent-archive-filter">
-          <input
-            type="checkbox"
-            checked={showInactive}
-            onChange={(e) => {
-              setView({ inactive: e.target.checked, page: 1 });
-            }}
-          />
-          Показати архівні та неактивні
-        </label>
-        <button
-          type="button"
-          className={`btn ghost directory-filter-trigger ${filtersVisible ? "directory-filter-open" : ""}`}
-          aria-expanded={filtersVisible}
-          aria-controls={filtersId}
-          onClick={() => setOpenFilters(!filtersVisible)}
-        >
-          Фільтр{filterCount ? ` (${filterCount})` : ""}
-          <Icon name="chevron" size={14} />
-        </button>
-        {(search || category || showInactive || filterCount > 0) && (
-          <button
-            className="btn ghost"
-            onClick={() => {
-              setView({
-                q: "",
-                category: "",
-                inactive: false,
-                departments: "",
-                psychologists: "",
-                page: 1,
-              });
-            }}
-          >
-            Скинути
-          </button>
-        )}
+      <section className="directory-filters" aria-label="Фільтри особового складу">
+        <div className="directory-filter-row">
+          <div className="directory-search">
+            <label htmlFor={searchId} className="directory-filter-label">
+              Пошук
+            </label>
+            <div className="directory-search-input">
+              <Icon name="search" size={16} className="directory-search-icon" />
+              <input
+                id={searchId}
+                ref={searchField}
+                type="search"
+                className="input"
+                placeholder="ПІБ, логін або ІПН"
+                value={search}
+                maxLength={200}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="directory-search-clear"
+                  aria-label="Очистити пошук"
+                  onClick={() => {
+                    setSearch("");
+                    searchField.current?.focus();
+                  }}
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+          <div>
+            <label htmlFor={categoryId} className="directory-filter-label">
+              Категорія
+            </label>
+            <select
+              id={categoryId}
+              className="select"
+              value={category}
+              onChange={(e) => setView({ category: e.target.value, page: 1 })}
+            >
+              <option value="">Усі категорії</option>
+              {PERSONNEL_CATEGORIES.map((c) => (
+                <option key={c.value} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="directory-filter-actions">
+            <button
+              type="button"
+              className="btn ghost directory-filter-trigger"
+              aria-label={filterCount ? `Фільтри, вибрано ${filterCount}` : "Фільтри"}
+              aria-expanded={filtersVisible}
+              aria-controls={filtersId}
+              onClick={() => setOpenFilters(!filtersVisible)}
+            >
+              Фільтри
+              {filterCount > 0 && (
+                <span className="directory-filter-count" aria-hidden="true">
+                  {filterCount}
+                </span>
+              )}
+              <Icon name="chevron" size={14} />
+            </button>
+            {currentUser?.id && (
+              <button
+                type="button"
+                className="btn ghost directory-mine"
+                aria-pressed={mine}
+                onClick={() => {
+                  setOpenFilters(filtersVisible);
+                  setView({
+                    psychologists: mine ? "" : JSON.stringify([currentUser.id]),
+                    page: 1,
+                  });
+                }}
+              >
+                Мої респонденти
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn directory-filter-reset"
+              disabled={!hasFilters}
+              onClick={() => {
+                setView({
+                  q: "",
+                  category: "",
+                  inactive: false,
+                  departments: "",
+                  psychologists: "",
+                  page: 1,
+                });
+                searchField.current?.focus();
+              }}
+            >
+              Скинути
+            </button>
+          </div>
+        </div>
         <div
           id={filtersId}
-          className="directory-extra-filters"
+          className="directory-filter-row directory-extra-filters"
           hidden={!filtersVisible}
         >
           <FilterMultiSelect
@@ -652,21 +725,19 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
               })
             }
           />
-          {currentUser?.id && (
-            <button
-              type="button"
-              className="btn ghost"
-              aria-pressed={mine}
-              onClick={() =>
-                setView({
-                  psychologists: mine ? "" : JSON.stringify([currentUser.id]),
-                  page: 1,
-                })
-              }
-            >
-              Мої респонденти
-            </button>
-          )}
+          <label className="directory-visibility">
+            <span className="directory-filter-label" aria-hidden="true">
+              Статус
+            </span>
+            <span className="directory-visibility-option">
+              <input
+                type="checkbox"
+                checked={showInactive}
+                onChange={(e) => setView({ inactive: e.target.checked, page: 1 })}
+              />
+              Показати архівні та неактивні
+            </span>
+          </label>
           {optionsError && (
             <p className="ef-error" role="alert">
               {optionsError}{" "}
@@ -679,7 +750,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
             </p>
           )}
         </div>
-      </div>
+      </section>
       <div className="page-body">
         {actionErr && (
           <p className="ef-error" role="alert">

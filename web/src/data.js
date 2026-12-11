@@ -93,19 +93,19 @@ export const PPV_VERDICTS = [
 ];
 
 export const TASK_PRIORITIES = [
-  { value: "low",      label: "Низький",   color: "#9B9B90" },
-  { value: "medium",   label: "Середній",  color: "#2563EB" },
-  { value: "high",     label: "Високий",   color: "#D97706" },
-  { value: "critical", label: "Критичний", color: "#C0392B" },
+  { value: "low",      label: "Низький",   color: "#5f655c" },
+  { value: "medium",   label: "Середній",  color: "#455f73" },
+  { value: "high",     label: "Високий",   color: "#80612d" },
+  { value: "critical", label: "Критичний", color: "#895343" },
 ];
 
 export const TASK_STATUSES = [
-  { value: "created",            label: "Створено",          color: "#9B9B90" },
-  { value: "assigned",           label: "Призначено",        color: "#2563EB" },
-  { value: "in_progress",        label: "Виконується",       color: "#D97706" },
-  { value: "under_review",       label: "На перевірці",      color: "#7C3AED" },
-  { value: "revision_requested", label: "На доопрацювання",  color: "#C0392B" },
-  { value: "completed",          label: "Виконано",          color: "#2D7A3A" },
+  { value: "created",            label: "Створено",          color: "#5f655c" },
+  { value: "assigned",           label: "Призначено",        color: "#455f73" },
+  { value: "in_progress",        label: "Виконується",       color: "#80612d" },
+  { value: "under_review",       label: "На перевірці",      color: "#695d77" },
+  { value: "revision_requested", label: "На доопрацювання",  color: "#895343" },
+  { value: "completed",          label: "Виконано",          color: "#46694f" },
 ];
 
 export const AFFIRMATIONS = [

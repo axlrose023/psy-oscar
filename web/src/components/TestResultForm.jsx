@@ -1,10 +1,11 @@
+import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
 import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { downloadBase64 } from "../lib/downloads.js";
 import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { testing as testingApi, events as eventsApi } from "../api/index.js";
 import { METHODIC_CATEGORIES, ACTIVITY_TYPES } from "../data.js";
-import { fmtDate } from "../lib/people.js";
+import { eventLabel } from "../lib/clinical-document-options.js";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import HistoryLog from "./HistoryLog.jsx";
 import RespondentPicker from "./RespondentPicker.jsx";
@@ -44,6 +45,7 @@ function TestResultFormFields({
   const scanNameId = useId();
   const [hasScan, setHasScan] = useState(false);
   const paperRequest = useRef({ payload: "", id: null });
+  const dateInput = useRef(null);
   const errorRef = useRef(null);
   async function downloadScan() {
     try {
@@ -69,7 +71,6 @@ function TestResultFormFields({
   }, [error]);
 
   const [methodics, setMethodics] = useState([]);
-  const [respondentEvents, setRespondentEvents] = useState([]);
 
   const [respondentId, setRespondentId] = useState(initialRespondentId || "");
   const [methodicId, setMethodicId] = useState(initialMethodicId || "");
@@ -115,30 +116,6 @@ function TestResultFormFields({
     }, 0);
     return () => window.clearTimeout(timer);
   }, []);
-
-  // Заходи цього респондента — щоб прив'язати результат до заходу ППВ/ПсС
-  useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      if (sourceEvent && isNew) return;
-      if (!respondentId) {
-        setRespondentEvents([]);
-        return;
-      }
-      eventsApi
-        .list({ respondent_id: respondentId, page_size: 50 })
-        .then((res) => {
-          if (active) setRespondentEvents(res.items || []);
-        })
-        .catch(() => {
-          if (active) setRespondentEvents([]);
-        });
-    }, 0);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [respondentId, sourceEvent, isNew]);
 
   // Load existing result for editing
   useEffect(() => {
@@ -227,6 +204,7 @@ function TestResultFormFields({
   }
 
   async function save() {
+    if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
       return;
@@ -432,7 +410,7 @@ function TestResultFormFields({
                     <span className="field-label">
                       Дата тестування <span className="req">*</span>
                     </span>
-                    <DateField
+                    <DateField inputRef={dateInput} aria-label="Дата тестування"
                       value={testDate}
                       onChange={(v) => setTestDate(v)}
                     />
@@ -453,42 +431,17 @@ function TestResultFormFields({
                     </select>
                   </label>
                 </div>
-                <label className="field">
-                  <span className="field-label">Захід</span>
-                  <select
-                    className="select"
-                    disabled={isNew && !!sourceEvent}
-                    value={eventId}
-                    onChange={(e) => {
-                      const id = e.target.value;
+                <LinkedRecordSelect
+                    label="Захід" respondentId={respondentId}
+                    list={eventsApi.list} format={eventLabel} value={eventId}
+                    stored={sourceEvent} disabled={isNew && !!sourceEvent}
+                    empty="— Без прив’язки до заходу —" hint="Дата й напрям підставляться з обраного заходу."
+                    onChange={(id, event) => {
                       setEventId(id);
-                      // захід задає і дату, і напрям — тестування проводиться в його межах
-                      const ev = respondentEvents.find((x) => x.id === id);
-                      if (ev) {
-                        if (ev.date) setTestDate(ev.date);
-                        if (ev.activity_type) setActivityType(ev.activity_type);
-                      }
+                      if (event?.date) setTestDate(event.date);
+                      if (event?.activity_type) setActivityType(event.activity_type);
                     }}
-                  >
-                    <option value="">— Без прив'язки до заходу —</option>
-                    {sourceEvent && !respondentEvents.some((ev) => ev.id === sourceEvent.id) && (
-                      <option value={sourceEvent.id}>{fmtDate(sourceEvent.date)} · {sourceEvent.content || "Скринінг"}</option>
-                    )}
-                    {respondentEvents.map((ev) => (
-                      <option key={ev.id} value={ev.id}>
-                        {fmtDate(ev.date)} ·{" "}
-                        {ev.content
-                          ? ev.content.slice(0, 50)
-                          : ev.activity_type}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="hint">
-                    {respondentId
-                      ? "Тестування проводиться в межах заходу: дата й напрям підставляться з нього, а результат буде видно в картці заходу."
-                      : "Спочатку оберіть респондента"}
-                  </div>
-                </label>
+                  />
               </div>
 
               {isNew && (

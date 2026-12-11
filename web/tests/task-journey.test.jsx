@@ -6,12 +6,13 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
 import TaskForm from "../src/components/TaskForm.jsx";
 import TasksPage from "../src/pages/Tasks.jsx";
 import { tasks } from "../src/api/index.js";
 
 vi.mock("../src/api/index.js", () => ({
-  tasks: { list: vi.fn(), get: vi.fn(), update: vi.fn(), comments: vi.fn() },
+  tasks: { worklist: vi.fn(), list: vi.fn(), get: vi.fn(), update: vi.fn(), comments: vi.fn() },
   events: { list: vi.fn(async () => ({ items: [], total: 0 })) },
   users: {},
 }));
@@ -43,11 +44,17 @@ it("preserves the Kyiv deadline during edits and sends null when it is cleared",
     ...changes,
   }));
   render(<TaskForm taskId={task.id} currentUser={user} onSaved={() => {}} />);
-  const time = await screen.findByLabelText("Строк виконання (Київ)");
-  expect(time.value).toBe("2027-01-15T17:30");
+  const deadlineDay = await screen.findByLabelText("Дата");
+  expect(deadlineDay.value).toBe("15.01.2027");
+  expect(screen.getByLabelText("Час").value).toBe("17:30");
   fireEvent.change(screen.getByLabelText("Опис"), {
     target: { value: "Погоджено" },
   });
+  fireEvent.change(deadlineDay, { target: { value: "31.02.2027" } });
+  fireEvent.blur(deadlineDay);
+  fireEvent.click(screen.getByRole("button", { name: "Зберегти" }));
+  expect(tasks.update).not.toHaveBeenCalled();
+  fireEvent.change(deadlineDay, { target: { value: "15.01.2027" } });
   fireEvent.click(screen.getByRole("button", { name: "Зберегти" }));
   await waitFor(() =>
     expect(tasks.update).toHaveBeenCalledWith(task.id, {
@@ -55,7 +62,7 @@ it("preserves the Kyiv deadline during edits and sends null when it is cleared",
     }),
   );
   await screen.findByText("Зміни збережено");
-  fireEvent.change(time, { target: { value: "" } });
+  fireEvent.change(deadlineDay, { target: { value: "" } });
   fireEvent.click(screen.getByRole("button", { name: "Зберегти" }));
   await waitFor(() =>
     expect(tasks.update).toHaveBeenLastCalledWith(task.id, { deadline: null }),
@@ -64,19 +71,13 @@ it("preserves the Kyiv deadline during edits and sends null when it is cleared",
 
 it("shows an assigned step in My tasks even when the parent belongs to someone else", async () => {
   vi.stubGlobal("localStorage", { getItem: () => "list", setItem: () => {} });
-  tasks.list.mockResolvedValue({
-    items: [
-      { ...task, assignees: [] },
-      {
-        ...task,
-        id: "child",
-        parent_task_id: task.id,
-        title: "Підготувати матеріали",
-      },
-    ],
-    total_pages: 1,
-  });
-  render(<TasksPage currentUser={user} onOpenTask={() => {}} />);
+  tasks.worklist.mockImplementation(async ({ group }) => ({
+    items: group === "mine"
+      ? [{ ...task, id: "child", parent_task_id: task.id, title: "Підготувати матеріали" }]
+      : [{ ...task, assignees: [] }],
+    total: 1, page: 1, page_size: 15, groups: { all: 1, mine: 1, active: 1, overdue: 0 }, statuses: { assigned: 1 },
+  }));
+  render(<MemoryRouter><TasksPage currentUser={user} onOpenTask={() => {}} /></MemoryRouter>);
   await screen.findByText(task.title);
   expect(screen.queryByText("Підготувати матеріали")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: /^Мої/ }));

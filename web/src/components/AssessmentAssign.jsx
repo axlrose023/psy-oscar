@@ -1,3 +1,4 @@
+import { editionLabel } from "../lib/test-labels.js";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { workflow } from "../api/index.js";
@@ -133,7 +134,7 @@ export default function AssessmentAssign({
                 <strong>{item.version.title}</strong>
                 <small className="hint">
                   {item.version.total} запитань · Редакція{" "}
-                  {item.version.version}
+                  {editionLabel(item.version.version)}
                 </small>
                 {item.version.warnings?.length > 0 && (
                   <span className="workspace-warning">

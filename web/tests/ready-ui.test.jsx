@@ -540,3 +540,43 @@ it("does not show another person's previous dynamics while the new dossier is lo
   finish({ items: [], limit: 100 });
   await screen.findByText("Динаміка з’явиться після тестування");
 });
+
+it.each([true, false])("preserves ISO form data, validation and reset with components=%s", async (components) => {
+  const submitted = vi.fn();
+  const ui = (
+    <UiImprovementsProvider initialPreferences={{ components }}>
+      <form aria-label="Дати" onSubmit={(e) => {
+        e.preventDefault();
+        submitted(Object.fromEntries(new FormData(e.currentTarget)));
+      }}>
+        <label>Дата документа
+          <DateField name="issued" required defaultValue="2026-03-19" min="2026-03-15" max="2026-03-21" />
+        </label>
+        <button>Зберегти</button>
+        <button type="reset">Скинути</button>
+      </form>
+    </UiImprovementsProvider>
+  );
+  render(ui);
+  const input = screen.getByRole("textbox", { name: "Дата документа" });
+  const button = screen.getByRole("button", { name: "Зберегти" });
+  for (const invalid of ["", "31.02.2026", "14.03.2026", "22.03.2026"]) {
+    fireEvent.change(input, { target: { value: invalid } });
+    fireEvent.blur(input);
+    fireEvent.click(button);
+    expect(input.validity.valid).toBe(false);
+    expect(submitted).not.toHaveBeenCalled();
+  }
+  fireEvent.change(input, { target: { value: "200326" } });
+  fireEvent.blur(input);
+  fireEvent.click(button);
+  expect(submitted).toHaveBeenLastCalledWith({ issued: "2026-03-20" });
+  fireEvent.click(screen.getByRole("button", { name: "Скинути" }));
+  expect(input.value).toBe("19.03.2026");
+  fireEvent.click(screen.getByRole("button", { name: "Відкрити календар" }));
+  const today = await screen.findByRole("button", { name: "Сьогодні" });
+  expect(today.disabled).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Очистити" }));
+  expect(input.value).toBe("");
+  expect(input.validity.valid).toBe(false);
+});

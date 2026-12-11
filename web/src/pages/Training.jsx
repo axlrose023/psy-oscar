@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import useTrainingUnits from "../hooks/useTrainingUnits.js";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { training } from "../api/index.js";
 import { Materials } from "../components/TrainingExtras.jsx";
@@ -63,6 +64,8 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0),
     [editingPlan, setEditingPlan] = useState(null);
+  const unitListId = useId();
+  const unitOptions = useTrainingUnits(true, retry);
   const [materialPlan, setMaterialPlan] = useState(null);
   const [loaded, setLoaded] = useState({});
   const scope = JSON.stringify([
@@ -173,7 +176,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           </button>
           <button
             className="btn primary"
-            onClick={() => view.tab === "plans" ? setEditingPlan({}) : onNewEvent(undefined, view.from || (view.year === Number(today.slice(0, 4)) ? today : from))}
+            onClick={() => view.tab === "plans" ? setEditingPlan({}) : onNewEvent(undefined, view.from || (view.year === Number(today.slice(0, 4)) ? today : from), view.tab === "journal" ? view.unit : "")}
           >
             <Icon name="plus" size={17} />
             {view.tab === "plans" ? "Додати тему" : "Запланувати заняття"}
@@ -197,57 +200,77 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
             </button>
           ))}
         </div>
-        <label className="training-year">
-          <span>Рік</span>
-          <input
-            className="input"
-            type="number"
-            min="2000"
-            max="2200"
-            key={view.year}
-            defaultValue={view.year}
-            required
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                e.currentTarget.blur();
-              }
-            }}
-            onBlur={(e) => {
-              const n = Number(e.target.value);
-              if (n >= 2000 && n <= 2200 && Number.isInteger(n)) {
-                if (n !== view.year) setView({ year: n, from: "", to: "", page: 1 });
-              } else e.target.value = String(view.year);
-            }}
-          />
-        </label>
       </div>
-      {view.tab !== "plans" && (
-        <div className="training-period">
-          <label className="field">
-            <span className="field-label">Початок періоду</span>
-            <DateField
-              key={`from-${view.year}`}
-              value={from}
-              onChange={(value) => {
-                setView({ from: value, page: 1 });
+      <section className="training-filters" aria-label="Фільтри підготовки">
+        <div className="training-filter-fields">
+          <label className="field training-filter-year">
+            <span className="field-label">Рік</span>
+            <input
+              className="input"
+              type="number"
+              min="2000"
+              max="2200"
+              key={view.year}
+              defaultValue={view.year}
+              required
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  e.currentTarget.blur();
+                }
+              }}
+              onBlur={(e) => {
+                const n = Number(e.target.value);
+                if (n >= 2000 && n <= 2200 && Number.isInteger(n)) {
+                  if (n !== view.year) setView({ year: n, from: "", to: "", page: 1 });
+                } else e.target.value = String(view.year);
               }}
             />
           </label>
-          <label className="field">
-            <span className="field-label">Кінець періоду</span>
-            <DateField
-              key={`to-${view.year}`}
-              value={to}
-              onChange={(value) => {
-                setView({ to: value, page: 1 });
-              }}
-            />
-          </label>
+          {view.tab !== "plans" && (
+            <>
+              <label className="field">
+                <span className="field-label">Початок періоду</span>
+                <DateField aria-label="Початок періоду"
+                  key={`from-${view.year}`}
+                  value={from}
+                  onChange={(value) => {
+                    setView({ from: value, page: 1 });
+                  }}
+                />
+              </label>
+              <label className="field">
+                <span className="field-label">Кінець періоду</span>
+                <DateField aria-label="Кінець періоду"
+                  key={`to-${view.year}`}
+                  value={to}
+                  onChange={(value) => {
+                    setView({ to: value, page: 1 });
+                  }}
+                />
+              </label>
+            </>
+          )}
+          {view.tab === "journal" && (
+            <label className="field training-filter-unit">
+              <span className="field-label">Підрозділ</span>
+              {unitOptions ? (
+                <select className="select" aria-label="Підрозділ" value={view.unit}
+                  onChange={(e) => setView({ unit: e.target.value, page: 1 })}>
+                  <option value="">Усі підрозділи</option>
+                  {view.unit && !unitOptions.includes(view.unit) && <option>{view.unit}</option>}
+                  {unitOptions.map((unit) => <option key={unit}>{unit}</option>)}
+                </select>
+              ) : (
+                <input className="input" type="search" placeholder="Назва підрозділу"
+                  maxLength={200} key={view.unit} defaultValue={view.unit}
+                  onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                  onBlur={(e) => setView({ unit: e.target.value.trim(), page: 1 })} />
+              )}
+            </label>
+          )}
         </div>
-      )}
-      {view.tab === "journal" && (
-        <div className="training-week">
+        {view.tab === "journal" && (
           <div className="catalog-actions" aria-label="Вибір тижня">
             <button
               className="btn ghost small"
@@ -276,23 +299,11 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
               Наступний тиждень
             </button>
           </div>
-          <label className="field">
-            Підрозділ
-            <input
-              type="search"
-              className="input"
-              placeholder="Точна назва підрозділу"
-              maxLength={200}
-              key={view.unit}
-              defaultValue={view.unit}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") e.currentTarget.blur();
-              }}
-              onBlur={(e) => setView({ unit: e.target.value.trim(), page: 1 })}
-            />
-          </label>
-        </div>
-      )}
+        )}
+        <datalist id={unitListId}>
+          {unitOptions?.map((unit) => <option key={unit} value={unit} />)}
+        </datalist>
+      </section>
       {error && (
         <p role="alert" className="ef-error">
           {error}{" "}
@@ -736,6 +747,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
         ))}
       {selected && selected !== openCalendarEventId && (
         <TrainingSessionForm
+          unitListId={unitListId}
           key={selected}
           eventId={selected}
           onClose={closeSession}
@@ -749,6 +761,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
       )}
       {editingPlan && (
         <TrainingPlanForm
+          unitListId={unitListId}
           year={view.year}
           initial={editingPlan.id ? editingPlan : undefined}
           onClose={() => setEditingPlan(null)}

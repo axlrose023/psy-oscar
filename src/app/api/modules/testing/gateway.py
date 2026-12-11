@@ -78,7 +78,7 @@ class TestResultGateway:
                 joinedload(TestResult.methodic),
             )
             .filter(*filters)
-            .order_by(TestResult.test_date.desc(), TestResult.created_at.desc())
+            .order_by(TestResult.test_date.desc(), TestResult.created_at.desc(), TestResult.id.desc())
             .offset(offset)
             .limit(limit)
         )
@@ -130,7 +130,7 @@ class InterviewProtocolGateway:
                 joinedload(InterviewProtocol.psychologist),
             )
             .filter(*filters)
-            .order_by(InterviewProtocol.interview_date.desc(), InterviewProtocol.created_at.desc())
+            .order_by(InterviewProtocol.interview_date.desc(), InterviewProtocol.created_at.desc(), InterviewProtocol.id.desc())
             .offset(offset)
             .limit(limit)
         )
@@ -228,7 +228,7 @@ class PpvCertificateGateway:
                 joinedload(PpvCertificate.previous_certificate),
             )
             .filter(*filters)
-            .order_by(PpvCertificate.certificate_date.desc(), PpvCertificate.created_at.desc())
+            .order_by(PpvCertificate.certificate_date.desc(), PpvCertificate.created_at.desc(), PpvCertificate.id.desc())
             .offset(offset)
             .limit(limit)
         )
@@ -302,7 +302,7 @@ class PpvProtocolGateway:
                 joinedload(PpvProtocol.certificate),
             )
             .filter(*filters)
-            .order_by(PpvProtocol.protocol_date.desc(), PpvProtocol.created_at.desc())
+            .order_by(PpvProtocol.protocol_date.desc(), PpvProtocol.created_at.desc(), PpvProtocol.id.desc())
             .offset(offset)
             .limit(limit)
         )

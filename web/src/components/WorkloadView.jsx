@@ -68,11 +68,11 @@ export default function WorkloadView({ psychologist, onClose }) {
           <div className="filterbar">
             <label className="field">
               <span className="field-label">Дата від</span>
-              <DateField value={dateFrom} onChange={(v) => setDateFrom(v)} />
+              <DateField aria-label="Дата від" value={dateFrom} onChange={(v) => setDateFrom(v)} />
             </label>
             <label className="field">
               <span className="field-label">Дата до</span>
-              <DateField value={dateTo} onChange={(v) => setDateTo(v)} />
+              <DateField aria-label="Дата до" value={dateTo} onChange={(v) => setDateTo(v)} />
             </label>
             <label className="field">
               <span className="field-label">Сортування</span>

@@ -155,12 +155,10 @@ export function PlanFields({ plan, disabled, change, results }) {
         </label>
         <label>
           Дата рішення
-          <input
-            className="input"
-            type="date"
+          <DateField aria-label="Дата рішення"
             required
             value={plan.consent_date}
-            onChange={(e) => setP("consent_date", e.target.value)}
+            onChange={(iso) => setP("consent_date", iso)}
           />
         </label>
       </div>
@@ -204,13 +202,11 @@ export function PlanFields({ plan, disabled, change, results }) {
               {plan.supervision && (
                 <label>
                   Дата супервізії
-                  <input
-                    className="input"
-                    type="date"
+                  <DateField aria-label="Дата супервізії"
                     required
                     value={plan.supervision_on || ""}
                     max={todayLocal()}
-                    onChange={(e) => setP("supervision_on", e.target.value)}
+                    onChange={(iso) => setP("supervision_on", iso)}
                   />
                 </label>
               )}
@@ -597,7 +593,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
               <div className="care-fields">
                 <label className="field">
                   <span>Дата направлення</span>
-                  <DateField
+                  <DateField aria-label="Дата направлення"
                     value={notes.outgoing_referral.issued_on}
                     onChange={(value) =>
                       set("outgoing_referral", {

@@ -1,3 +1,4 @@
+import { editionLabel } from "../lib/test-labels.js";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { METHODIC_CATEGORIES } from "../data.js";
@@ -390,7 +391,7 @@ export default function MethodicLibrary({
                       >
                         {m.versions.map((item) => (
                           <option key={item.id} value={item.id}>
-                            {versionLabel[item.status]} · {item.version} ·{" "}
+                            {versionLabel[item.status]} · {editionLabel(item.version)} ·{" "}
                             {item.total} запитань
                           </option>
                         ))}

@@ -3637,6 +3637,16 @@ body[data-theme="pryzma"] .table th {
   margin: 0;
   padding: 0;
 }
+.picker-pagination {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  position: sticky;
+  bottom: 0;
+  background: var(--surface, white);
+}
+.picker-pagination span { margin-inline-end: auto; }
 .picker-count {
   padding: 10px 12px;
   border-top: 1px solid var(--line-soft);
@@ -3814,3 +3824,43 @@ body[data-theme="pryzma"] .test-nav-range select:not([multiple]) {
     display: none !important;
   }
 }
+.record-pager {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+  margin-block: .35rem;
+}
+.event-linked-records {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: .375rem;
+}
+.event-linked-records:not(:empty) + .event-linked-records:not(:empty) {
+  margin-block-start: .375rem;
+}
+.linked-record-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  max-inline-size: 480px;
+}
+.linked-record-field > .field-label,
+.linked-record-details > :is(.hint, .record-pager) {
+  margin: 0;
+}
+.linked-record-details {
+  display: grid;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+.linked-record-details:empty {
+  display: none;
+}
+.record-date-filter { max-width: 16rem; }
+.record-date-filter > summary { cursor: pointer; color: var(--text-dim); font-size: .85rem; }
+.record-date-filter[open] > summary { margin-block-end: .4rem; }
+.k-col-head .task-column-link { cursor: pointer; min-height: 26px; white-space: nowrap; }
+.k-col-head .task-column-link:hover { text-decoration: underline; }

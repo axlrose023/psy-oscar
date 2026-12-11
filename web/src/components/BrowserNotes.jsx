@@ -1,138 +1,277 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { workspace } from "../api/index.js";
+import "./workspace-organizer.css";
 
-const LEGACY_KEY = "psy_notes";
-const CLAIM_KEY = "psy_notes:legacy_claimed_by";
+function previousNote(author) {
+  let personal = localStorage.getItem(`psy_notes:${author}`);
+  if (
+    personal === null &&
+    localStorage.getItem("psy_notes:legacy_claimed_by") === String(author)
+  )
+    personal = localStorage.getItem("psy_notes");
+  return personal &&
+    localStorage.getItem(`psy_organizer_imported:${author}`) !== personal
+    ? personal
+    : "";
+}
+
+function acknowledgeImport(author, previous) {
+  // An old browser tab may write the source at any time. Only write a separate receipt.
+  localStorage.setItem(`psy_organizer_imported:${author}`, previous);
+}
+
+function readDraft(key) {
+  try {
+    const draft = JSON.parse(sessionStorage.getItem(key));
+    if (typeof draft?.text === "string" && Number.isInteger(draft.version))
+      return draft;
+  } catch {
+    // The server copy can still be opened when session storage is unavailable.
+  }
+  return null;
+}
+
+function appendNote(text, previous) {
+  if (!text || text === previous) return previous;
+  if (text.endsWith("\n\n" + previous)) return text;
+  return text + "\n\n" + previous;
+}
 
 export default function BrowserNotes({ userId }) {
+  // Account changes must discard all mounted state, including in-flight reads.
+  return userId ? <PersonalNotes key={userId} author={userId} /> : null;
+}
+
+function PersonalNotes({ author }) {
   const id = useId();
-  const storageKey = `psy_notes:${userId}`;
-  const [initial] = useState(() => {
-    try {
-      return {
-        value: localStorage.getItem(storageKey) || "",
-        legacy:
-          !!localStorage.getItem(LEGACY_KEY) &&
-          !localStorage.getItem(CLAIM_KEY),
-        error: "",
-      };
-    } catch {
-      return {
-        value: "",
-        legacy: false,
-        error: "Сховище браузера недоступне. Нотатки не завантажено.",
-      };
-    }
-  });
-  const [value, setValue] = useState(initial.value);
-  const [legacy, setLegacy] = useState(initial.legacy);
-  const [error, setError] = useState(initial.error);
-  const [savedAt, setSavedAt] = useState(null);
-  const [loaded, setLoaded] = useState(!initial.error);
+  const draftKey = `psy_organizer_draft:${author}`;
+  const [remote, setRemote] = useState(null);
+  const [draft, setDraft] = useState(() => readDraft(draftKey));
+  const [previous, setPrevious] = useState("");
+  const [error, setError] = useState("");
+  const [warning, setWarning] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
-  function reload() {
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      let note = await workspace.note(author);
+      if (!active) return;
+      let old = "";
+      try {
+        old = previousNote(author);
+        if (
+          !localStorage.getItem("psy_notes:legacy_claimed_by") &&
+          localStorage.getItem("psy_notes")
+        )
+          setWarning(
+            "Нотатки старої версії без позначеного автора залишилися у цьому браузері.",
+          );
+      } catch {
+        setWarning("Не вдалося прочитати попередні нотатки з цього браузера.");
+      }
+      if (old && note.version === 0) {
+        try {
+          note = await workspace.saveNote(author, { version: 0, text: old });
+        } catch (err) {
+          if (!active) return;
+          if (err.status === 409) note = await workspace.note(author);
+          else
+            setError(
+              "Не вдалося перенести нотатки. Початковий текст збережено в браузері.",
+            );
+        }
+      }
+      if (!active) return;
+      if (old && note.text === old) {
+        try {
+          acknowledgeImport(author, old);
+          old = previousNote(author);
+        } catch {
+          setWarning(
+            "Нотатки збережено на сервері. Копія залишилась у браузері.",
+          );
+        }
+      }
+      setPrevious(old);
+      setRemote(note);
+    }
+    load().catch(() => {
+      if (active) setError("Не вдалося завантажити особисті нотатки.");
+    });
+    return () => {
+      active = false;
+    };
+  }, [author, attempt]);
+
+  const text = draft?.text ?? remote?.text ?? "";
+  const dirty = remote && text !== remote.text;
+  const conflict = dirty && draft.version !== remote.version;
+
+  function edit(next) {
+    setDraft(next);
     try {
-      setValue(localStorage.getItem(storageKey) || "");
-      setLegacy(
-        !!localStorage.getItem(LEGACY_KEY) && !localStorage.getItem(CLAIM_KEY),
-      );
-      setLoaded(true);
-      setError("");
+      if (next) sessionStorage.setItem(draftKey, JSON.stringify(next));
+      else sessionStorage.removeItem(draftKey);
     } catch {
-      setError("Сховище браузера недоступне. Нотатки не завантажено.");
+      setWarning(
+        "Браузер не зберіг чернетку. Збережіть нотатки перед виходом.",
+      );
     }
   }
 
-  function persist(next) {
+  async function save(importing) {
+    const next = importing ? appendNote(text, previous) : text;
+    setBusy(true);
+    setError("");
     try {
-      localStorage.setItem(storageKey, next);
-      setSavedAt(new Date());
-      setError("");
-      return true;
-    } catch {
-      setError(
-        "Не вдалося зберегти нотатки в браузері. Текст залишається на екрані. Скопіюйте його або повторіть збереження.",
-      );
-      return false;
-    }
-  }
-
-  function restore() {
-    try {
-      const owner = localStorage.getItem(CLAIM_KEY);
-      if (owner && owner !== String(userId)) {
-        setLegacy(false);
+      const saved = await workspace.saveNote(author, {
+        version: remote.version,
+        text: next,
+      });
+      setRemote(saved);
+      setDraft(null);
+      try {
+        const stored = readDraft(draftKey);
+        if (stored?.version === draft?.version && stored?.text === draft?.text)
+          sessionStorage.removeItem(draftKey);
+      } catch {
+        setWarning("Нотатки збережено. Браузер залишив копію чернетки.");
+      }
+      if (importing) {
+        try {
+          acknowledgeImport(author, previous);
+          setPrevious(previousNote(author));
+        } catch {
+          setWarning(
+            "Нотатки збережено на сервері. Копія залишилась у браузері.",
+          );
+        }
+      }
+    } catch (err) {
+      if (err.status === 409) {
+        try {
+          setRemote(await workspace.note(author));
+          setError(
+            importing
+              ? "Збережений текст змінився. Перегляньте його перед перенесенням."
+              : "Нотатки змінилися в іншому вікні. Звірте обидва тексти.",
+          );
+        } catch {
+          setError("Не вдалося прочитати нову версію. Повторіть збереження.");
+        }
+      } else {
         setError(
-          "Попередні нотатки вже перенесені до іншого облікового запису в цьому браузері.",
+          err.status === 422
+            ? "Перевірте текст нотаток. Максимум 5 000 000 символів, без нульового символу."
+            : "Не вдалося зберегти нотатки. Текст залишився у вікні.",
         );
-        return;
       }
-      const previous = localStorage.getItem(LEGACY_KEY);
-      if (!previous) {
-        setLegacy(false);
-        return;
-      }
-      const merged = value.endsWith(previous)
-        ? value
-        : value
-          ? `${value}\n\n${previous}`
-          : previous;
-      setValue(merged);
-      if (!persist(merged)) return;
-      localStorage.setItem(CLAIM_KEY, String(userId));
-      setLegacy(false);
-    } catch {
-      setError(
-        "Не вдалося завершити перенесення. Початкові нотатки збережені у браузері; спробуйте ще раз.",
-      );
+    } finally {
+      setBusy(false);
     }
   }
 
   return (
-    <div className="notes-card">
-      <div className="notes-head">
-        <label htmlFor={id}>Нотатки в цьому браузері</label>
-        <span className="notes-saved" role="status">
-          {error
-            ? "Не збережено"
-            : savedAt
-              ? `збережено о ${savedAt.toLocaleTimeString("uk-UA", { hour: "2-digit", minute: "2-digit" })}`
-              : "збереження під час введення"}
-        </span>
-      </div>
-      {legacy && (
-        <div className="notes-legacy">
-          <p>
-            Знайдено нотатки попередньої версії без зазначеного власника.
-            Відновіть їх тут, якщо вони ваші. Наявний текст буде доповнено.
-          </p>
-          <button type="button" className="btn ghost small" onClick={restore}>
-            Відновити попередні нотатки
-          </button>
-        </div>
+    <section className="care-card organizer-notes">
+      <h2>
+        <label htmlFor={id}>Особисті нотатки</label>
+      </h2>
+      {remote ? (
+        <>
+          {conflict && (
+            <div className="organizer-conflict">
+              <strong>Збережений текст з іншого вікна</strong>
+              <p>{remote.text || "Порожня нотатка"}</p>
+              <button
+                type="button"
+                className="text-btn"
+                disabled={busy}
+                onClick={() => {
+                  edit(null);
+                  setError("");
+                }}
+              >
+                Використати збережений текст
+              </button>
+            </div>
+          )}
+          <textarea
+            id={id}
+            rows={3}
+            className="input"
+            value={text}
+            disabled={busy}
+            onChange={(e) =>
+              edit({
+                version: dirty ? draft.version : remote.version,
+                text: e.target.value,
+              })
+            }
+            placeholder="Ідеї та нагадування для себе"
+          />
+          {dirty ? (
+            <button
+              type="button"
+              className="btn small"
+              disabled={busy}
+              onClick={() => save(false)}
+            >
+              {busy
+                ? "Збереження…"
+                : conflict
+                  ? "Зберегти мій текст після звірки"
+                  : "Зберегти нотатки"}
+            </button>
+          ) : (
+            <small className="hint" role="status">
+              {remote.version
+                ? "Збережено у вашому обліковому записі"
+                : "Доступні лише вам"}
+            </small>
+          )}
+          {previous && (
+            <div className="organizer-import">
+              <p>
+                У цьому браузері є попередні нотатки вашого облікового запису.
+              </p>
+              <button
+                type="button"
+                className="btn small"
+                disabled={busy || dirty}
+                onClick={() => save(true)}
+              >
+                Додати до збережених нотаток
+              </button>
+            </div>
+          )}
+        </>
+      ) : (
+        !error && <p role="status">Завантаження…</p>
       )}
       {error && (
-        <div className="notes-storage-error" role="alert">
+        <p className="ef-error" role="alert">
           {error}{" "}
-          <button
-            type="button"
-            className="text-btn"
-            onClick={() => (loaded ? persist(value) : reload())}
-          >
-            {loaded ? "Повторити збереження" : "Повторити завантаження"}
-          </button>
-        </div>
+          {!remote && (
+            <button
+              type="button"
+              className="text-btn"
+              onClick={() => {
+                setError("");
+                setAttempt((v) => v + 1);
+              }}
+            >
+              Повторити завантаження
+            </button>
+          )}
+        </p>
       )}
-      <textarea
-        id={id}
-        disabled={!loaded}
-        value={value}
-        onChange={(e) => {
-          setValue(e.target.value);
-          persist(e.target.value);
-        }}
-        placeholder="Швидкі нотатки, ідеї, нагадування…"
-        style={{ minHeight: 120, resize: "vertical" }}
-      />
-    </div>
+      {warning && (
+        <p className="hint" role="status">
+          {warning}
+        </p>
+      )}
+    </section>
   );
 }

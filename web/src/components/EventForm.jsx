@@ -1,3 +1,7 @@
+import KyivDeadlineField from "./KyivDeadlineField.jsx";
+import useTrainingUnits from "../hooks/useTrainingUnits.js";
+import useRecordPage from "../hooks/useRecordPage.js";
+import RecordPager from "./RecordPager.jsx";
 import AdditionalWorkFields from "./AdditionalWorkFields.jsx";
 import { additionalChanges, additionalDetails, additionalError, additionalLabel, hasSpecialistRecipient } from "../lib/additional-work.js";
 import RespondentPicker from "./RespondentPicker.jsx";
@@ -9,7 +13,7 @@ import { adaptation } from "../api/index.js";
 import PlanningDateNotice from "./PlanningDateNotice.jsx";
 import { kyivCalendarDay, formatPlanningDate } from "../lib/planning-calendar.js";
 import { kyivDateTime, kyivDeadline } from "../lib/dates.js";
-import { Fragment, useCallback, useState, useEffect, useRef } from "react";
+import { Fragment, useCallback, useState, useEffect, useId, useRef } from "react";
 import {
   events as eventsApi,
   testing as testingApi,
@@ -126,6 +130,8 @@ export default function EventForm({
   const [startTime, setStartTime] = useState(initialStartTime || "");
   const [endTime, setEndTime] = useState("");
   const [activity, setActivity] = useState(initialActivityType || "aid");
+  const unitListId = useId();
+  const trainingUnits = useTrainingUnits(activity === "ppsp");
   const [content, setContent] = useState(initialPlan?.topic || "");
   const [targetUnit, setTargetUnit] = useState(
     initialPlan?.unit || initialPerson?.unit || initialUnit || "",
@@ -154,9 +160,18 @@ export default function EventForm({
   const delegated =
     !isAdmin && psychologistIds.some((id) => id !== currentUser?.id);
   const resultHeading = useRef(null);
+  const eventDateInput = useRef(null);
+  const deadlineDateInput = useRef(null);
+  const moveDateInput = useRef(null);
   const errorRef = useRef(null);
   const saveCommand = useRef(null);
-  const [linked, setLinked] = useState(null); // що внесено за цим заходом
+  const linkedScope = eventId && eventData?.id === eventId && !eventData.calendar_only
+    ? { event_id: eventId } : null;
+  const results = useRecordPage(testingApi.listResults, linkedScope, 12, eventData);
+  const interviews = useRecordPage(testingApi.listInterviews, linkedScope, 12, eventData);
+  const certificates = useRecordPage(testingApi.listCertificates, linkedScope, 12, eventData);
+  const hasLinked = [results, interviews, certificates].some((records) => records.total || records.error);
+
 
   useEffect(() => {
     if (error && errorRef.current) {
@@ -178,37 +193,12 @@ export default function EventForm({
       live = false;
     };
   }, [canSchedule, currentUser?.id]);
-  // Що вже внесено за цим заходом — щоб зв'язок «захід → результати» був видимий
   useEffect(() => {
-    if (!eventId || !eventData || eventData.calendar_only) return;
-    const timer = window.setTimeout(() => {
-      Promise.all([
-        testingApi
-          .listResults({ event_id: eventId, page_size: 50 })
-          .catch(() => ({ items: [] })),
-        testingApi
-          .listInterviews({ event_id: eventId, page_size: 50 })
-          .catch(() => ({ items: [] })),
-        testingApi
-          .listCertificates({ event_id: eventId, page_size: 50 })
-          .catch(() => ({ items: [] })),
-      ]).then(([r, i, c]) =>
-        setLinked({
-          results: r.items || [],
-          interviews: i.items || [],
-          certificates: c.items || [],
-        }),
-      );
-    }, 0);
-    return () => window.clearTimeout(timer);
-  }, [eventId, eventData]);
-
-  useEffect(() => {
-    if (focusResults && linked?.results.length) {
+    if (focusResults && results.total) {
       resultHeading.current?.focus({ preventScroll: true });
       resultHeading.current?.scrollIntoView({ block: "center" });
     }
-  }, [focusResults, linked]);
+  }, [focusResults, results.total]);
 
   // Раніше введені ПІБ кадровиків — підказки, щоб не набирати щоразу
   useEffect(() => {
@@ -484,6 +474,7 @@ export default function EventForm({
     }
   }
   async function save(publishStatus) {
+    if (eventDateInput.current?.reportValidity() === false || deadlineDateInput.current?.reportValidity() === false) return;
     const workError = isAdditional && !calendarEntryOnly && additionalError(workDetails);
     if (workError) { setError(workError); return; }
     if (!validRecoveryDuration()) return;
@@ -643,6 +634,7 @@ export default function EventForm({
     : workDetails;
   const completionError = isAdditional ? additionalError(completionWork, actualInput) : "";
   async function runAction() {
+    if (moveDateInput.current?.reportValidity() === false) return;
     if (!eventId || !actionDialog) return;
     setSaving(true);
     setError(null);
@@ -967,7 +959,7 @@ export default function EventForm({
                         </span>
                       )}
                     </label>
-                    <DateField id="plan-event-date"
+                    <DateField inputRef={eventDateInput} id="plan-event-date"
                       value={date}
                       onChange={(v) => setDate(v)}
                       disabled={isReadOnly}
@@ -1124,10 +1116,16 @@ export default function EventForm({
                     <span className="field-label">Підрозділ / місце</span>
                     <input
                       className="input"
+                      list={activity === "ppsp" ? unitListId : undefined}
                       value={targetUnit}
                       onChange={(e) => setTargetUnit(e.target.value)}
                       disabled={isReadOnly || recoveryTargetLocked}
                     />
+                    {activity === "ppsp" && (
+                      <datalist id={unitListId}>
+                        {trainingUnits?.map((unit) => <option key={unit} value={unit} />)}
+                      </datalist>
+                    )}
                   </label>
                   <div className="field">
                     {people.length > 0 && (
@@ -1331,25 +1329,11 @@ export default function EventForm({
                     onCancelEdit={() => leaveProfile(stopCorrection)} onCorrect={correctRecovery} />
               )}
               {/* ── Що внесено за цим заходом ── */}
-              {!isNew &&
-                linked &&
-                linked.results.length +
-                  linked.interviews.length +
-                  linked.certificates.length >
-                  0 && (
+              {!isNew && hasLinked && (
                   <div className="ef-block">
                     <div ref={resultHeading} tabIndex={-1} className="ef-block-label">Внесено за цим заходом</div>
-                    <ul
-                      style={{
-                        listStyle: "none",
-                        margin: 0,
-                        padding: 0,
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: 6,
-                      }}
-                    >
-                      {linked.results.map((r) => (
+                    <ul className="event-linked-records">
+                      {results.items.map((r) => (
                         <li
                           key={r.id}
                           style={{ fontSize: 13, display: "flex", gap: 8 }}
@@ -1396,7 +1380,10 @@ export default function EventForm({
                           </span>
                         </li>
                       ))}
-                      {linked.interviews.map((iv) => (
+                      </ul>
+                    <RecordPager records={results} label="Тестування" />
+                    <ul className="event-linked-records">
+                      {interviews.items.map((iv) => (
                         <li
                           key={iv.id}
                           style={{ fontSize: 13, display: "flex", gap: 8 }}
@@ -1418,7 +1405,10 @@ export default function EventForm({
                           </span>
                         </li>
                       ))}
-                      {linked.certificates.map((c) => (
+                      </ul>
+                    <RecordPager records={interviews} label="Бесіди" />
+                    <ul className="event-linked-records">
+                      {certificates.items.map((c) => (
                         <li
                           key={c.id}
                           style={{ fontSize: 13, display: "flex", gap: 8 }}
@@ -1437,6 +1427,7 @@ export default function EventForm({
                         </li>
                       ))}
                     </ul>
+                    <RecordPager records={certificates} label="Довідки ППВ" />
                     <div className="hint">
                       Ці записи прив'язані до заходу в модулі «Тестування» — так
                       видно, що саме дав захід.
@@ -1493,18 +1484,7 @@ export default function EventForm({
                           disabled={isReadOnly}
                         />
                       </label>
-                      <label className="field">
-                        <span className="field-label">
-                          Строк виконання (Київ) <span className="req">*</span>
-                        </span>
-                        <input
-                          className="input"
-                          type="datetime-local"
-                          value={deadline}
-                          onChange={(e) => setDeadline(e.target.value)}
-                          disabled={isReadOnly}
-                        />
-                      </label>
+                      <KyivDeadlineField inputRef={deadlineDateInput} value={deadline} onChange={setDeadline} disabled={isReadOnly} required />
                     </div>
                   </div>
                 )}
@@ -1847,7 +1827,7 @@ export default function EventForm({
           <div className="field">
             <label className="field-label" htmlFor="plan-move-date">Нова дата (необов'язково)</label>
             <DateField
-              id="plan-move-date" value={actionForm.newDate || ""}
+              inputRef={moveDateInput} id="plan-move-date" value={actionForm.newDate || ""}
               onChange={(v) => setActionField("newDate", v)}
             />
           </div>

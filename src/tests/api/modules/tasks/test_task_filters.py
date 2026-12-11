@@ -110,6 +110,20 @@ class TestTaskFilters:
             "can_review"
         ]
 
+        promoted = (
+            await client.get(
+                "/tasks/worklist", headers=worker, params={"group": "mine"}
+            )
+        ).json()
+        assert child["id"] in {row["id"] for row in promoted["items"]}
+        assert parent["id"] not in {row["id"] for row in promoted["items"]}
+        hidden = (
+            await client.get(
+                "/tasks/worklist", headers=worker, params={"search": parent["title"]}
+            )
+        ).json()
+        assert hidden["groups"]["all"] == 0
+
         assigned = await client.post(
             "/tasks/" + parent["id"] + "/assign",
             headers=head,
@@ -119,6 +133,18 @@ class TestTaskFilters:
         family = (await client.get("/workspace/day?view=tasks", headers=worker)).json()
         rows = {item["id"] for item in family["items"]}
         assert parent["id"] in rows and child["id"] not in rows
+
+        grouped = (
+            await client.get("/tasks/worklist?view=board", headers=worker)
+        ).json()
+        ids = {row["id"] for row in grouped["items"]}
+        assert parent["id"] in ids and child["id"] not in ids
+        matching = (
+            await client.get(
+                "/tasks/worklist", headers=worker, params={"search": child["title"]}
+            )
+        ).json()
+        assert matching["total"] == 1 and matching["items"][0]["id"] == child["id"]
 
     async def test_clear_optional_fields_and_preserve_omitted_values(
         self, client, authenticated_psychologist

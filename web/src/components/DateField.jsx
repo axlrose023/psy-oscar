@@ -1,25 +1,9 @@
-import { useState, useEffect, useRef } from "react";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useUiFeatures } from "../lib/ui-features.js";
-const ReadyDateField = lazy(() => import("./ReadyDateField.jsx"));
+import { dateError, formatDate, parseDateInput } from "../lib/date-input.js";
+import { calendarDate } from "../lib/dates.js";
 
-export default function DateField(props) {
-  const { features } = useUiFeatures();
-  return features.components ? (
-    <Suspense
-      fallback={
-        <div className="ready-date-loading" role="status">
-          Завантаження календаря…
-        </div>
-      }
-    >
-      <ReadyDateField {...props} />
-    </Suspense>
-  ) : (
-    <LegacyDateField {...props} />
-  );
-}
-
+const ReadyCalendar = lazy(() => import("./ReadyDateField.jsx"));
 const WEEKDAYS = ["пн", "вт", "ср", "чт", "пт", "сб", "нд"];
 const MONTHS = [
   "січень",
@@ -36,35 +20,6 @@ const MONTHS = [
   "грудень",
 ];
 
-function toIso(d) {
-  const copy = new Date(d.getTime() - d.getTimezoneOffset() * 60000);
-  return copy.toISOString().slice(0, 10);
-}
-function fromIso(iso) {
-  if (!iso) return null;
-  const d = new Date(iso + "T00:00:00");
-  return Number.isNaN(d.getTime()) ? null : d;
-}
-/** 05.07.2026 — формат, у якому дати пишуть в Інструкції */
-function display(iso) {
-  const d = fromIso(iso);
-  return d
-    ? `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`
-    : "";
-}
-/** приймає 5.7.2026, 05072026, 05.07.26 — психолог набирає як звик */
-function parseTyped(text) {
-  const digits = text.replace(/\D/g, "");
-  if (digits.length !== 6 && digits.length !== 8) return null;
-  const day = +digits.slice(0, 2);
-  const month = +digits.slice(2, 4);
-  let year = +digits.slice(4);
-  if (digits.length === 6) year += 2000;
-  const d = new Date(year, month - 1, day);
-  if (d.getDate() !== day || d.getMonth() !== month - 1) return null;
-  return toIso(d);
-}
-
 function monthGrid(view) {
   const first = new Date(view.getFullYear(), view.getMonth(), 1);
   const offset = (first.getDay() + 6) % 7; // тиждень починається з понеділка
@@ -77,186 +32,212 @@ function monthGrid(view) {
   });
 }
 
-/**
- * Поле дати з власним календарем.
- *
- * Нативний <input type="date"> у кожному браузері свій: різна іконка, різний
- * порядок частин, у Safari взагалі інша поведінка. Тут — однаковий вигляд,
- * український календар з понеділка, кнопки «Сьогодні» і «Очистити»,
- * і ввід із клавіатури у звичному форматі 05.07.2026.
- */
-function LegacyDateField({
-  id,
-  value,
-  onChange,
-  disabled,
-  min,
-  max,
-  placeholder = "дд.мм.рррр",
-}) {
-  const [open, setOpen] = useState(false);
-  const [typed, setTyped] = useState(null); // null → показуємо значення, рядок → користувач набирає
-  const [view, setView] = useState(fromIso(value) || new Date());
-  const wrapRef = useRef(null);
-
-  const text = typed ?? display(value);
-
-  useEffect(() => {
-    function onClickOutside(e) {
-      if (wrapRef.current && !wrapRef.current.contains(e.target)) {
-        setOpen(false);
-        setTyped(null);
-      }
-    }
-    document.addEventListener("mousedown", onClickOutside);
-    return () => document.removeEventListener("mousedown", onClickOutside);
-  }, [value]);
-
-  function commitTyped() {
-    if (typed === null) return;
-    if (!typed.trim()) {
-      onChange("");
-      setTyped(null);
-      return;
-    }
-    const iso = parseTyped(typed);
-    if (iso) {
-      onChange(iso);
-      setView(fromIso(iso));
-    }
-    setTyped(null); // не розібрали — показуємо збережене значення
-  }
-
-  function choose(d) {
-    onChange(toIso(d));
-    setTyped(null);
-    setOpen(false);
-  }
-
-  const todayIso = toIso(new Date());
+function LegacyCalendar({ value, min, max, todayIso, initialDate, onSelect }) {
+  const [view, setView] = useState(() => new Date(initialDate + "T12:00:00"));
   const days = monthGrid(view);
-
   return (
-    <div
-      className="datefield"
-      ref={wrapRef}
+    <>
+      <div className="dfp-head">
+        <button
+          type="button"
+          className="dfp-nav"
+          aria-label="Попередній місяць"
+          onClick={() =>
+            setView(new Date(view.getFullYear(), view.getMonth() - 1, 1))
+          }
+        >
+          ‹
+        </button>
+        <span className="dfp-title">
+          {MONTHS[view.getMonth()]} {view.getFullYear()}
+        </span>
+        <button
+          type="button"
+          className="dfp-nav"
+          aria-label="Наступний місяць"
+          onClick={() =>
+            setView(new Date(view.getFullYear(), view.getMonth() + 1, 1))
+          }
+        >
+          ›
+        </button>
+      </div>
+
+      <div className="dfp-week">
+        {WEEKDAYS.map((w) => (
+          <span key={w}>{w}</span>
+        ))}
+      </div>
+
+      <div className="dfp-grid">
+        {days.map((d) => {
+          const iso = calendarDate(d);
+          const outside = d.getMonth() !== view.getMonth();
+          const weekend = d.getDay() === 0 || d.getDay() === 6;
+          const blocked = (min && iso < min) || (max && iso > max);
+          return (
+            <button
+              key={iso}
+              type="button"
+              disabled={blocked}
+              className={
+                "dfp-day" +
+                (outside ? " outside" : "") +
+                (weekend ? " weekend" : "") +
+                (iso === todayIso ? " today" : "") +
+                (value && iso === value ? " on" : "")
+              }
+              aria-label={formatDate(iso)}
+              aria-pressed={iso === value}
+              onClick={() => onSelect(iso)}
+            >
+              {d.getDate()}
+            </button>
+          );
+        })}
+      </div>
+    </>
+  );
+}
+
+export default function DateField({
+  value, defaultValue = "", onChange, name, min, max, required, disabled, readOnly, inputRef,
+  placeholder = "дд.мм.рррр", ...inputProps
+}) {
+  const { features } = useUiFeatures();
+  const [stored, setStored] = useState(defaultValue);
+  const iso = (value === undefined ? stored : value) || "";
+  const [draft, setDraft] = useState(null);
+  const [showError, setShowError] = useState(false);
+  const [open, setOpen] = useState(false);
+  const wrap = useRef(null), localInput = useRef(null), pop = useRef(null);
+  const input = inputRef || localInput;
+  const errorId = useId(), calendarId = useId();
+  const editing = draft?.base === iso;
+  const text = editing ? draft.text : formatDate(iso);
+  const parsed = text ? parseDateInput(text) : "";
+  const error = dateError(text, parsed, min, max, required);
+  const today = calendarDate();
+  const enabled = !readOnly && !disabled;
+  const initialDate = iso || (min && min > today ? min : max && max < today ? max : today);
+
+  useLayoutEffect(() => {
+    input.current.setCustomValidity(error);
+  }, [error, input]);
+  useEffect(() => {
+    const form = input.current.form;
+    function reset() {
+      setStored(defaultValue);
+      setDraft(null);
+      setShowError(false);
+      setOpen(false);
+    }
+    form?.addEventListener("reset", reset);
+    return () => form?.removeEventListener("reset", reset);
+  }, [defaultValue, input]);
+
+  useLayoutEffect(() => {
+    if (!open || !enabled) return;
+    const owner = wrap.current, dropdown = pop.current;
+    function place() {
+      const field = input.current.getBoundingClientRect();
+      const bounds = dropdown.getBoundingClientRect();
+      const start = Math.min(field.left, window.innerWidth - bounds.width - 8);
+      dropdown.style.left = Math.max(8, start) - owner.getBoundingClientRect().left + "px";
+      const aboveSpace = field.top - 8;
+      const belowSpace = window.innerHeight - field.bottom - 8;
+      const above = dropdown.scrollHeight > belowSpace && aboveSpace > belowSpace;
+      dropdown.style.maxHeight = Math.max(0, above ? aboveSpace : belowSpace) + "px";
+      dropdown.style.top = above ? "auto" : "calc(100% + 4px)";
+      dropdown.style.bottom = above ? "calc(100% + 4px)" : "auto";
+    }
+    function outside(e) {
+      if (!owner.contains(e.target)) setOpen(false);
+    }
+    place();
+    const observer = window.ResizeObserver && new ResizeObserver(place);
+    observer?.observe(dropdown);
+    window.addEventListener("resize", place);
+    document.addEventListener("scroll", place, true);
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener("resize", place);
+      document.removeEventListener("scroll", place, true);
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [open, enabled, input]);
+
+  function commit(next) {
+    setDraft(null);
+    setShowError(false);
+    if (value === undefined) setStored(next);
+    if (next !== iso) onChange?.(next);
+  }
+  function finishTyping() {
+    if (!editing) return;
+    if (error && text) setShowError(true);
+    else commit(parsed || "");
+  }
+  function choose(next) {
+    commit(next);
+    setOpen(false);
+    input.current.focus();
+  }
+  const Calendar = features.components ? ReadyCalendar : LegacyCalendar;
+  return (
+    <div className={"datefield" + (features.components ? " ready-date-field" : "")}
+      ref={wrap} data-calendar-open={open && enabled}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
       onKeyDown={(e) => {
         if (e.key === "Escape" && open) {
           e.preventDefault();
           e.stopPropagation();
-          setTyped(null);
           setOpen(false);
-          wrapRef.current?.querySelector("input")?.focus();
+          input.current.focus();
         }
-      }}
-    >
-      <input
-        id={id}
-        className="input datefield-input"
-        value={text}
-        placeholder={placeholder}
-        disabled={disabled}
-        onChange={(e) => setTyped(e.target.value)}
-        onClick={() => !disabled && setOpen(true)}
-        onBlur={commitTyped}
+      }}>
+      <input {...inputProps} className="input datefield-input" ref={input}
+        value={text} placeholder={placeholder} autoComplete="off" inputMode="numeric"
+        disabled={disabled} readOnly={readOnly} required={required}
+        aria-invalid={(showError && !!error) || inputProps["aria-invalid"]}
+        aria-describedby={[inputProps["aria-describedby"], showError && error && errorId].filter(Boolean).join(" ") || undefined}
+        onInvalid={() => setShowError(true)}
+        onClick={() => enabled && setOpen(true)}
+        onBlur={finishTyping}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.key === "Enter" && (editing || open)) {
             e.preventDefault();
-            commitTyped();
-            setOpen(false);
-          }
-          if (e.key === "Escape") {
-            setTyped(null);
+            finishTyping();
             setOpen(false);
           }
         }}
-        autoComplete="off"
-        inputMode="numeric"
+        onChange={(e) => {
+          const next = e.target.value;
+          const day = parseDateInput(next);
+          if (!next || (day && next.replace(/\D/g, "").length === 8 && !dateError(next, day, min, max))) {
+            commit(day || "");
+          } else {
+            setDraft({ text: next, base: iso });
+          }
+        }}
       />
-      <button
-        type="button"
-        className="datefield-btn"
-        onClick={() => !disabled && setOpen((v) => !v)}
-        disabled={disabled}
-        aria-label="Відкрити календар"
-      />
-
-      {open && !disabled && (
-        <div className="datefield-pop">
-          <div className="dfp-head">
-            <button
-              type="button"
-              className="dfp-nav"
-              onClick={() =>
-                setView(new Date(view.getFullYear(), view.getMonth() - 1, 1))
-              }
-            >
-              ‹
-            </button>
-            <span className="dfp-title">
-              {MONTHS[view.getMonth()]} {view.getFullYear()}
-            </span>
-            <button
-              type="button"
-              className="dfp-nav"
-              onClick={() =>
-                setView(new Date(view.getFullYear(), view.getMonth() + 1, 1))
-              }
-            >
-              ›
-            </button>
-          </div>
-
-          <div className="dfp-week">
-            {WEEKDAYS.map((w) => (
-              <span key={w}>{w}</span>
-            ))}
-          </div>
-
-          <div className="dfp-grid">
-            {days.map((d) => {
-              const iso = toIso(d);
-              const outside = d.getMonth() !== view.getMonth();
-              const weekend = d.getDay() === 0 || d.getDay() === 6;
-              const blocked = (min && iso < min) || (max && iso > max);
-              return (
-                <button
-                  key={iso}
-                  type="button"
-                  disabled={blocked}
-                  className={
-                    "dfp-day" +
-                    (outside ? " outside" : "") +
-                    (weekend ? " weekend" : "") +
-                    (iso === todayIso ? " today" : "") +
-                    (value && iso === value ? " on" : "")
-                  }
-                  onClick={() => choose(d)}
-                >
-                  {d.getDate()}
-                </button>
-              );
-            })}
-          </div>
-
+      {name && <input type="hidden" name={name} value={iso} disabled={disabled} />}
+      <button type="button" className="datefield-btn" disabled={!enabled}
+        aria-expanded={open && enabled} aria-controls={open ? calendarId : undefined}
+        aria-label="Відкрити календар" onClick={() => setOpen(v => !v)} />
+      {showError && error && <small className="datefield-error" id={errorId}>{error}</small>}
+      {open && enabled && (
+        <div className="datefield-pop" ref={pop} id={calendarId} role="group" aria-label="Календар вибору дати">
+          <Suspense fallback={<span role="status">Завантаження календаря…</span>}>
+            <Calendar value={iso} min={min} max={max} todayIso={today} initialDate={initialDate} onSelect={choose} />
+          </Suspense>
           <div className="dfp-foot">
-            <button
-              type="button"
-              className="text-btn"
-              onClick={() => choose(new Date())}
-            >
-              Сьогодні
-            </button>
-            <button
-              type="button"
-              className="text-btn"
-              onClick={() => {
-                onChange("");
-                setOpen(false);
-              }}
-            >
-              Очистити
-            </button>
+            <button type="button" className="text-btn" disabled={!!dateError(today, today, min, max)}
+              onClick={() => choose(today)}>Сьогодні</button>
+            <button type="button" className="text-btn" onClick={() => choose("")}>Очистити</button>
           </div>
         </div>
       )}

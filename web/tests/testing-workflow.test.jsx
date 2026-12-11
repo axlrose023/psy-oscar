@@ -785,6 +785,26 @@ it("requires a psychologist to explicitly select the PПВ verdict", async () =>
   expect(testing.createCertificate).not.toHaveBeenCalled();
 });
 
+it("keeps an event selected on a later page while browsing other records for a certificate", async () => {
+  const user = userEvent.setup();
+  const eventRows = Array.from({ length: 23 }, (_, index) => ({
+    id: `event-${index}`, content: `Захід ${index}`, date: "2025-01-03",
+  }));
+  events.list.mockImplementation(async ({ page, page_size }) => ({
+    items: eventRows.slice((page - 1) * page_size, page * page_size),
+    total: eventRows.length,
+  }));
+  memory(<PpvCertificateForm initialRespondentId="person" currentUser={{ role: "psychologist" }} />);
+  const pages = await screen.findByRole("navigation", { name: "Сторінки · Захід" });
+  const select = screen.getByRole("combobox", { name: "Захід" });
+  await user.click(within(pages).getByRole("button", { name: "Далі" }));
+  await within(select).findByRole("option", { name: /Захід 22$/ });
+  await user.selectOptions(select, "event-22");
+  await user.click(within(pages).getByRole("button", { name: "Назад" }));
+  await within(select).findByRole("option", { name: /Захід 0$/ });
+  expect(select.value).toBe("event-22");
+});
+
 it("keeps a certificate when respondent change is cancelled and clears it after confirmation", async () => {
   const user = userEvent.setup();
   memory(<PpvCertificateForm initialRespondentId="person" currentUser={{ role: "psychologist" }} />);

@@ -1,4 +1,8 @@
-import { certificateLabel, interviewLabel, includeLinked } from "../lib/clinical-document-options.js";
+import { scaleResultLabel } from "../lib/test-labels.js";
+import useRecordPage from "../hooks/useRecordPage.js";
+import RecordPager from "./RecordPager.jsx";
+import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
+import { certificateLabel, interviewLabel, eventLabel } from "../lib/clinical-document-options.js";
 import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
@@ -43,6 +47,7 @@ function PpvCertificateFormFields({
   const [error, setError] = useState(null);
   const [deleteDialog, setDeleteDialog] = useState(false);
 
+  const dateInput = useRef(null);
   const errorRef = useRef(null);
 
   // помилка вгорі, кнопка внизу — прокручуємо до повідомлення, щоб його не пропустили
@@ -78,61 +83,8 @@ function PpvCertificateFormFields({
     ? [owner.last_name, owner.first_name].filter(Boolean).join(" ")
     : "";
 
-  // контекст респондента: заходи, бесіди, попередні довідки, результати тестів
-  const [respondentEvents, setRespondentEvents] = useState([]);
-  const [respondentInterviews, setRespondentInterviews] = useState([]);
-  const [respondentCertificates, setRespondentCertificates] = useState([]);
-  const [respondentResults, setRespondentResults] = useState([]);
-
-  useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      if (!respondentId) {
-        setRespondentEvents([]);
-        setRespondentInterviews([]);
-        setRespondentCertificates([]);
-        setRespondentResults([]);
-        return;
-      }
-
-      eventsApi
-        .list({ respondent_id: respondentId, page_size: 50 })
-        .then((res) => {
-          if (active) setRespondentEvents(res.items || []);
-        })
-        .catch(() => {
-          if (active) setRespondentEvents([]);
-        });
-      testingApi
-        .listInterviews({ respondent_id: respondentId, page_size: 50 })
-        .then((res) => {
-          if (active) setRespondentInterviews(res.items || []);
-        })
-        .catch(() => {
-          if (active) setRespondentInterviews([]);
-        });
-      testingApi
-        .listCertificates({ respondent_id: respondentId, page_size: 50 })
-        .then((res) => {
-          if (active) setRespondentCertificates(res.items || []);
-        })
-        .catch(() => {
-          if (active) setRespondentCertificates([]);
-        });
-      testingApi
-        .listResults({ respondent_id: respondentId, page_size: 100 })
-        .then((res) => {
-          if (active) setRespondentResults(res.items || []);
-        })
-        .catch(() => {
-          if (active) setRespondentResults([]);
-        });
-    }, 0);
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
-  }, [respondentId]);
+  const results = useRecordPage(testingApi.listResults, respondentId ? { respondent_id: respondentId } : null, 12);
+  const invalid = useRecordPage(testingApi.listResults, respondentId ? { respondent_id: respondentId, invalid_only: true } : null, 1);
 
   // Load existing certificate for editing
   useEffect(() => {
@@ -182,9 +134,9 @@ function PpvCertificateFormFields({
       "для повторного ППВ не вказано попередню довідку",
   ].filter(Boolean);
 
-  const criticalResults = respondentResults.filter((r) => r.is_valid === false);
 
   async function save() {
+    if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
       return;
@@ -276,6 +228,7 @@ function PpvCertificateFormFields({
           )}
 
           {!loading && (
+            <>
             <fieldset
               disabled={!canEdit}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
@@ -343,53 +296,22 @@ function PpvCertificateFormFields({
                     <span className="field-label">
                       Дата довідки <span className="req">*</span>
                     </span>
-                    <DateField
+                    <DateField inputRef={dateInput} aria-label="Дата довідки"
                       value={certificateDate}
                       onChange={(v) => setCertificateDate(v)}
                     />
                   </label>
-                  <label className="field">
-                    <span className="field-label">
-                      Психодіагностична бесіда (3-й етап)
-                    </span>
-                    <select
-                      className="select"
-                      value={interviewId}
-                      onChange={(e) => setInterviewId(e.target.value)}
-                    >
-                      <option value="">— Не прив'язано —</option>
-                      {includeLinked(respondentInterviews, storedLinks.interview).map((iv) => (
-                        <option key={iv.id} value={iv.id}>
-                          {interviewLabel(iv)}
-                        </option>
-                      ))}
-                    </select>
-                    {!respondentId && (
-                      <div className="hint">Спочатку оберіть респондента</div>
-                    )}
-                  </label>
+                  <LinkedRecordSelect
+                    label="Психодіагностична бесіда (3-й етап)" respondentId={respondentId}
+                    list={testingApi.listInterviews} dateField="interview_date" format={interviewLabel} stored={storedLinks.interview}
+                    value={interviewId} onChange={setInterviewId}
+                  />
                 </div>
-                <label className="field">
-                  <span className="field-label">Захід</span>
-                  <select
-                    className="select"
-                    value={eventId}
-                    onChange={(e) => setEventId(e.target.value)}
-                  >
-                    <option value="">— Без прив'язки до заходу —</option>
-                    {respondentEvents.map((ev) => (
-                      <option key={ev.id} value={ev.id}>
-                        {fmtDate(ev.date)} ·{" "}
-                        {ev.content
-                          ? ev.content.slice(0, 50)
-                          : ev.activity_type}
-                      </option>
-                    ))}
-                  </select>
-                  {!respondentId && (
-                    <div className="hint">Спочатку оберіть респондента</div>
-                  )}
-                </label>
+                <LinkedRecordSelect
+                    label="Захід" respondentId={respondentId}
+                    list={eventsApi.list} format={eventLabel} empty="— Без прив’язки до заходу —"
+                    value={eventId} onChange={setEventId}
+                  />
                 <label className="field">
                   <span className="field-label">
                     Підстави та мета проведення ППВ
@@ -406,15 +328,16 @@ function PpvCertificateFormFields({
                 </label>
               </div>
 
+            </fieldset>
               {/* ── Результати тестування цього респондента ── */}
-              {respondentResults.length > 0 && (
+              {(results.total > 0 || results.loading || results.error || invalid.error) && (
                 <div className="ef-block">
                   <div className="ef-block-label">
                     Результати тестування респондента
                   </div>
                   <table className="tbl" style={{ fontSize: 12 }}>
                     <tbody>
-                      {respondentResults.slice(0, 12).map((r) => (
+                      {results.items.map((r) => (
                         <tr key={r.id}>
                           <td style={{ whiteSpace: "nowrap" }}>
                             {fmtDate(r.test_date)}
@@ -423,7 +346,7 @@ function PpvCertificateFormFields({
                           <td>
                             {r.scale_results
                               ? Object.entries(r.scale_results)
-                                  .map(([k, v]) => `${k}: ${v}`)
+                                  .map(([k, v]) => `${r.attempt_id ? scaleResultLabel(k) : k}: ${v}`)
                                   .join(", ")
                               : "—"}
                             {r.is_valid === false && (
@@ -439,15 +362,18 @@ function PpvCertificateFormFields({
                       ))}
                     </tbody>
                   </table>
-                  {criticalResults.length > 0 && (
+                  <RecordPager records={results} label="Результати тестування" />
+                  {invalid.error && <div role="alert" className="hint">Не вдалося перевірити кількість недостовірних результатів. <button type="button" className="text-btn" onClick={invalid.retry}>Повторити</button></div>}
+                  {invalid.total > 0 && (
                     <div className="hint" style={{ color: "#C0392B" }}>
-                      Недостовірних результатів: {criticalResults.length} —
+                      Недостовірних результатів: {invalid.total} —
                       Інструкція вимагає окремо зазначити їх у довідці.
                     </div>
                   )}
                 </div>
               )}
 
+            <fieldset disabled={!canEdit} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               {/* ── Психологічний портрет ── */}
               <div className="ef-block">
                 <div className="ef-block-label">Психологічний портрет</div>
@@ -568,29 +494,12 @@ function PpvCertificateFormFields({
                 </label>
                 {isRepeat && (
                   <>
-                    <label className="field">
-                      <span className="field-label">Попередня довідка</span>
-                      <select
-                        className="select"
-                        value={previousCertificateId}
-                        onChange={(e) =>
-                          setPreviousCertificateId(e.target.value)
-                        }
-                      >
-                        <option value="">— Оберіть довідку —</option>
-                        {includeLinked(respondentCertificates, storedLinks.previous)
-                          .filter((c) => c.id !== certificateId)
-                          .map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {certificateLabel(c)}
-                            </option>
-                          ))}
-                      </select>
-                      <div className="hint">
-                        Інструкція: у довідці за результатами повторного ППВ
-                        вказується висновок попередньої довідки.
-                      </div>
-                    </label>
+                    <LinkedRecordSelect
+                    label="Попередня довідка" respondentId={respondentId}
+                    list={testingApi.listCertificates} dateField="certificate_date" format={certificateLabel} exclude={certificateId}
+                    stored={storedLinks.previous} value={previousCertificateId} onChange={setPreviousCertificateId}
+                    empty="— Оберіть довідку —" hint="У повторній довідці вкажіть висновок попередньої довідки."
+                  />
                     <label className="field">
                       <span className="field-label">
                         Рішення комісії (скасування/підтвердження попереднього
@@ -619,6 +528,7 @@ function PpvCertificateFormFields({
                 />
               )}
             </fieldset>
+            </>
           )}
         </div>
 

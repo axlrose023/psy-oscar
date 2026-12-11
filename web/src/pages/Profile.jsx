@@ -1,3 +1,4 @@
+import DateField from "../components/DateField.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { users } from "../api/index.js";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
@@ -630,6 +631,8 @@ function TextField({
           readOnly={readOnly}
           onChange={(e) => onChange(e.target.value)}
         />
+      ) : type === "date" ? (
+        <DateField aria-label={label} value={value ?? ""} required={required} readOnly={readOnly} onChange={onChange} />
       ) : (
         <input
           className="input"

@@ -1,4 +1,5 @@
 import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -135,3 +136,20 @@ class TasksPaginationParams(PaginationParams):
 
 class TasksPaginationResponse(Pagination[TaskResponse]):
     model_config = ConfigDict(from_attributes=True)
+
+
+class TaskWorklistParams(BaseModel):
+    group: Literal["all", "active", "mine", "overdue"] = "all"
+    view: Literal["list", "board"] = "list"
+    search: str = Field("", max_length=200)
+    status: TaskStatus | None = None
+    page: int = Field(1, ge=1)
+
+
+class TaskWorklist(BaseModel):
+    items: list[TaskResponse]
+    groups: dict[str, int]
+    statuses: dict[TaskStatus, int]
+    page: int
+    page_size: int
+    total: int

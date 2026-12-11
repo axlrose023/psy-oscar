@@ -1,9 +1,10 @@
 import bcrypt
 from fastapi import HTTPException, status
+from sqlalchemy import or_, select
 
-from app.api.common.utils import build_filters
 from app.api.modules.auth.schema import LoginRequest, TokenPairResponse
 from app.api.modules.auth.services.jwt import JwtService
+from app.api.modules.auth.services.passwords import password_matches
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
 from app.api.modules.users.services.staff_access import record_staff_activity
@@ -16,23 +17,35 @@ class AuthService:
         self.jwt_service = jwt_service
 
     async def login(self, request: LoginRequest) -> TokenPairResponse:
-        filters = build_filters(User, {"username": request.username})
-        users = await self.uow.users.get_all(limit=1, offset=0, filters=filters)
-        user = users[0] if users else None
-        if user is None or (not user.is_active and not user.inactivity_suspended_at):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Incorrect username or password",
+        incorrect = HTTPException(
+            status.HTTP_401_UNAUTHORIZED, "Неправильний логін або пароль."
+        )
+        credentials = (
+            await self.uow.session.execute(
+                select(User.id, User.password).where(
+                    User.username == request.username,
+                    or_(
+                        User.is_active.is_(True),
+                        User.inactivity_suspended_at.is_not(None),
+                    ),
+                )
             )
+        ).one_or_none()
+        if credentials is None:
+            raise incorrect
 
-        if not bcrypt.checkpw(
-            request.password.encode("utf-8"), user.password.encode("utf-8")
+        # Return the read connection to the pool while bcrypt runs on a worker.
+        await self.uow.commit()
+        if not await password_matches(request.password, credentials.password):
+            raise incorrect
+
+        user = await self.uow.session.get(User, credentials.id, populate_existing=True)
+        if (
+            user is None
+            or user.username != request.username
+            or user.password != credentials.password
         ):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Incorrect username or password",
-            )
-
+            raise incorrect
         if not user.is_active or user.is_archived:
             raise HTTPException(
                 401, "Доступ призупинено. Зверніться до адміністратора Oscar."

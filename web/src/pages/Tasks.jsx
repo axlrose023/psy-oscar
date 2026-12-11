@@ -1,3 +1,4 @@
+import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
 import { kyivDateTime } from "../lib/dates.js";
 import {
   kyivCalendarDay,
@@ -5,7 +6,7 @@ import {
 } from "../lib/planning-calendar.js";
 import TaskRevisionDialog from "../components/TaskRevisionDialog.jsx";
 import { initials, personLabel } from "../lib/people.js";
-import { useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { tasks as tasksApi } from "../api/index.js";
 import { TASK_PRIORITIES, TASK_STATUSES } from "../data.js";
 
@@ -31,10 +32,6 @@ function relDay(iso) {
   return diff > 0 ? ` · через ${diff} дн.` : ` · ${-diff} дн. тому`;
 }
 
-function topLevelRows(tasks) {
-  const ids = new Set(tasks.map((task) => task.id));
-  return tasks.filter((task) => !ids.has(task.parent_task_id));
-}
 function isOverdue(task) {
   return !!(
     task.deadline &&
@@ -42,7 +39,6 @@ function isOverdue(task) {
     new Date(task.deadline) < new Date()
   );
 }
-const LIST_PAGE_SIZE = 15;
 
 function isTaskAssignee(task, currentUser) {
   return !!(
@@ -88,81 +84,52 @@ export default function TasksPage({
       localStorage.getItem("tasks_view") ||
       (window.matchMedia?.("(max-width: 700px)").matches ? "list" : "kanban"),
   );
-  const [filter, setFilter] = useState("all");
-  const [taskList, setTaskList] = useState(null);
-  const [loadError, setLoadError] = useState(false);
+  const [filters, update] = useListView("", { group: "all", q: "", status: "", page: 1 });
+  const quickFilters = [
+    { id: "all", label: "Усі" }, { id: "active", label: "Активні" },
+    { id: "mine", label: "Мої" }, { id: "overdue", label: "Прострочені" },
+  ];
+  const filter = quickFilters.some((v) => v.id === filters.group) ? filters.group : "all";
+  const status = view === "list" && KANBAN_COLS.some((c) => c.id === filters.status) ? filters.status : "";
+  const search = useDebouncedSearch(filters.q.trim());
+  const key = JSON.stringify({ view: view === "kanban" ? "board" : "list", group: filter, status, search, page: view === "list" ? filters.page : 1 });
+  const [response, setResponse] = useState(null);
   const [dragging, setDragging] = useState(null);
-  const [listPage, setListPage] = useState(1);
-  const [revisionModal, setRevisionModal] = useState(null); // { taskId }
+  const [revisionModal, setRevisionModal] = useState(null);
   const [actionError, setActionError] = useState("");
   const [pendingId, setPendingId] = useState(null);
   const request = useRef({ generation: 0 });
 
   const loadTasks = useCallback(async () => {
-    const pending = request.current;
-    const generation = ++pending.generation;
-    setLoadError(false);
-    const params = { page_size: 100, include_subtasks: true };
+    const generation = ++request.current.generation;
     try {
-      const first = await tasksApi.list({ ...params, page: 1 });
-      const items = new Map(first.items.map((task) => [task.id, task]));
-      for (let page = 2; page <= first.total_pages; page++) {
-        if (generation !== pending.generation) return;
-        const next = await tasksApi.list({ ...params, page });
-        for (const task of next.items) items.set(task.id, task);
-      }
-      if (generation === pending.generation) setTaskList([...items.values()]);
-    } catch {
-      if (generation === pending.generation) setLoadError(true);
+      const data = await tasksApi.worklist(JSON.parse(key));
+      if (request.current.generation === generation) setResponse({ key, data });
+    } catch (e) {
+      if (request.current.generation === generation) setResponse({ key, error: e.message || "Помилка завантаження" });
     }
-  }, []);
-
+  }, [key]);
   useEffect(() => {
     const pending = request.current;
-    const t = window.setTimeout(() => loadTasks(), 0);
-    return () => {
-      window.clearTimeout(t);
-      pending.generation++;
-    };
-  }, [loadTasks]);
-
-  useEffect(() => {
+    const timer = setTimeout(loadTasks, 0);
     window.__tasksReload = loadTasks;
     return () => {
+      clearTimeout(timer);
+      pending.generation++;
       window.__tasksReload = null;
     };
   }, [loadTasks]);
 
-  const allTasks = useMemo(() => taskList || [], [taskList]);
-  const isMine = useCallback(
-    (task) =>
-      (task.assignees || []).some((a) => a.user?.id === currentUser?.id),
-    [currentUser?.id],
-  );
-  const groups = useMemo(
-    () => ({
-      all: topLevelRows(allTasks),
-      active: topLevelRows(allTasks.filter((t) => t.status !== "completed")),
-      mine: topLevelRows(allTasks.filter(isMine)),
-      overdue: topLevelRows(allTasks.filter(isOverdue)),
-    }),
-    [allTasks, isMine],
-  );
-  const quickFilters = [
-    { id: "all", label: "Усі" },
-    { id: "active", label: "Активні" },
-    { id: "mine", label: "Мої" },
-    { id: "overdue", label: "Прострочені" },
-  ];
-  const visible = groups[filter];
-
-  const totalPages = Math.max(1, Math.ceil(visible.length / LIST_PAGE_SIZE));
-  const page = Math.min(listPage, totalPages);
-  const ready = taskList !== null && !loadError;
-  const visiblePage = visible.slice(
-    (page - 1) * LIST_PAGE_SIZE,
-    page * LIST_PAGE_SIZE,
-  );
+  const current = search === filters.q.trim() && response?.key === key ? response : null;
+  const data = current?.data;
+  const allTasks = data?.items || [];
+  const page = data?.page || 1;
+  const totalPages = data ? Math.ceil(data.total / data.page_size) : 0;
+  function switchView(next, column = "") {
+    setView(next);
+    localStorage.setItem("tasks_view", next);
+    update({ status: column, page: 1 });
+  }
 
   async function handleDrop(colId, taskId) {
     const task = allTasks.find((t) => t.id === taskId);
@@ -202,9 +169,9 @@ export default function TasksPage({
       <div className="page-head">
         <div className="page-title-row">
           <h1 className="page-title">Задачі</h1>
-          {ready && (
+          {data && (
             <div className="page-counter">
-              Задач · <b>{visible.length}</b>
+              Задач · <b>{data.total}</b>
             </div>
           )}
         </div>
@@ -213,20 +180,14 @@ export default function TasksPage({
             <button
               aria-pressed={view === "kanban"}
               className={"view-tab" + (view === "kanban" ? " active" : "")}
-              onClick={() => {
-                setView("kanban");
-                localStorage.setItem("tasks_view", "kanban");
-              }}
+              onClick={() => switchView("kanban")}
             >
               ⊟ Дошка
             </button>
             <button
               aria-pressed={view === "list"}
               className={"view-tab" + (view === "list" ? " active" : "")}
-              onClick={() => {
-                setView("list");
-                localStorage.setItem("tasks_view", "list");
-              }}
+              onClick={() => switchView("list")}
             >
               ☰ Список
             </button>
@@ -247,17 +208,30 @@ export default function TasksPage({
                 className={"pill" + (filter === f.id ? " on" : "")}
                 aria-pressed={filter === f.id}
                 onClick={() => {
-                  setFilter(f.id);
-                  setListPage(1);
+                  update({ group: f.id, page: 1 });
                 }}
                 style={{ height: 30 }}
               >
                 {f.label}
-                {ready && <span className="cnt">{groups[f.id].length}</span>}
+                {data && <span className="cnt">{data.groups[f.id]}</span>}
               </button>
             ))}
           </div>
         </div>
+        <label className="field">
+          <span className="field-label">Пошук за назвою</span>
+          <input className="input" type="search" maxLength={200} value={filters.q}
+            onChange={(e) => update({ q: e.target.value, page: 1 })} />
+        </label>
+        {view === "list" && (
+          <label className="field">
+            <span className="field-label">Статус</span>
+            <select className="select" aria-label="Статус" value={status} onChange={(e) => update({ status: e.target.value, page: 1 })}>
+              <option value="">Усі статуси</option>
+              {KANBAN_COLS.map((col) => <option key={col.id} value={col.id}>{col.label}</option>)}
+            </select>
+          </label>
+        )}
       </div>
 
       <div className="page-body">
@@ -266,7 +240,7 @@ export default function TasksPage({
             {actionError}
           </p>
         )}
-        {loadError && (
+        {current?.error && (
           <div className="qt-notice">
             <p role="alert">Не вдалося завантажити задачі.</p>
             <button
@@ -278,7 +252,7 @@ export default function TasksPage({
             </button>
           </div>
         )}
-        {taskList === null && !loadError && (
+        {!current && (
           <div
             style={{
               padding: 48,
@@ -291,9 +265,11 @@ export default function TasksPage({
             Завантаження…
           </div>
         )}
-        {ready && view === "kanban" && (
+        {data && view === "kanban" && (
           <KanbanBoard
-            tasks={visible}
+            tasks={allTasks}
+            counts={data.statuses}
+            openColumn={(id) => switchView("list", id)}
             onOpenTask={onOpenTask}
             onDrop={handleDrop}
             dragging={dragging}
@@ -302,25 +278,25 @@ export default function TasksPage({
             currentUser={currentUser}
           />
         )}
-        {ready && view === "list" && (
+        {data && view === "list" && (
           <>
-            <TaskList tasks={visiblePage} onOpenTask={onOpenTask} />
+            <TaskList tasks={allTasks} onOpenTask={onOpenTask} />
             {totalPages > 1 && (
               <div className="tbl-pagination">
                 <button
                   className="pg-btn"
                   disabled={page === 1}
-                  onClick={() => setListPage(page - 1)}
+                  onClick={() => update({ page: page - 1 })}
                 >
                   ← Назад
                 </button>
                 <span className="pg-info">
-                  {page} / {totalPages} · {visible.length} задач
+                  {page} / {totalPages} · {data.total} задач
                 </span>
                 <button
                   className="pg-btn"
                   disabled={page === totalPages}
-                  onClick={() => setListPage(page + 1)}
+                  onClick={() => update({ page: page + 1 })}
                 >
                   Далі →
                 </button>
@@ -345,7 +321,7 @@ export default function TasksPage({
 }
 
 function KanbanBoard({
-  tasks,
+  tasks, counts, openColumn,
   onOpenTask,
   onDrop,
   dragging,
@@ -413,7 +389,13 @@ function KanbanBoard({
             >
               <div className="k-col-head" style={{ color: col.color }}>
                 <span className="lbl">{col.label}</span>
-                <span className="cnt">{colTasks.length}</span>
+                {counts[col.id] > colTasks.length ? (
+                  <button type="button" className="cnt task-column-link"
+                    aria-label={`Усі ${counts[col.id]} · ${col.label}`}
+                    onClick={() => openColumn(col.id)}>
+                    Усі {counts[col.id]} <span aria-hidden="true">→</span>
+                  </button>
+                ) : <span className="cnt">{counts[col.id] || 0}</span>}
               </div>
               <div className="k-col-body">
                 {colTasks.length === 0 && (

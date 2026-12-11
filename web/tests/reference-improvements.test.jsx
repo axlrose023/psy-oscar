@@ -105,3 +105,19 @@ it("opens an empty optional picker without treating undefined as a selected pers
       .getAttribute("aria-required"),
   ).toBe("false");
 });
+
+
+it("reaches the next page even when every person on the first is already selected", async () => {
+  const change = vi.fn();
+  users.list.mockImplementation(async ({ page }) => ({
+    items: page === 1 ? [person("added", "Доданий")] : [person("last", "Потрібний")], total: 2,
+  }));
+  const user = userEvent.setup();
+  render(<RespondentPicker excludeIds={["added"]} onChange={change} pageSize={1} />);
+  const input = screen.getByRole("combobox");
+  await user.type(input, "Демо");
+  await user.click(await screen.findByRole("button", { name: "Далі" }));
+  await screen.findByRole("option", { name: /Потрібний/ });
+  await user.keyboard("{Enter}");
+  expect(change).toHaveBeenCalledWith("last");
+});

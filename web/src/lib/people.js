@@ -39,6 +39,8 @@ export function initials(u) {
 
 export function fmtDate(iso) {
   if (!iso) return "—";
+  if (typeof iso === "string" && /^\d{4}-\d{2}-\d{2}$/.test(iso))
+    return iso.split("-").reverse().join(".");
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
   return `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}`;

@@ -1,3 +1,4 @@
+import DateField from "./DateField.jsx";
 import { useEffect, useState } from "react";
 import { care } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
@@ -37,12 +38,10 @@ export function AppointmentForm({ respondentId, previous, planId, controlReason,
       <div className="care-fields">
         <label>
           Дата
-          <input
-            className="input"
-            type="date"
+          <DateField aria-label="Дата"
             required
             value={date}
-            onChange={(e) => setDate(e.target.value)}
+            onChange={(iso) => setDate(iso)}
           />
         </label>
         <label>

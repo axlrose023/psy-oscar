@@ -5,7 +5,6 @@ import hashlib
 import secrets
 from uuid import UUID
 
-import bcrypt
 import jwt
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
@@ -16,6 +15,7 @@ from sqlalchemy.exc import IntegrityError
 
 from app.api.modules.auth.services.auth import AuthenticatePsychologist, oauth2_scheme
 from app.api.modules.auth.services.jwt import JwtService
+from app.api.modules.auth.services.passwords import password_matches
 from app.api.modules.auth.services.sessions import require_live_session
 from app.api.modules.testing.interactive.models import (
     QuestionnaireAttempt,
@@ -297,7 +297,7 @@ async def return_to_psychologist(
         or owner.role not in (UserRole.admin, UserRole.psychologist)
     ):
         raise HTTPException(403, "Повернення недоступне. Зверніться до адміністратора")
-    if not bcrypt.checkpw(body.password.encode(), owner.password.encode()):
+    if not await password_matches(body.password, owner.password):
         h.return_failures = (h.return_failures if not h.blocked_until else 0) + 1
         h.blocked_until = (
             now + datetime.timedelta(minutes=1) if h.return_failures >= 5 else None

@@ -4,6 +4,7 @@ import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import Icon, { OscarLogo } from "./Icon.jsx";
 import UiPreferencesDialog from "./UiPreferencesDialog.jsx";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
+import { ACTIVITY_TYPES } from "../data.js";
 
 const links = [
   { to: "/", label: "Робочий стіл", icon: "home" },
@@ -40,10 +41,24 @@ const links = [
   { to: "/psychologists", label: "Психологи", icon: "people", adminOnly: true },
 ];
 
-const processLinks=links.map(item=>{
-  if(item.label==="Документи")return {...item,label:"Справи й звіти"};
-  if(item.label==="Планування")return {...item,children:[...item.children,{to:"/planning?activity=spd%2Cscreening&object=group",label:"Дослідження підрозділів",workspaceOnly:true}]};
-  return item;
+const directionLinks = ACTIVITY_TYPES.map(({value, label}) => {
+  if (value === "ppv") return { to: "/selection", label: "Справи ППВ" };
+  if (value === "ppsp") return { to: "/planning/ppsp", label: "Облік ППсП", workspaceOnly: true };
+  if (value === "adaptation") return { to: "/adaptation", label };
+  return { to: "/planning?activity=" + value, label: value === "other" ? "Додаткові заходи" : label };
+});
+
+const processLinks = links.flatMap((item) => {
+  if (item.label === "Особовий склад")
+    return [item, { label: "Напрями роботи", icon: "book", children: directionLinks }];
+  if (item.label === "Документи")
+    return [{ ...item, label: "Документи й звіти", children: item.children.filter((c) => c.to !== "/selection") }];
+  if (item.label === "Планування")
+    return [{ ...item, children: [
+      item.children[0],
+      { to: "/planning?activity=spd%2Cscreening&object=group", label: "Дослідження підрозділів", workspaceOnly: true },
+    ] }];
+  return [item];
 });
 
 function useNavigationDisclosure() {
@@ -83,6 +98,7 @@ export function TopBar({
   onLogout,
   onToggleNavigation,
   expanded,
+  navigationTrigger,
 }) {
   const [preferences, setPreferences] = useState(false);
   const {
@@ -102,6 +118,7 @@ export function TopBar({
     <header className="topbar">
       <button
         className="shell-icon-button"
+        ref={navigationTrigger}
         onClick={onToggleNavigation}
         aria-expanded={expanded}
         aria-controls="main-navigation"
@@ -173,7 +190,7 @@ export function TopBar({
     </header>
   );
 }
-function matches(to, location) {
+function matches(to, location, processMenu) {
   const [path, query] = to.split("?");
   if (
     to === "/questionnaires?tab=catalog" &&
@@ -183,6 +200,7 @@ function matches(to, location) {
     return true;
   if (path === "/respondents" && location.pathname.startsWith("/respondents/"))
     return true;
+  if ((path === "/adaptation" || path === "/selection") && location.pathname.startsWith(path + "/")) return true;
   if (
     path === "/questionnaires" &&
     !query &&
@@ -196,8 +214,11 @@ function matches(to, location) {
     return false;
   if(path==="/planning"){
     const current=new URLSearchParams(location.search);
-    const group=current.get("object")==="group" && ["screening","spd"].every(type=>current.get("activity")?.split(",").includes(type));
-    return query ? group : !group;
+    const activity = current.get("activity") || "";
+    const group = current.get("object") === "group" && activity.split(",").sort().join(",") === "screening,spd";
+    if (!query) return !processMenu || (!group && !directionLinks.some(link => link.to === "/planning?activity=" + activity));
+    const expected = new URLSearchParams(query);
+    return expected.has("object") ? group : activity === expected.get("activity");
   }
   const tab =
     new URLSearchParams(location.search).get("tab") ||
@@ -206,11 +227,19 @@ function matches(to, location) {
     ? tab === new URLSearchParams(query).get("tab")
     : path !== "/questionnaires" || tab !== "catalog";
 }
-export function Sidebar({ role, expanded, onNavigate, canManageStaff,currentUser }) {
+export function Sidebar({ role, expanded, onNavigate, onDismiss, canManageStaff,currentUser }) {
   const { enabled } = useClinicalWorkflow();
   const pilot=useProcessWorkspace(currentUser);
   const location = useLocation();
   const { open, setOpen, ref, id, dismissal } = useNavigationDisclosure();
+  useEffect(() => {
+    if (!onDismiss) return;
+    const escape = (event) => {
+      if (event.key === "Escape" && !event.defaultPrevented) onDismiss();
+    };
+    document.addEventListener("keydown", escape);
+    return () => document.removeEventListener("keydown", escape);
+  }, [onDismiss]);
   return (
     <aside className={`sidebar ${expanded ? "is-expanded" : ""}`} ref={ref}>
       <nav id="main-navigation" aria-label="Основна навігація">
@@ -224,8 +253,8 @@ export function Sidebar({ role, expanded, onNavigate, canManageStaff,currentUser
           }))
           .map((item) => {
             const active = item.children
-              ? item.children.some((x) => matches(x.to, location))
-              : matches(item.to, location);
+              ? item.children.some((x) => matches(x.to, location, pilot))
+              : matches(item.to, location, pilot);
             const isOpen = open === item.label;
             const flyoutId = `${id}-${item.icon}`;
             return (
@@ -260,10 +289,10 @@ export function Sidebar({ role, expanded, onNavigate, canManageStaff,currentUser
                             key={child.to}
                             to={child.to}
                             className={
-                              matches(child.to, location) ? "active" : ""
+                              matches(child.to, location, pilot) ? "active" : ""
                             }
                             aria-current={
-                              matches(child.to, location) ? "page" : undefined
+                              matches(child.to, location, pilot) ? "page" : undefined
                             }
                             onClick={() => {
                               setOpen(null);

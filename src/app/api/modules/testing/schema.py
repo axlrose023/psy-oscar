@@ -123,6 +123,10 @@ class TestResultResponse(BaseModel):
 
 
 class TestResultsPaginationParams(PaginationParams):
+    invalid_only: bool = False
+    test_date__gte: datetime.date | None = None
+    test_date__lte: datetime.date | None = None
+    activity_type: ActivityType | None = None
     for_report: bool = False
     respondent_id: UUID | None = None
     psychologist_id: UUID | None = None
@@ -179,6 +183,7 @@ class InterviewProtocolResponse(BaseModel):
 
 
 class InterviewProtocolsPaginationParams(PaginationParams):
+    interview_date: datetime.date | None = None
     respondent_id: UUID | None = None
     psychologist_id: UUID | None = None
     event_id: UUID | None = None
@@ -273,6 +278,7 @@ class PpvCertificateResponse(BaseModel):
 
 
 class PpvCertificatesPaginationParams(PaginationParams):
+    certificate_date: datetime.date | None = None
     respondent_id: UUID | None = None
     psychologist_id: UUID | None = None
     event_id: UUID | None = None
@@ -298,6 +304,7 @@ class RespondentDossierResponse(BaseModel):
     interviews: list[InterviewProtocolResponse]
     certificates: list[PpvCertificateResponse]
     protocols: list["PpvProtocolResponse"] = []
+    totals: dict[str, int] = Field(default_factory=dict)
 
     last_certificate_date: datetime.date | None = None
     last_certificate_verdict: PpvVerdict | None = None

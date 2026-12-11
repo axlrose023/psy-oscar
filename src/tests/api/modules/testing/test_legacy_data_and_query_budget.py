@@ -135,6 +135,12 @@ async def test_legacy_result_interview_repeat_certificate_and_protocol_roundtrip
         "notes": "Початкові спостереження",
     }
     result = await create("results", result_body)
+    invalid = await client.get(
+        "/testing/results", headers=headers,
+        params={"respondent_id": person, "invalid_only": True, "page_size": 1},
+    )
+    assert invalid.json()["total"] == 1
+    assert invalid.json()["items"][0]["id"] == result["id"]
     interview_body = {
         "respondent_id": person,
         "event_id": None,

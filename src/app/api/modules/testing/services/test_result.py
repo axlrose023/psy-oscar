@@ -158,10 +158,13 @@ class TestResultService(TestingManager):
             filter_data["psychologist_id"] = current_user.id
 
         report = filter_data.pop("for_report", False)
+        invalid_only = filter_data.pop("invalid_only", False)
         filters = [
             *build_filters(TestResult, filter_data),
             result_visibility(current_user),
         ]
+        if invalid_only:
+            filters.extend([TestResult.is_valid.is_(False), TestResult.attempt_id.is_(None)])
 
         if report:
             if not params.respondent_id:

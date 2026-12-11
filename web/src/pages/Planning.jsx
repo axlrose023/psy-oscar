@@ -1,8 +1,9 @@
+import RespondentPicker from "../components/RespondentPicker.jsx";
 import { additionalLabel } from "../lib/additional-work.js";
 import PlanningFilters from "../components/PlanningFilters.jsx";
 import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { useRef, useState, useMemo, useEffect, useCallback } from "react";
-import { events as eventsApi, users } from "../api/index.js";
+import { events as eventsApi } from "../api/index.js";
 import { ACTIVITY_TYPES, PERSONNEL_CATEGORIES } from "../data.js";
 import { StatusBadge } from "../components/StatusBadge.jsx";
 import DateField from "../components/DateField.jsx";
@@ -184,6 +185,9 @@ export default function PlanningPage({ onNewEvent, ...props }) {
     props.onOpenEvent(id, tab);
   }
   const planning = {
+    title: activities.length === 1
+      ? `Планування заходів · ${ACTIVITY_TYPES.find(type => type.value === activities[0]).label}`
+      : "Планування заходів",
     mobile,
     pagination,
     savePage,
@@ -402,7 +406,7 @@ function ActivityChip({ value }) {
 }
 
 function LegacyPlanningPage({
-  mobile,
+  title,
   pagination,
   savePage,
   period,
@@ -430,7 +434,6 @@ function LegacyPlanningPage({
 }) {
   const { from, to } = period;
   const validRange = !from || !to || from <= to;
-  const [psychologists, setPsychologists] = useState([]);
   const [retry, setRetry] = useState(0);
   const filterKey = JSON.stringify([
     activity,
@@ -497,7 +500,7 @@ function LegacyPlanningPage({
       } catch (err) {
         if (live) setResponse({ key: requestKey, error: err.message });
       }
-    }, 0);
+    }, search || unit ? 250 : 0);
     return () => {
       live = false;
       clearTimeout(timer);
@@ -519,19 +522,6 @@ function LegacyPlanningPage({
     psyFilter,
     setPage,
   ]);
-  useEffect(() => {
-    if (!isAdmin) return;
-    let live = true;
-    users
-      .list({ role: "psychologist", page_size: 100 })
-      .then((res) => {
-        if (live) setPsychologists(res.items || []);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [isAdmin]);
   const result = validRange && response?.key === requestKey ? response : null;
   const filtered = result?.data?.items || [];
   const total = result?.data?.total ?? filtered.length;
@@ -549,7 +539,7 @@ function LegacyPlanningPage({
     <div className="page planning-period">
       <div className="page-head">
         <div className="page-title-row">
-          <h1 className="page-title">Планування заходів</h1>
+          <h1 className="page-title">{title}</h1>
           <div className="page-counter">
             показано <b>{filtered.length}</b> · діапазон{" "}
             <b>{formatPlanningDate(from)}</b> — <b>{formatPlanningDate(to)}</b>
@@ -578,8 +568,8 @@ function LegacyPlanningPage({
         </div>
       </div>
 
-      <PlanningFilters mobile={mobile} statuses={statuses}>
-        <div className="filterbar ready-filterbar">
+      <section className="planning-filters" aria-label="Фільтри заходів">
+        <div className="planning-primary-filters">
           <div className="filter-date-range" role="group" aria-label="Період">
             <div className="field">
               <label className="field-label" htmlFor="planning-from">
@@ -608,30 +598,7 @@ function LegacyPlanningPage({
               />
             </div>
           </div>
-          {activityFilter}
-          {isAdmin && (
-            <label className="field" style={{ minWidth: 160 }}>
-              <span className="field-label">Психолог</span>
-              <select
-                className="select"
-                value={psyFilter}
-                onChange={(e) => {
-                  setPsyFilter(e.target.value);
-                  setPage(1);
-                }}
-              >
-                <option value="all">— усі —</option>
-                {psychologists.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {[p.last_name, p.first_name ? p.first_name[0] + "." : null]
-                      .filter(Boolean)
-                      .join(" ") || p.username}
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
-          {subjectFilters}
+
           <label className="field grow">
             <span className="field-label">Пошук</span>
             <input
@@ -660,6 +627,15 @@ function LegacyPlanningPage({
           </div>
         </div>
 
+        <PlanningFilters activeCount={[activity !== "all", isAdmin && psyFilter !== "all", objectKind, unit, calendarScope].filter(Boolean).length}>
+          {activityFilter}
+          {isAdmin && (
+            <RespondentPicker personRole="psychologist" label="Психолог" placeholder="Усі психологи"
+              required={false} hint="" value={psyFilter === "all" ? "" : psyFilter}
+              onChange={(id) => setPsyFilter(id || "all")} />
+          )}
+          {subjectFilters}
+        </PlanningFilters>
         <div className="statusbar-pills">
           <span className="lbl">Статус</span>
           {EVENT_STATUSES.map((s) => {
@@ -668,23 +644,22 @@ function LegacyPlanningPage({
               <button
                 key={s.value}
                 className={"pill" + (on ? " on" : "")}
-                style={on ? { borderColor: s.color, color: s.color } : {}}
                 aria-pressed={on}
                 onClick={() => toggleStatus(s.value)}
               >
                 <span
                   className="dot"
-                  style={{ background: on ? s.color : "var(--text-faint)" }}
+                  style={{ background: s.color }}
                 />
                 {s.label}
-                <span className="cnt" style={on ? { color: s.color } : {}}>
+                <span className="cnt">
                   {statusCounts[s.value] || 0}
                 </span>
               </button>
             );
           })}
         </div>
-      </PlanningFilters>
+      </section>
 
       <div className="page-body">
         {!validRange ? (

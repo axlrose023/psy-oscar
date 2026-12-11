@@ -7,7 +7,7 @@ from uuid import UUID
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import Date, Integer, case, cast, func, or_, select, text
 from sqlalchemy.orm import load_only
 
 from app.api.common.dates import kyiv_day
@@ -68,6 +68,16 @@ def shift(d, months):
     y = d.year + m // 12
     m = m % 12 + 1
     return d.replace(year=y, month=m, day=min(d.day, calendar.monthrange(y, m)[1]))
+
+
+def month_after(db, day, months: int):
+    """SQL equivalent of shift(), including the last valid day of short months."""
+    if db.get_bind().dialect.name == "postgresql":
+        return cast(day + text(f"interval '{months:d} months'"), Date)
+    month = func.date(day, "start of month", f"+{months} months")
+    last = func.strftime("%d", func.date(month, "+1 month", "-1 day"))
+    ordinal = func.min(cast(func.strftime("%d", day), Integer), cast(last, Integer))
+    return func.date(month, func.printf("+%d days", ordinal - 1), type_=Date)
 
 
 def window(period, stage):
@@ -523,53 +533,50 @@ async def queue(
     offset: int = Query(0, ge=0),
 ):
     today = kyiv_day()
+    db = uow.session
+    stage, period = AdaptationStage, AdaptationPeriod
+    start = case(
+        (stage.ordinal == 1, period.enrolled),
+        (stage.ordinal == 2, month_after(db, period.enrolled, 10)),
+        else_=stage.starts,
+    )
+    end = case(
+        (stage.ordinal == 1, month_after(db, period.enrolled, 3)),
+        (stage.ordinal == 2, month_after(db, period.enrolled, 12)),
+        else_=stage.ends,
+    )
+    state = case(
+        (start.is_(None), "unknown"),
+        ((stage.ordinal <= 2) & (not get_config().adaptation_calendar_confirmed), "provisional"),
+        (end < today, "overdue"),
+        (start <= today, "due"),
+        else_="future",
+    )
     q = (
-        select(AdaptationPeriod, AdaptationStage, User)
-        .options(
-            load_only(
-                AdaptationPeriod.id,
-                AdaptationPeriod.enrolled,
-                AdaptationPeriod.first_contract,
-            ),
-            load_only(
-                AdaptationStage.id,
-                AdaptationStage.ordinal,
-                AdaptationStage.starts,
-                AdaptationStage.ends,
-                AdaptationStage.completed,
-            ),
-            load_only(
-                User.id, User.username, User.first_name, User.last_name, User.patronymic
-            ),
+        select(period.id, stage.id, stage.ordinal, User, start, end, state)
+        .options(load_only(User.id, User.username, User.first_name, User.last_name, User.patronymic))
+        .select_from(period)
+        .join(stage, stage.period_id == period.id)
+        .join(User, User.id == period.respondent_id)
+        .where(
+            period.closed.is_(False), stage.completed.is_(None),
+            or_(stage.ordinal > 2, period.first_contract.is_(True)),
+            visible_period(user, today),
         )
-        .join(AdaptationStage, AdaptationStage.period_id == AdaptationPeriod.id)
-        .join(User, User.id == AdaptationPeriod.respondent_id)
-        .where(AdaptationPeriod.closed.is_(False), AdaptationStage.completed.is_(None))
     )
-    q = q.where(visible_period(user, today))
-    matches = []
-    for p, s, person in await uow.session.execute(q):
-        start, end = window(p, s)
-        if s.ordinal <= 2 and not p.first_contract:
-            continue
-        current = status(start, end, s.completed, standard=s.ordinal <= 2, today=today)
-        if view == "all" or current == view:
-            matches.append(
-                {
-                    "period_id": p.id,
-                    "respondent_id": person.id,
-                    "person": name(person),
-                    "stage": s.ordinal,
-                    "status": current,
-                    "id": s.id,
-                    "starts": start,
-                    "ends": end,
-                }
-            )
-    matches.sort(
-        key=lambda r: (r["ends"] or datetime.date.max, str(r["period_id"]), r["stage"])
-    )
-    return {"items": matches[offset : offset + 20], "more": len(matches) > offset + 20}
+    if view != "all":
+        q = q.where(state == view)
+    rows = (await db.execute(
+        q.order_by(end.asc().nulls_last(), period.id, stage.ordinal).offset(offset).limit(21)
+    )).all()
+    return {
+        "items": [
+            {"period_id": pid, "respondent_id": person.id, "person": name(person),
+             "stage": ordinal, "status": current, "id": sid, "starts": first, "ends": last}
+            for pid, sid, ordinal, person, first, last, current in rows[:20]
+        ],
+        "more": len(rows) > 20,
+    }
 
 
 @router.get("/meetings/{event_id}")

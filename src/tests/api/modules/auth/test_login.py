@@ -53,3 +53,31 @@ class TestLogin:
         resp = await client.post(self.endpoint, json={})
 
         assert resp.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_login_rechecks_credentials_after_password_verification(
+    client, uow, monkeypatch
+):
+    from app.api.modules.auth import manager
+    from app.api.modules.users.enums import UserRole
+    from tests.fixtures.users.admin import _create_user
+
+    password = "test-login-before-change"
+    person = await _create_user(
+        uow, "login-changed-during-check", password, UserRole.psychologist
+    )
+    original_check = manager.password_matches
+
+    async def change_while_checking(supplied, digest):
+        verified = await original_check(supplied, digest)
+        person.password = "replaced-during-verification"
+        await uow.commit()
+        return verified
+
+    monkeypatch.setattr(manager, "password_matches", change_while_checking)
+    response = await client.post(
+        "/auth/login", json={"username": person.username, "password": password}
+    )
+    assert response.status_code == 401
+    assert "access_token" not in response.json()

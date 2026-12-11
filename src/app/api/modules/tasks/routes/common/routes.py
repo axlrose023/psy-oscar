@@ -14,6 +14,8 @@ from app.api.modules.tasks.schema import (
     TaskResponse,
     TasksPaginationParams,
     TasksPaginationResponse,
+    TaskWorklist,
+    TaskWorklistParams,
     UpdateTaskRequest,
 )
 from app.api.modules.tasks.services.comment import CommentService
@@ -40,6 +42,15 @@ async def get_tasks(
     params: TasksPaginationParams = Query(),
 ) -> TasksPaginationResponse:
     return await service.get_tasks(params, current_user)
+
+
+@router.get("/worklist", response_model=TaskWorklist)
+async def worklist(
+    service: FromDishka[TaskService],
+    current_user: User = Depends(AuthenticatePsychologist()),
+    params: TaskWorklistParams = Query(),
+) -> TaskWorklist:
+    return await service.worklist(params, current_user)
 
 
 @router.patch("/{task_id}", response_model=TaskResponse)

@@ -13,6 +13,8 @@ import AppError from "./components/AppError.jsx";
 import { ClinicalWorkflowProvider } from "./components/ClinicalWorkflowProvider.jsx";
 import "./clinical-workflow.css";
 import "./ui-refinements.css";
+import "./psychologist-workspace.css";
+import "./planning-fields.css";
 
 document.body.setAttribute("data-theme", "pryzma");
 

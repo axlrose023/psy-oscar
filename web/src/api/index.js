@@ -244,11 +244,14 @@ export const recovery = {
   options: (person) =>
     request("GET", "/recovery/options", undefined, { person }),
   get: (id) => request("GET", "/recovery/" + id),
-  history: (id) => request("GET", "/recovery/people/" + id),
+  history: (id, params) => get("/recovery/people/" + id, params),
   save: (id, body) => request("PUT", "/recovery/" + id, body),
 };
 
 export const workspace = {
+  activity: (author) => get(`/workspace/organizer/${author}/activity`),
+  note: (author) => get(`/workspace/organizer/${author}/note`),
+  saveNote: (author, note) => request("PUT", `/workspace/organizer/${author}/note`, note),
   draft: (kind, id) => get(`/workspace/drafts/${kind}/${id}`),
   saveDraft: (kind, id, fields) => request("PUT", `/workspace/drafts/${kind}/${id}`, fields),
   day: params => get("/workspace/day",params),
@@ -277,8 +280,8 @@ export const events = {
 export const testing = {
   work: (id, params) => get(`/testing/respondents/${id}/work`, params),
   history: (id, params) => get(`/testing/respondents/${id}/history`, params),
-  dossier: (respondentId) =>
-    get(`/testing/respondents/${respondentId}/dossier`),
+  dossier: (respondentId, params) =>
+    get(`/testing/respondents/${respondentId}/dossier`, params),
   listMethodics: (params) => get("/testing/methodics", params),
   createMethodic: (body) => post("/testing/methodics", body),
   updateMethodic: (id, body) => patch(`/testing/methodics/${id}`, body),
@@ -312,6 +315,7 @@ export const testing = {
 };
 
 export const tasks = {
+  worklist: (params) => get("/tasks/worklist", params),
   list: (params) => get("/tasks", params),
   get: (id) => get(`/tasks/${id}`),
   create: (body) => post("/tasks", body),
@@ -374,11 +378,12 @@ export const workflow = {
   assessment: (id) => get(`/testing/workflow/assessments/${id}`),
   updateAssessment: (id, body) =>
     request("PUT", `/testing/workflow/assessments/${id}`, body),
-  personAssessments: (id) =>
-    get(`/testing/workflow/respondents/${id}/assessments`),
+  personAssessments: (id, params) =>
+    get(`/testing/workflow/respondents/${id}/assessments`, params),
   attemptAssessment: (id) => get(`/testing/workflow/attempts/${id}/assessment`),
 };
 export const training = {
+  units: () => get("/testing/training/units"),
   sessions: (params) => get("/testing/training/sessions", params),
   detail: (id) => get(`/testing/training/sessions/${id}`),
   save: (id, body) => request("PUT", `/testing/training/sessions/${id}`, body),

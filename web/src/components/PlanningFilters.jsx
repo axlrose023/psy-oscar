@@ -1,17 +1,8 @@
-import { EVENT_STATUSES } from "../lib/planning-calendar.js";
-
-export default function PlanningFilters({ mobile, statuses, children }) {
+export default function PlanningFilters({ activeCount, children }) {
   return (
-    <details className="calendar-filter-group" open={!mobile}>
-      <summary>
-        Фільтри ·{" "}
-        {statuses.length
-          ? statuses
-              .map((id) => EVENT_STATUSES.find((s) => s.value === id)?.label)
-              .join(", ")
-          : "Усі статуси"}
-      </summary>
-      {children}
+    <details className="planning-extra-filters">
+      <summary>Додаткові фільтри{activeCount > 0 && ` · ${activeCount}`}</summary>
+      <div className="planning-extra-fields">{children}</div>
     </details>
   );
 }

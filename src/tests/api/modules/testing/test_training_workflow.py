@@ -332,3 +332,58 @@ async def test_training_journal_is_the_source_for_attendance_and_workload(
         "Заняття · відомий обсяг (50 хв)": 0,
         "Заняття · відомий обсяг (60 хв)": 1.5,
     }
+
+
+@pytest.mark.asyncio
+async def test_unit_options_follow_assignments_and_visible_training_events(
+    client,
+    authenticated_user,
+    authenticated_psychologist,
+    authenticated_respondent,
+    psychologist_user,
+    respondent_user,
+    session,
+):
+    from datetime import date
+
+    from app.api.modules.users.models import RespondentAssignment
+
+    admin = headers(authenticated_user)
+    psych = headers(authenticated_psychologist)
+    respondent_user.department = "Підрозділ за закріпленням"
+    session.add(
+        RespondentAssignment(
+            respondent_id=respondent_user.id,
+            psychologist_id=psychologist_user.id,
+            scopes=["ppsp"],
+            start_date=date(2020, 1, 1),
+        )
+    )
+    await session.commit()
+    suffix = uuid4().hex
+    visible, foreign = "Навчальний " + suffix, "Інший " + suffix
+    for actor, unit in [(psych, visible), (admin, foreign)]:
+        created = await client.post(
+            "/events",
+            headers=actor,
+            json={
+                "date": "2026-03-17",
+                "activity_type": "ppsp",
+                "status": "planned",
+                "content": "Заняття",
+                "target_unit": unit,
+                "planned_count": 1,
+            },
+        )
+        assert created.status_code == 201, created.text
+    result = await client.get("/testing/training/units", headers=psych)
+    assert result.status_code == 200, result.text
+    assert {visible, respondent_user.department} <= set(result.json())
+    assert foreign not in result.json()
+    assert (
+        foreign in (await client.get("/testing/training/units", headers=admin)).json()
+    )
+    denied = await client.get(
+        "/testing/training/units", headers=headers(authenticated_respondent)
+    )
+    assert denied.status_code == 403

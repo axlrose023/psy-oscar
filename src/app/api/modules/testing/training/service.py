@@ -17,7 +17,8 @@ from app.api.modules.testing.training.models import (
     TrainingRecord,
 )
 from app.api.modules.users.enums import UserRole
-from app.api.modules.users.models import User
+from app.api.modules.users.models import RespondentAssignment, User
+from app.api.modules.users.services.professional_access import current_assignment
 from app.settings import get_config
 
 
@@ -78,6 +79,41 @@ class TrainingService:
                 400, "Облік ППсП доступний лише для відповідного напряму заходу"
             )
         return event
+
+    async def units(self, user: User) -> list[str]:
+        sessions = (
+            select(func.coalesce(TrainingRecord.unit, Event.target_unit).label("name"))
+            .select_from(Event)
+            .outerjoin(TrainingRecord, TrainingRecord.event_id == Event.id)
+            .where(Event.activity_type == ActivityType.PPSP, event_visibility(user))
+        )
+        plans = select(TrainingPlan.unit)
+        people = select(User.department).where(
+            User.role == UserRole.respondent, User.is_archived.is_(False)
+        )
+        if user.role != UserRole.admin:
+            plans = plans.where(
+                or_(
+                    TrainingPlan.owner_id == user.id,
+                    TrainingPlan.id.in_(visible_plan_ids(user)),
+                )
+            )
+            people = people.where(
+                User.id.in_(
+                    select(RespondentAssignment.respondent_id).where(
+                        RespondentAssignment.psychologist_id == user.id,
+                        *current_assignment(),
+                    )
+                )
+            )
+        units = sessions.union(plans, people).subquery()
+        return list(
+            await self.db.scalars(
+                select(units.c.name)
+                .where(func.trim(units.c.name) != "")
+                .order_by(units.c.name)
+            )
+        )
 
     async def plans(self, year, user):
         rows = (

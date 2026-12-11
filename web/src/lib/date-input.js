@@ -1,12 +1,29 @@
-// Keep accepted legacy keyboard formats and date-only strings when using a library field.
+export function formatDate(iso) {
+  return iso ? iso.split("-").reverse().join(".") : "";
+}
+
 export function parseDateInput(text) {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(text)) text = `${text.slice(8, 10)}${text.slice(5, 7)}${text.slice(0, 4)}`;
-  const digits = text.replace(/\D/g, "");
-  if (digits.length !== 6 && digits.length !== 8) return null;
-  const day = +digits.slice(0, 2), month = +digits.slice(2, 4);
-  let year = +digits.slice(4);
-  if (digits.length === 6) year += 2000;
-  const date = new Date(year, month - 1, day);
-  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
-  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+  const raw = text.trim();
+  let day, month, year;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    [year, month, day] = raw.split("-");
+  } else {
+    const match = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})$/.exec(raw)
+      || /^(\d{2})(\d{2})(\d{4}|\d{2})$/.exec(raw);
+    if (!match) return null;
+    [, day, month, year] = match;
+  }
+  if (year.length === 2) year = "20" + year;
+  if (Number(year) === 0) return null;
+  const iso = [year, month.padStart(2, "0"), day.padStart(2, "0")].join("-");
+  const date = new Date(iso + "T12:00:00Z");
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+export function dateError(text, iso, min, max, required) {
+  if (!text) return required ? "Введіть дату." : "";
+  if (!iso) return "Введіть дійсну дату у форматі дд.мм.рррр.";
+  if (min && iso < min) return "Найраніша дата — " + formatDate(min) + ".";
+  if (max && iso > max) return "Найпізніша дата — " + formatDate(max) + ".";
+  return "";
 }

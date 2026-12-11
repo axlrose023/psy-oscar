@@ -91,8 +91,9 @@ async def get_respondent_dossier(
     service: FromDishka[RespondentDossierService],
     current_user: User = Depends(AuthenticatePsychologist()),
     respondent_id: UUID = Path(...),
+    limit: int = Query(500, ge=1, le=500),
 ) -> RespondentDossierResponse:
-    return await service.get_dossier(respondent_id, current_user)
+    return await service.get_dossier(respondent_id, current_user, limit)
 
 
 @respondents_router.get("/{respondent_id}/work")

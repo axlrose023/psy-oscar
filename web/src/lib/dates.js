@@ -11,6 +11,8 @@ export function kyivDateTime(instant) {
 }
 
 export function kyivDeadline(local) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(local))
+    throw new Error("Вкажіть дату й час виконання за Києвом.");
   try {
     return Temporal.PlainDateTime.from(local).toZonedDateTime("Europe/Kyiv",{disambiguation:"reject"}).toInstant().toString();
   } catch {

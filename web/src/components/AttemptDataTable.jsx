@@ -23,7 +23,6 @@ export default function AttemptDataTable({
           <button className="table-link" onClick={() => onOpen(a)}>
             {a.title}
           </button>
-          <small className="sub">Редакція {a.version}</small>
         </>
       ),
     },

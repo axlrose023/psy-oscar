@@ -1,9 +1,10 @@
+import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
 import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi } from "../api/index.js";
 import { PROTOCOL_ITEMS } from "../data.js";
-import { certificateLabel, includeLinked } from "../lib/clinical-document-options.js";
+import { certificateLabel } from "../lib/clinical-document-options.js";
 import ConfirmDialog from "./ConfirmDialog.jsx";
 import HistoryLog from "./HistoryLog.jsx";
 import RespondentPicker from "./RespondentPicker.jsx";
@@ -37,6 +38,7 @@ function PpvProtocolFormFields({
   const [error, setError] = useState(null);
   const [deleteDialog, setDeleteDialog] = useState(false);
 
+  const dateInput = useRef(null);
   const errorRef = useRef(null);
 
   // помилка вгорі, кнопка внизу — прокручуємо до повідомлення, щоб його не пропустили
@@ -55,7 +57,6 @@ function PpvProtocolFormFields({
   const [additionalInfo, setAdditionalInfo] = useState("");
   const [owner, setOwner] = useState(null);
 
-  const [certificates, setCertificates] = useState([]);
   const [storedCertificate, setStoredCertificate] = useState(null);
 
   const canEdit =
@@ -64,27 +65,7 @@ function PpvProtocolFormFields({
     ? [owner.last_name, owner.first_name].filter(Boolean).join(" ")
     : "";
 
-  useEffect(() => {
-    let active = true;
-    const t = window.setTimeout(() => {
-      if (!respondentId) {
-        setCertificates([]);
-        return;
-      }
-      testingApi
-        .listCertificates({ respondent_id: respondentId, page_size: 50 })
-        .then((res) => {
-          if (active) setCertificates(res.items || []);
-        })
-        .catch(() => {
-          if (active) setCertificates([]);
-        });
-    }, 0);
-    return () => {
-      active = false;
-      window.clearTimeout(t);
-    };
-  }, [respondentId]);
+
 
   useEffect(() => {
     if (isNew) return;
@@ -122,6 +103,7 @@ function PpvProtocolFormFields({
   const collected = PROTOCOL_ITEMS.filter((i) => items[i.key]?.present).length;
 
   async function save() {
+    if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
       return;
@@ -251,31 +233,16 @@ function PpvProtocolFormFields({
                     <span className="field-label">
                       Дата протоколу <span className="req">*</span>
                     </span>
-                    <DateField
+                    <DateField inputRef={dateInput} aria-label="Дата протоколу"
                       value={protocolDate}
                       onChange={(v) => setProtocolDate(v)}
                     />
                   </label>
-                  <label className="field">
-                    <span className="field-label">
-                      Довідка про результати ППВ
-                    </span>
-                    <select
-                      className="select"
-                      value={certificateId}
-                      onChange={(e) => setCertificateId(e.target.value)}
-                    >
-                      <option value="">— Не прив'язано —</option>
-                      {includeLinked(certificates, storedCertificate).map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {certificateLabel(c)}
-                        </option>
-                      ))}
-                    </select>
-                    {!respondentId && (
-                      <div className="hint">Спочатку оберіть респондента</div>
-                    )}
-                  </label>
+                  <LinkedRecordSelect
+                    label="Довідка про результати ППВ" respondentId={respondentId}
+                    list={testingApi.listCertificates} dateField="certificate_date" format={certificateLabel} stored={storedCertificate}
+                    value={certificateId} onChange={setCertificateId}
+                  />
                 </div>
               </div>
 

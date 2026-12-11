@@ -104,8 +104,11 @@ async def person_assessments(
     id: UUID,
     service: FromDishka[QuestionnaireService],
     user: User = Depends(AuthenticatePsychologist()),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(100, ge=1, le=100),
+    search: str = Query("", max_length=200),
 ):
-    return await WorkflowService(service).for_person(id, user)
+    return await WorkflowService(service).for_person(id, user, offset, limit, search)
 
 
 @router.get("/attempts/{id}/assessment")

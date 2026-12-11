@@ -35,6 +35,7 @@ function payload(d) {
   };
 }
 export default function TrainingSessionForm({
+  unitListId,
   eventId,
   onClose,
   closeLabel = "Закрити",
@@ -262,6 +263,7 @@ export default function TrainingSessionForm({
                         locked ||
                         (!!data.plan_id && ["unit", "topic"].includes(key))
                       }
+                      list={key === "unit" ? unitListId : undefined}
                       maxLength={max}
                       value={data[key]}
                       onChange={(e) => change(key, e.target.value)}

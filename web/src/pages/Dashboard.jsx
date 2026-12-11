@@ -7,9 +7,10 @@ import {
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { events, tasks, users } from "../api/index.js";
-import { ACTIVITY_TYPES, AFFIRMATIONS, TASK_STATUSES } from "../data.js";
+import { ACTIVITY_TYPES, TASK_STATUSES } from "../data.js";
 import { StatusBadge } from "../components/StatusBadge.jsx";
 import BrowserNotes from "../components/BrowserNotes.jsx";
+import WorkspaceOrganizer from "../components/WorkspaceOrganizer.jsx";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 import WorkQueue from "../components/WorkQueue.jsx";
 import { CareRegistrationQueue } from "../components/CareCertificates.jsx";
@@ -83,12 +84,10 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
     const todayIso = isoDate(today);
     const weekStartIso = isoDate(new Date(today.getTime() - 6 * DAY_MS));
     const weekEndIso = isoDate(new Date(today.getTime() + 6 * DAY_MS));
-    const yearStartIso = isoDate(new Date(today.getFullYear(), 0, 1));
     return {
       todayIso,
       weekStartIso,
       weekEndIso,
-      yearStartIso,
       currentYear: today.getFullYear(),
       days: Array.from({ length: 6 }, (_, i) => {
         const d = new Date(today.getTime() + (i + 1) * DAY_MS);
@@ -115,9 +114,6 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
       }),
     };
   });
-  const [affirmation] = useState(
-    () => AFFIRMATIONS[Math.floor(Math.random() * AFFIRMATIONS.length)],
-  );
   const [loadError, setLoadError] = useState("");
   const [data, setData] = useState({
     todayEvents: null,
@@ -130,7 +126,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      const base = { is_archived: false };
+      const base = { is_archived: false, calendar_scope: "mine" };
       Promise.all([
         events.list({
           ...base,
@@ -157,19 +153,6 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
           status: "completed",
           page_size: 1,
         }),
-        events.list({
-          ...base,
-          date__gte: calendar.yearStartIso,
-          date__lte: calendar.todayIso,
-          page_size: 1,
-        }),
-        events.list({
-          ...base,
-          date__gte: calendar.yearStartIso,
-          date__lte: calendar.todayIso,
-          status: "completed",
-          page_size: 1,
-        }),
         events.list({ ...base, status: "overdue", page_size: 1 }),
         events.list({
           ...base,
@@ -187,8 +170,6 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
             upcoming,
             week,
             weekDone,
-            year,
-            yearDone,
             overdue,
             weekControlled,
             taskRes,
@@ -208,8 +189,6 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
               stats: {
                 weekTotal: week.total || 0,
                 weekDone: weekDone.total || 0,
-                yearTotal: year.total || 0,
-                yearDone: yearDone.total || 0,
                 overdue: overdue.total || 0,
                 upcoming: upcoming.total || 0,
                 weekControlled: weekControlled.total || 0,
@@ -228,8 +207,6 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
             stats: {
               weekTotal: 0,
               weekDone: 0,
-              yearTotal: 0,
-              yearDone: 0,
               overdue: 0,
               upcoming: 0,
               weekControlled: 0,
@@ -311,7 +288,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
               cap="заплановано вперед"
             />
             <Metric
-              label="Тиждень"
+              label="Останні 7 днів"
               value={stats ? `${stats.weekDone}/${stats.weekTotal}` : "…"}
               cap={
                 stats ? (
@@ -493,7 +470,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
 
         {/* Rail */}
         <aside className="dash-rail">
-          <QuoteCard quote={affirmation} />
+          <WorkspaceOrganizer userId={currentUser?.id} />
           <BrowserNotes key={currentUser?.id} userId={currentUser?.id} />
 
           {/* Дні народження */}
@@ -569,16 +546,5 @@ function ActivityChip({ value }) {
     <span className="act-chip" title={a.full}>
       {a.code}
     </span>
-  );
-}
-
-function QuoteCard({ quote }) {
-  const [text, ...rest] = (quote || "").split("\n");
-  return (
-    <div className="quote-card">
-      <div className="qc-label">Афірмація дня</div>
-      <div className="qc-text">«{text}»</div>
-      {rest.length > 0 && <div className="qc-author">{rest.join(" · ")}</div>}
-    </div>
   );
 }

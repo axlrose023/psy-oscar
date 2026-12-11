@@ -1,3 +1,4 @@
+import DateField from "../components/DateField.jsx";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { DraftStatus } from "../components/ProfessionalDraft.jsx";
@@ -111,16 +112,15 @@ const options = (list) =>
     </option>
   ));
 const getValues = (form) => Object.fromEntries(new FormData(form));
-function ReferralFields({ data = {} }) {
+function ReferralFields({ data = {}, dateProps }) {
   return (
     <fieldset className="care-fields">
       <label>
         Дата направлення
-        <input
-          type="date"
-          className="input"
+        <DateField aria-label="Дата направлення"
           name="dated"
           defaultValue={data.dated || ""}
+          {...dateProps}
         />
       </label>
       <label>
@@ -273,9 +273,7 @@ function CaseRegistrations() {
                 </label>
                 <label>
                   Дата реєстрації
-                  <input
-                    type="date"
-                    className="input"
+                  <DateField aria-label="Дата реєстрації"
                     name="registered"
                     defaultValue={todayLocal()}
                     min={chosen.issued}
@@ -436,7 +434,7 @@ export function CaseJournal() {
     show(true);
   }
   return (
-    <div className="page selection-page">
+    <div className="page selection-page selection-journal">
       <Header title="Справи ППВ">
         {list?.can_create && !create && (
           <button className="btn primary" onClick={begin}>
@@ -460,7 +458,7 @@ export function CaseJournal() {
             }}
             disabled={!!person}
           />
-          <ReferralFields />
+          <ReferralFields dateProps={{ onChange: () => mark(true) }} />
           {owner && <RelatedCases key={owner} person={owner} />}
           {requestError && <p role="alert">{requestError}</p>}
           <div className="care-actions">
@@ -525,11 +523,9 @@ export function CaseJournal() {
             ].map(([key, label, value]) => (
               <label className="field" key={key}>
                 <span className="field-label">{label}</span>
-                <input
-                  className="input"
-                  type="date"
+                <DateField aria-label={label}
                   value={value}
-                  onChange={(e) => filter(key, e.target.value)}
+                  onChange={(iso) => filter(key, iso)}
                 />
               </label>
             ))}
@@ -711,10 +707,10 @@ export function CaseDetail({ actions: openMaterial }) {
     dirty && Object.keys(draftFields).length > 0,
     draftMode && !!data?.can_write,
   );
-  function captureDraft(form) {
+  function captureDraft(form, changed = {}) {
     mark(true);
     if (!draftMode) return;
-    if (mode === "referral") setDraftFields(referral(form));
+    if (mode === "referral") setDraftFields({ ...referral(form), ...changed });
     else {
       const values = getValues(form);
       const fields = Object.fromEntries(
@@ -729,7 +725,7 @@ export function CaseDetail({ actions: openMaterial }) {
           .filter((name) => typeof values[name] === "string")
           .map((name) => [name, values[name]]),
       );
-      setDraftFields(fields);
+      setDraftFields({ ...fields, ...changed });
     }
   }
   function restoreDraft(fields) {
@@ -742,11 +738,11 @@ export function CaseDetail({ actions: openMaterial }) {
     }
     for (const [name, value] of Object.entries(fields)) {
       const input = formRef.current?.elements.namedItem(name);
-      if (!input || name === "action") continue;
+      if (!input || ["action", "dated", "occurred"].includes(name)) continue;
       if (input.type === "checkbox") input.checked = !!value;
       else input.value = value ?? "";
     }
-    captureDraft(formRef.current);
+    captureDraft(formRef.current, fields);
   }
   const journal = location.state?.journal;
   function edit(m) {
@@ -1032,7 +1028,9 @@ export function CaseDetail({ actions: openMaterial }) {
           className="care-card care-stack"
           onSubmit={submit}
           ref={formRef}
-          onChange={(e) => captureDraft(e.currentTarget)}
+          onChange={(e) => {
+            if (!e.target.closest(".datefield")) captureDraft(e.currentTarget);
+          }}
         >
           <h2>
             {
@@ -1048,7 +1046,10 @@ export function CaseDetail({ actions: openMaterial }) {
           {draftMode && (
             <DraftStatus draft={personalDraft} restore={restoreDraft} />
           )}
-          {mode === "referral" && <ReferralFields data={data.referral} />}
+          {mode === "referral" && <ReferralFields data={data.referral} dateProps={{
+            value: "dated" in draftFields ? draftFields.dated || "" : data.referral?.dated || "",
+            onChange: (dated) => captureDraft(formRef.current, { dated: dated || null }),
+          }} />}
           {mode === "action" && (
             <>
               <label>
@@ -1072,14 +1073,13 @@ export function CaseDetail({ actions: openMaterial }) {
               </label>
               <label>
                 Дата запису
-                <input
-                  className="input"
-                  type="date"
+                <DateField aria-label="Дата запису"
                   required
                   min={data.opened}
                   max={todayLocal()}
                   name="occurred"
-                  defaultValue={todayLocal()}
+                  value={draftFields.occurred ?? todayLocal()}
+                  onChange={(occurred) => captureDraft(formRef.current, { occurred })}
                 />
               </label>
               {act === "annual_review" && (
@@ -1358,11 +1358,10 @@ export function CaseDetail({ actions: openMaterial }) {
                 </label>
                 <label>
                   Дата документа
-                  <input
-                    className="input"
-                    type="date"
+                  <DateField aria-label="Дата документа"
                     max={todayLocal()}
                     name="issued"
+                    onChange={() => mark(true)}
                     defaultValue={todayLocal()}
                     required
                   />

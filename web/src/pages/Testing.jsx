@@ -1,4 +1,5 @@
 import { recordActivation } from "../lib/record-activation.js";
+import { countedNoun, scaleResultLabel } from "../lib/test-labels.js";
 import { useState, useEffect, useCallback, useRef } from "react";
 import useListView from "../hooks/useListView.js";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -11,14 +12,14 @@ import MethodicForm from "../components/MethodicForm.jsx";
 const PAGE_SIZE = 15;
 
 /** Шкали в таблиці: показуємо 3 перші + «ще N», інакше 16 факторів злипаються в кашу. */
-function ScaleCell({ scaleResults }) {
+function ScaleCell({ scaleResults, automatic }) {
   const entries = Object.entries(scaleResults || {});
   if (entries.length === 0) return <>—</>;
   const head = entries.slice(0, 3);
   const rest = entries.length - head.length;
   return (
     <>
-      {head.map(([k, v]) => `${k}: ${v}`).join(", ")}
+      {head.map(([k, v]) => <span className="result-scale-line" key={k}>{automatic ? scaleResultLabel(k) : k}: <b>{v}</b></span>)}
       {rest > 0 && <span className="sub">ще {rest}</span>}
     </>
   );
@@ -267,12 +268,12 @@ export default function TestingPage({
           : certificateList;
   const totalLabel =
     tab === "results"
-      ? "результатів"
+      ? countedNoun(total, "результат", "результати", "результатів")
       : tab === "interviews"
-        ? "бесід"
+        ? countedNoun(total, "бесіда", "бесіди", "бесід")
         : tab === "protocols"
-          ? "протоколів"
-          : "довідок";
+          ? countedNoun(total, "протокол", "протоколи", "протоколів")
+          : countedNoun(total, "довідка", "довідки", "довідок");
 
   return (
     <div className="page testing-journal">
@@ -296,15 +297,15 @@ export default function TestingPage({
           )}
           {tab === "methodics" && (
             <div className="page-counter">
-              <b>{methodics.length}</b> методик
+              <b>{methodics.length}</b> {countedNoun(methodics.length, "методика", "методики", "методик")}
             </div>
           )}
         </div>
         <div className="page-actions">
           {tab === "results" && (
             <button
-              className="btn ghost"
-              onClick={() => navigate("/questionnaires?new=1")}
+              className="btn primary"
+              onClick={() => navigate("/questionnaires?new=1" + (respondentFilter ? `&respondent=${respondentFilter}` : ""), {state: {returnTo: location.pathname + location.search}})}
             >
               Призначити тестування
             </button>
@@ -319,7 +320,7 @@ export default function TestingPage({
           )}
           {tab === "results" && (
             <button
-              className="btn primary"
+              className="btn ghost"
               onClick={() => onNewResult(respondentFilter || undefined)}
             >
               Внести результат вручну
@@ -539,7 +540,7 @@ export default function TestingPage({
                     )}
                   </td>
                   <td>
-                    <ScaleCell scaleResults={r.scale_results} />
+                    <ScaleCell scaleResults={r.scale_results} automatic={!!r.attempt_id} />
                     {r.attempt_id && (
                       <span className="sub">Автоматичний розрахунок</span>
                     )}

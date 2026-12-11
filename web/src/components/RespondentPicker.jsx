@@ -16,11 +16,14 @@ export default function RespondentPicker({
   disabled,
   activeOnly = false,
   required = true,
+  personRole = "respondent",
   label = "Респондент",
+  placeholder = "Знайти людину за прізвищем…",
   hint = "Шукайте за прізвищем, логіном або ІПН — далі оберіть зі списку",
 }) {
   const id = useId();
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(1);
   const [response, setResponse] = useState(null);
   const [selection, setSelection] = useState(null);
   const [retry, setRetry] = useState(0);
@@ -34,13 +37,14 @@ export default function RespondentPicker({
     selection && selection.value === value ? selection.person : null;
   const selectionError =
     selection && selection.value === value ? selection.error : "";
-  const current = response?.query === normalized ? response : null;
-  const loading = !!normalized && !current;
+  const requestKey = JSON.stringify([normalized, page, personRole, activeOnly, pageSize]);
+  const current = response?.key === requestKey ? response : null;
+  const loading = !current;
   const results = useMemo(
     () => current?.items.filter((person) => !excludeIds.includes(person.id)) || EMPTY_RESULTS,
     [current, excludeIds],
   );
-  const expanded = open && !!normalized && !disabled;
+  const expanded = open && (!!normalized || personRole === "psychologist") && !disabled && !value;
 
   useEffect(() => {
     if (!value || selected) return;
@@ -59,13 +63,14 @@ export default function RespondentPicker({
   }, [value, selected, selectionRetry]);
 
   useEffect(() => {
-    if (!normalized || disabled || value) return;
+    if (!expanded) return;
     let active = true;
     const timer = setTimeout(() => {
       users
         .list({
-          role: "respondent",
-          search: normalized,
+          role: personRole,
+          search: normalized || undefined,
+          page,
           page_size: pageSize,
           is_active: activeOnly ? true : undefined,
           is_archived: activeOnly ? false : undefined,
@@ -73,7 +78,7 @@ export default function RespondentPicker({
         .then((result) => {
           if (active) {
             setResponse({
-              query: normalized,
+              key: requestKey,
               items: result.items || [],
               total: result.total,
               error: "",
@@ -83,14 +88,14 @@ export default function RespondentPicker({
         })
         .catch((e) => {
           if (active)
-            setResponse({ query: normalized, items: [], error: e.message });
+            setResponse({ key: requestKey, items: [], error: e.message });
         });
     }, 250);
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [normalized, retry, activeOnly, disabled, value, pageSize]);
+  }, [expanded, normalized, retry, activeOnly, pageSize, page, personRole, requestKey]);
 
   useEffect(() => {
     const close = (e) => {
@@ -111,6 +116,7 @@ export default function RespondentPicker({
   function pick(person) {
     setSelection({ value: person.id, person, error: "" });
     setQuery("");
+    setPage(1);
     setResponse(null);
     setOpen(false);
     if (onSelectPerson) onSelectPerson(person);
@@ -120,6 +126,7 @@ export default function RespondentPicker({
   function clear() {
     setSelection(null);
     setQuery("");
+    setPage(1);
     setResponse(null);
     setOpen(false);
     onChange("");
@@ -131,8 +138,11 @@ export default function RespondentPicker({
       e.preventDefault();
       e.stopPropagation();
       setOpen(false);
-    } else if (e.key === "Tab") setOpen(false);
-    else if (e.key === "Enter" && expanded) {
+    } else if (expanded && ["PageDown", "PageUp"].includes(e.key)) {
+      e.preventDefault();
+      if (e.key === "PageDown" && page * pageSize < current?.total) setPage(page + 1);
+      if (e.key === "PageUp" && page > 1) setPage(page - 1);
+    } else if (e.key === "Enter" && expanded) {
       e.preventDefault();
       if (results[cursor]) pick(results[cursor]);
     } else if (["ArrowDown", "ArrowUp"].includes(e.key)) {
@@ -215,7 +225,9 @@ export default function RespondentPicker({
   }
 
   return (
-    <div className="field picker" ref={wrapRef}>
+    <div className="field picker" ref={wrapRef} onBlur={(e) => {
+      if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+    }}>
       <label className="field-label" htmlFor={`${id}-input`}>
         {label}{" "}
         {required && (
@@ -240,10 +252,11 @@ export default function RespondentPicker({
           }
           aria-required={required}
           aria-describedby={hint ? `${id}-hint` : undefined}
-          placeholder="Знайти людину за прізвищем…"
+          placeholder={placeholder}
           value={query}
           maxLength={200}
           onChange={(e) => {
+            setPage(1);
             setQuery(e.target.value);
             setOpen(true);
             setCursor(0);
@@ -306,14 +319,20 @@ export default function RespondentPicker({
           {!loading && !current?.error && !results.length && (
             <div className="picker-empty" role="status">
               {current?.items.length
-                ? "Усіх знайдених людей уже додано до заходу."
+                ? "На цій сторінці всіх людей уже додано."
+                : personRole === "psychologist" ? "Психологів не знайдено."
                 : "Нікого не знайдено. Уточніть пошук або додайте людину в розділі «Особовий склад»."}
             </div>
           )}
-          {current?.total > current?.items.length && (
-            <div className="picker-count" role="status">
-              Показано {results.length} із {current.total - (current.items.length - results.length)}. Уточніть ПІБ або
-              ІПН.
+          {(page > 1 || current?.total > pageSize) && (
+            <div className="picker-count picker-pagination">
+              {current && !current.error && <span role="status">
+                {page === 1 && !excludeIds.length ? `Показано ${results.length} із ${current.total}` : `Сторінка ${page} · Знайдено ${current.total}`}
+              </span>}
+              <button type="button" className="text-btn" disabled={page === 1}
+                onClick={() => { inputRef.current?.focus(); setPage(page - 1); }}>Назад</button>
+              <button type="button" className="text-btn" disabled={!current || page * pageSize >= current.total || !!current.error}
+                onClick={() => { inputRef.current?.focus(); setPage(page + 1); }}>Далі</button>
             </div>
           )}
         </div>

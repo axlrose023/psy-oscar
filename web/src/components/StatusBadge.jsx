@@ -1,15 +1,10 @@
 import { TASK_STATUSES, TASK_PRIORITIES } from "../data.js";
 
+import { EVENT_STATUSES } from "../lib/planning-calendar.js";
+
 export function StatusBadge({ status, solid }) {
-  const labels = {
-    draft:     "ЧЕРНЕТКА",
-    planned:   "ЗАПЛАН.",
-    completed: "ВИКОНАНО",
-    overdue:   "ПРОСТРОЧ.",
-    postponed: "ПЕРЕНЕС.",
-    cancelled: "СКАСОВ.",
-  };
-  return <span className={`badge ${status} ${solid ? "solid" : ""}`}>{labels[status] || status}</span>;
+  const label = EVENT_STATUSES.find((item) => item.value === status)?.label;
+  return <span className={`badge ${status} ${solid ? "solid" : ""}`}>{label || status}</span>;
 }
 
 export function TaskStatusBadge({ status }) {
