@@ -37,6 +37,13 @@ class PpvCertificateService(TestingManager):
     async def create_certificate(
         self, request: CreatePpvCertificateRequest, current_user: User
     ) -> PpvCertificate:
+        certificate = await self.prepare_certificate(request, current_user)
+        await self.uow.commit()
+        return await self.uow.ppv_certificates.get_by_id(certificate.id)
+
+    async def prepare_certificate(
+        self, request: CreatePpvCertificateRequest, current_user: User
+    ) -> PpvCertificate:
         await self._ensure_respondent_exists(request.respondent_id)
         await self._ensure_event_respondent(request.event_id, request.respondent_id)
         await self._ensure_related_respondent(
@@ -74,8 +81,7 @@ class PpvCertificateService(TestingManager):
         await self._record_certificate_history(
             certificate.id, current_user.id, "created", "Довідку про результати ППВ створено"
         )
-        await self.uow.commit()
-        return await self.uow.ppv_certificates.get_by_id(certificate.id)
+        return certificate
 
     async def get_certificates(
         self, params: PpvCertificatesPaginationParams, current_user: User

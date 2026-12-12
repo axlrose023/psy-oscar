@@ -16,6 +16,7 @@ import { encodeScan } from "../lib/scans.js";
 import { downloadBase64 } from "../lib/downloads.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
 import Icon from "../components/Icon.jsx";
+import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import RespondentPicker from "../components/RespondentPicker.jsx";
 import UnsavedNavigationGuard from "../components/UnsavedNavigationGuard.jsx";
 
@@ -25,11 +26,13 @@ const states = {
   closed: "Завершена",
   refused: "Участь припинено",
 };
+const reviewActions = ["annual_review", "repeat_basis"];
 const stages = ["Підготовка", "I", "II", "III", "IV", "V"];
 const actions = {
   create: "Зареєстровано справу",
   referral: "Уточнено направлення",
   attach: "Долучено матеріал",
+  material_created: "Створено й долучено матеріал",
   move_in: "Матеріал перенесено до справи",
   move_out: "Матеріал перенесено в іншу справу",
   file: "Долучено документ",
@@ -52,14 +55,14 @@ const decisions = {
   refuse: "Зафіксувати відмову",
   withdraw: "Зафіксувати припинення участі",
   pause: "Призупинити",
-  resume: "Поновити",
-  stage: "Записати проведений етап",
-  close: "Завершити справу",
+  resume: "Поновити участь",
+  stage: "Зафіксувати етап",
+  close: "Закрити справу",
   transfer: "Передати чинному психологу",
   minutes: "Зареєструвати підписаний протокол комісії",
   annual_review: "Перевірити попередній висновок",
   outgoing_referral: "Оформити направлення на позачерговий огляд",
-  repeat_basis: "Записати підставу повторної процедури",
+  repeat_basis: "Зафіксувати підставу повтору",
 };
 const materials = {
   event: "Захід календаря",
@@ -81,6 +84,7 @@ const fileKinds = {
   examination: "Матеріали обстеження",
   interview: "Матеріали бесіди",
   external_conclusion: "Попередній висновок іншого підрозділу",
+  certificate: "Довідка ППВ",
   signed_final: "Підсумкова довідка Г.II",
   signed_stage: "Довідка другого етапу Г.III",
   protocol: "Підписаний протокол",
@@ -116,7 +120,7 @@ function ReferralFields({ data = {}, dateProps }) {
   return (
     <fieldset className="care-fields">
       <label>
-        Дата направлення
+        <span>Дата направлення</span>
         <DateField aria-label="Дата направлення"
           name="dated"
           defaultValue={data.dated || ""}
@@ -124,7 +128,7 @@ function ReferralFields({ data = {}, dateProps }) {
         />
       </label>
       <label>
-        Номер направлення
+        <span>Номер направлення</span>
         <input
           className="input"
           name="number"
@@ -133,7 +137,7 @@ function ReferralFields({ data = {}, dateProps }) {
         />
       </label>
       <label>
-        Хто направив
+        <span>Хто направив</span>
         <input
           className="input"
           name="source"
@@ -142,7 +146,7 @@ function ReferralFields({ data = {}, dateProps }) {
         />
       </label>
       <label>
-        Вид діяльності за направленням
+        <span>Вид діяльності за направленням</span>
         <input
           className="input"
           name="description"
@@ -180,6 +184,18 @@ function CaseStatus({ state }) {
   return (
     <span className={`case-status case-status-${state}`}>{states[state]}</span>
   );
+}
+
+function repeatStatus({ phase, has_basis_document, redecision }) {
+  if (phase === "awaiting_decision")
+    return redecision ? "Потрібне повторне рішення" : "Очікує рішення керівника";
+  if (phase === "awaiting_basis")
+    return has_basis_document
+      ? "Очікує фіксації підстави керівником"
+      : "Очікує підписаного протоколу";
+  if (phase === "stopped") return "Повтор зупинено за рішенням керівника";
+  if (phase === "cleared") return "Підставу зафіксовано";
+  return null;
 }
 
 function CaseRegistrations() {
@@ -303,7 +319,7 @@ function RelatedCases({ person, current, transfer = false }) {
         page,
         offset = 0;
       do {
-        page = await selection.list({ respondent_id: person, state, offset });
+        page = await selection.list({ respondent_id: person, state, offset, ordinary_only: true });
         all = all.concat(page.items);
         offset += 25;
       } while (live && page.more);
@@ -355,22 +371,48 @@ function RelatedCases({ person, current, transfer = false }) {
 
 export function CaseJournal() {
   const [params, setParams] = useSearchParams(),
-    navigate = useNavigate();
+    navigate = useNavigate(),
+    location = useLocation();
   const person = params.get("respondent") || "",
     state = params.get("state") || "",
     offset = Math.max(0, Number(params.get("offset")) || 0);
   const since = params.get("since") || "",
     until = params.get("until") || "";
-  const [list, setList] = useState(null),
-    [err, error] = useState(""),
+  const [result, setResult] = useState(null),
+    [attempt, setAttempt] = useState(0),
     [create, show] = useState(false),
     [owner, setOwner] = useState(person),
     [busy, working] = useState(false),
     [id, setId] = useState(() => crypto.randomUUID()),
     [dirty, mark] = useState(false);
   const ownerFilter = params.get("owner") || "";
+  const review = params.get("review") || "";
   const query = params.toString();
+  const request = location.key + ":" + attempt;
+  const list = result?.request === request ? result.list : null;
+  const err = result?.request === request ? result.error : "";
+  const latestList = result?.latestList;
+  const listSection = useRef(null);
+  const listTitle = useRef(null);
+  const focusedReturn = useRef(false);
+  const returnFrom = location.state?.selectionReturn;
+  const unavailableReview = review && list?.can_review_selection === false;
+  const emptyPage = list && !list.items.length && offset > 0 && !!returnFrom && !unavailableReview;
   const [requestError, setRequestError] = useState("");
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [pendingCreate, setPendingCreate] = useState(null);
+  const submitting = useRef(false);
+  const selectionPerson = location.state?.selectionPerson;
+  const returnPath = safeReturn(location.state?.returnTo, null);
+  const destination = returnPath ? new URL(returnPath, window.location.origin) : null;
+  const fromPerson = typeof selectionPerson === "string"
+    && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(selectionPerson)
+    && destination?.origin === window.location.origin
+    && (destination.pathname === "/respondents/" + selectionPerson
+      || destination.pathname === "/respondents" && destination.searchParams.get("dossier") === selectionPerson);
+  const registerButton = useRef(null);
+  const registrationTitle = useRef(null);
+  const registrationForm = useRef(null);
   useEffect(() => {
     let live = true;
     selection
@@ -381,104 +423,166 @@ export function CaseJournal() {
         since: since || undefined,
         until: until || undefined,
         offset,
+        review: review || undefined,
       })
-      .then((r) => {
-        if (live) {
-          setList(r);
-          error("");
-        }
+      .then((list) => {
+        if (live) setResult({ request, list, latestList: list });
       })
       .catch((e) => {
-        if (live) {
-          error(e.message);
-          setList(null);
-        }
+        if (live) setResult((old) => ({ request, error: e.message, latestList: old?.latestList }));
       });
     return () => {
       live = false;
     };
-  }, [person, state, since, until, offset, ownerFilter]);
+  }, [request, person, state, since, until, offset, ownerFilter, review]);
+  useEffect(() => {
+    if (!emptyPage) return;
+    const next = new URLSearchParams(query);
+    const previous = Math.max(0, offset - 25);
+    if (previous) next.set("offset", previous);
+    else next.delete("offset");
+    setParams(next, {
+      replace: true,
+      state: { ...location.state, selectionReturn: { id: returnFrom.id } },
+    });
+  }, [emptyPage, offset, query, setParams, location.state, returnFrom]);
+  useEffect(() => {
+    if (!list || emptyPage || !returnFrom || focusedReturn.current) return;
+    const rows = Array.from(listSection.current.querySelectorAll(".case-list-link"));
+    const target = rows.find((row) => row.dataset.caseId === returnFrom.id)
+      || rows[returnFrom.index]
+      || listTitle.current;
+    target.focus();
+    focusedReturn.current = true;
+  }, [list, emptyPage, returnFrom]);
   function filter(key, value) {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
     else next.delete(key);
     if (key !== "offset") next.delete("offset");
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state: location.state });
+  }
+  function journalState(index = 0) {
+    return {
+      journal: "/selection?" + query,
+      journalState: location.state,
+      journalIndex: index,
+    };
   }
   async function save(e) {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     const form = e.currentTarget;
+    const body = pendingCreate || {
+      respondent_id: owner,
+      previous_id: form.elements.previous_id?.value || null,
+      referral: referral(form),
+    };
     working(true);
     setRequestError("");
     try {
-      const c = await selection.create(id, {
-        respondent_id: owner,
-        previous_id: form.elements.previous_id?.value || null,
-        referral: referral(form),
-      });
+      const c = await selection.create(id, body);
       mark(false);
       show(false);
       navigate("/selection/" + c.id, {
-        state: { journal: "/selection?" + query },
+        state: journalState(),
       });
     } catch (x) {
-      setRequestError(x.message);
+      const uncertain = !x.status || x.status >= 500;
+      setPendingCreate(uncertain ? body : null);
+      setRequestError(uncertain ? "Результат збереження невідомий. Повторіть той самий запит." : x.message);
     } finally {
+      submitting.current = false;
       working(false);
     }
   }
   function begin() {
-    setId(crypto.randomUUID());
-    setOwner(person);
-    setRequestError("");
-    show(true);
+    flushSync(() => {
+      setId(crypto.randomUUID());
+      setOwner(person);
+      setRequestError("");
+      setPendingCreate(null);
+      show(true);
+    });
+    registrationTitle.current?.focus();
+  }
+  function changeOwner(value) {
+    flushSync(() => {
+      setOwner(value);
+      mark(true);
+    });
+    if (value) {
+      registrationForm.current?.querySelector(".picker-chosen button")?.focus();
+    }
+  }
+  function cancel() {
+    flushSync(() => {
+      show(false);
+      mark(false);
+    });
+    registerButton.current?.focus();
   }
   return (
     <div className="page selection-page selection-journal">
+      {fromPerson && (
+        <Link className="selection-back" to={returnPath} state={location.state?.returnState}>
+          <Icon name="chevron" size={15} /> До картки респондента
+        </Link>
+      )}
       <Header title="Справи ППВ">
         {list?.can_create && !create && (
-          <button className="btn primary" onClick={begin}>
+          <button className="btn primary" ref={registerButton} onClick={begin}>
             Зареєструвати справу
           </button>
         )}
       </Header>
       <CaseRegistrations />
-      {create && (
+      {latestList?.writes_enabled === false && (
+        <p className="feedback info" role="status">Запис справ призупинено</p>
+      )}
+      {create && latestList?.writes_enabled !== false && (
         <form
           className="care-card care-stack selection-create"
+          ref={registrationForm}
+          aria-labelledby="selection-create-title"
           onSubmit={save}
           onChange={() => mark(true)}
         >
-          <h2>Реєстрація направлення</h2>
-          <RespondentPicker
-            value={owner}
-            onChange={(v) => {
-              setOwner(v);
-              mark(true);
-            }}
-            disabled={!!person}
-          />
-          <ReferralFields dateProps={{ onChange: () => mark(true) }} />
-          {owner && <RelatedCases key={owner} person={owner} />}
+          <h2 id="selection-create-title" ref={registrationTitle} tabIndex={-1}>
+            Реєстрація направлення
+          </h2>
+          <fieldset className="care-stack case-registration-fields" disabled={busy || !!pendingCreate}>
+            <RespondentPicker
+              value={owner}
+              onChange={changeOwner}
+              disabled={!!person}
+            />
+            <ReferralFields dateProps={{ onChange: () => mark(true) }} />
+            {owner && <RelatedCases key={owner} person={owner} />}
+            <p className="hint">Перевірка чинних висновків діє і без вибору попередньої справи.</p>
+          </fieldset>
           {requestError && <p role="alert">{requestError}</p>}
           <div className="care-actions">
             <button className="btn primary" disabled={!owner || busy}>
-              Зберегти справу
+              {pendingCreate ? "Повторити збереження" : "Зберегти справу"}
             </button>
-            <button
-              type="button"
-              className="btn ghost"
-              onClick={() => {
-                show(false);
-                mark(false);
-              }}
-            >
+            <button type="button" className="btn ghost" disabled={busy}
+              onClick={() => dirty || pendingCreate ? setConfirmCancel(true) : cancel()}>
               Скасувати
             </button>
           </div>
         </form>
       )}
-      <UnsavedNavigationGuard when={dirty && !busy} />
+      {confirmCancel && (
+        <ConfirmDialog title="Скасувати реєстрацію?"
+          message={pendingCreate ? "Перевірте журнал, щоб дізнатися результат збереження." : "Введені реквізити буде втрачено."}
+          confirmText="Закрити форму"
+          onCancel={() => setConfirmCancel(false)}
+          onConfirm={() => { setConfirmCancel(false); cancel(); }}
+        />
+      )}
+      <UnsavedNavigationGuard when={(dirty || !!pendingCreate) && !busy} />
       {!create && (
         <div className="case-filters" role="group" aria-label="Фільтри справ">
           <RespondentPicker
@@ -488,7 +592,7 @@ export function CaseJournal() {
             onChange={(v) => filter("respondent", v)}
             hint=""
           />
-          {!!list?.owners.length && (
+          {!!latestList?.owners.length && (
             <label className="field case-filter-owner">
               <span className="field-label">Відповідальний психолог</span>
               <select
@@ -497,7 +601,7 @@ export function CaseJournal() {
                 onChange={(e) => filter("owner", e.target.value)}
               >
                 <option value="">Усі</option>
-                {list.owners.map((o) => (
+                {latestList.owners.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name}
                   </option>
@@ -516,6 +620,16 @@ export function CaseJournal() {
               {options(states)}
             </select>
           </label>
+          {latestList?.can_review_selection && (
+            <label className="field case-filter-review">
+              <span className="field-label">Повторне ППВ</span>
+              <select aria-label="Повторне ППВ" className="select" value={review} onChange={(e) => filter("review", e.target.value)}>
+                <option value="">Усі справи</option>
+                <option value="mine">На моєму контролі</option>
+                <option value="decision">Очікує мого рішення</option>
+              </select>
+            </label>
+          )}
           <div className="case-filter-dates">
             {[
               ["since", "Від", since],
@@ -532,61 +646,75 @@ export function CaseJournal() {
           </div>
         </div>
       )}
-      {err && (
-        <p className="case-list-message" role="alert">
-          {err}
-        </p>
-      )}
-      {!list && !err && (
-        <p className="case-list-message" role="status">
-          Завантаження…
-        </p>
-      )}
-      {list && !list.items.length && (
-        <p className="case-list-message">Справ за цим відбором немає.</p>
-      )}
-      {!!list?.items.length && (
-        <ul className="case-list" aria-label="Справи ППВ">
-          {list.items.map((c) => (
-            <li key={c.id}>
-              <Link
-                className="case-list-link"
-                to={"/selection/" + c.id}
-                state={{ journal: "/selection?" + query }}
-              >
-                <span className="case-list-person">
-                  <strong>{c.person}</strong>
-                  <span>{number(c)}</span>
-                </span>
-                <span className="case-list-progress">
-                  <CaseStatus state={c.state} />
-                  <span>{c.stage ? "Етап " + stages[c.stage] : stages[0]}</span>
-                </span>
-                <span className="case-list-owner">{c.owner}</span>
-                <Icon name="chevron" size={17} />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      {(offset > 0 || list?.more) && (
-        <div className="care-actions">
-          <button
-            className="btn ghost"
-            disabled={!offset}
-            onClick={() => filter("offset", offset - 25)}
-          >
-            Назад
-          </button>
-          <button
-            className="btn ghost"
-            disabled={!list?.more}
-            onClick={() => filter("offset", offset + 25)}
-          >
-            Далі
-          </button>
-        </div>
-      )}
+      <section className="case-journal-list" aria-labelledby="case-journal-title" ref={listSection}>
+        <h2 id="case-journal-title" tabIndex={-1} ref={listTitle}>Журнал справ</h2>
+        {err && (
+          <div className="care-actions">
+            <p className="case-list-message" role="alert">{err}</p>
+            <button className="btn ghost" onClick={() => setAttempt(attempt + 1)}>Повторити</button>
+          </div>
+        )}
+        {(!list || emptyPage) && !err && (
+          <p className="case-list-message" role="status">
+            Завантаження…
+          </p>
+        )}
+        {list && !list.items.length && !emptyPage && (
+          <div className="care-actions">
+            <p className="case-list-message">Справ за цим відбором немає.</p>
+            {review && !list.can_review_selection && (
+              <button className="btn ghost" onClick={() => filter("review", "")}>Усі справи</button>
+            )}
+          </div>
+        )}
+        {!!list?.items.length && (
+          <ul className="case-list" aria-labelledby="case-journal-title">
+            {list.items.map((c, index) => (
+              <li key={c.id}>
+                <Link
+                  className="case-list-link"
+                  to={"/selection/" + c.id}
+                  state={journalState(index)}
+                  data-case-id={c.id}
+                >
+                  <span className="case-list-person">
+                    <strong>{c.person}</strong>
+                    <span>{number(c).replace(/^№ /, "№\u00a0")}{c.referral.number && " · " + fmtDate(c.opened)}</span>
+                  </span>
+                  <span className="case-list-progress">
+                    <CaseStatus state={c.state} />
+                    <span>{c.stage ? "Етап " + stages[c.stage] : stages[0]}</span>
+                    {repeatStatus(c) && <span className="case-list-review">{repeatStatus(c)}</span>}
+                  </span>
+                  <span className="case-list-owner">
+                    <span>Психолог</span>
+                    {c.owner}
+                  </span>
+                  <Icon name="chevron" size={17} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+        {!unavailableReview && (offset > 0 || list?.more) && (
+          <div className="care-actions">
+            <button
+              className="btn ghost"
+              disabled={!offset}
+              onClick={() => filter("offset", offset - 25)}
+            >
+              Назад
+            </button>
+            <button
+              className="btn ghost"
+              disabled={!list?.more}
+              onClick={() => filter("offset", offset + 25)}
+            >
+              Далі
+            </button>
+          </div>
+        )}
+      </section>
     </div>
   );
 }
@@ -674,7 +802,13 @@ export function CaseDetail({ actions: openMaterial }) {
     [act, setAct] = useState(""),
     [fk, setFk] = useState("referral"),
     [conflict, setConflict] = useState(null),
-    [notice, notify] = useState("");
+    [pendingAction, setPendingAction] = useState(null),
+    [notice, notify] = useState(""),
+    [chooseMaterial, setChooseMaterial] = useState(false),
+    [materialOpen, setMaterialOpen] = useState(false),
+    [savedMaterial, setSavedMaterial] = useState(null);
+  const materialChoice = useRef(null);
+  const inventoryTitle = useRef(null);
   useEffect(() => {
     let live = true;
     selection
@@ -693,6 +827,20 @@ export function CaseDetail({ actions: openMaterial }) {
     };
   }, [id]);
   const formRef = useRef(null);
+  const formTitleRef = useRef(null);
+  const formTrigger = useRef(null);
+  const savedMessage = useRef(null);
+  useEffect(() => {
+    if (savedMaterial) {
+      (document.getElementById("case-material-" + savedMaterial) || inventoryTitle.current)?.focus();
+    } else if (notice) savedMessage.current?.focus();
+  }, [notice, savedMaterial]);
+  useEffect(() => {
+    if (chooseMaterial) materialChoice.current?.focus();
+  }, [chooseMaterial]);
+  useEffect(() => {
+    if (mode) formTitleRef.current?.focus();
+  }, [mode]);
   const [draftFields, setDraftFields] = useState({});
   const draftMode = mode === "referral" || mode === "action";
   const personalDraft = useProfessionalDraft(
@@ -730,7 +878,7 @@ export function CaseDetail({ actions: openMaterial }) {
   }
   function restoreDraft(fields) {
     if (mode === "action") {
-      if (!allowed.includes(fields.action)) {
+      if (!editable || !allowed.includes(fields.action)) {
         error("Дія у чернетці більше недоступна для цієї справи.");
         return false;
       }
@@ -745,20 +893,50 @@ export function CaseDetail({ actions: openMaterial }) {
     captureDraft(formRef.current, fields);
   }
   const journal = location.state?.journal;
-  function edit(m) {
+  const signedCertificateMode = mode === "signed-certificate";
+  const fileMode = mode === "file" || signedCertificateMode;
+  function createMaterial(kind) {
+    setChooseMaterial(false);
+    setSavedMaterial(null);
+    notify("");
+    setMaterialOpen(true);
+    openMaterial.onCreateCaseMaterial({
+      kind,
+      case: data,
+      number: number(data),
+      onCancel: () => {
+        setMaterialOpen(false);
+        document.getElementById("case-create-material")?.focus();
+      },
+      onSaved: ({ case: updated, material_id }) => {
+        if (updated.id !== id) return;
+        setMaterialOpen(false);
+        load(updated);
+        const inInventory = updated.materials.some((item) => item.id === material_id);
+        notify(inInventory ? "Матеріал збережено й долучено" : "Матеріал збережено. У поточному описі його вже немає.");
+        if (inInventory) setSavedMaterial(material_id);
+      },
+    });
+  }
+  function edit(m, { action = "", file = "referral", trigger = m } = {}) {
+    if (m) formTrigger.current = "case-" + trigger;
     setMode(m);
+    setChooseMaterial(false);
+    setSavedMaterial(null);
     setDraftFields({});
     setConflict(null);
     setKey(crypto.randomUUID());
-    setAct("");
+    setAct(action);
     setKind("event");
-    setFk("referral");
+    setFk(file);
+    setPendingAction(null);
     mark(false);
     error("");
     notify("");
   }
   async function submit(e) {
     e.preventDefault();
+    if (!editable || busy || conflict || (mode === "action" && !allowed.includes(act))) return;
     const f = e.currentTarget,
       d = getValues(f),
       cmd = { revision: data.revision, request_id: key };
@@ -785,7 +963,7 @@ export function CaseDetail({ actions: openMaterial }) {
           kind,
           material_id: d.material_id,
         });
-      else if (mode === "file")
+      else if (fileMode)
         updated = await selection.file(id, {
           ...cmd,
           kind: fk,
@@ -805,8 +983,8 @@ export function CaseDetail({ actions: openMaterial }) {
           }),
           scan: await encodeScan(d.scan),
         });
-      else
-        updated = await selection.action(id, {
+      else {
+        const body = pendingAction || {
           ...cmd,
           action: act,
           occurred: d.occurred,
@@ -832,21 +1010,30 @@ export function CaseDetail({ actions: openMaterial }) {
           conflicts_checked: !!d.conflicts_checked,
           recording: d.recording || "unrecorded",
           document_id: d.document_id || null,
-        });
+        };
+        if (reviewActions.includes(act)) setPendingAction(body);
+        updated = await selection.action(id, body);
+      }
       load(updated);
       edit("");
       notify("Запис збережено");
     } catch (x) {
       error(x.message);
-      if (x.status === 409) {
+      if (x.status >= 400 && x.status < 500) setPendingAction(null);
+      if ([403, 404, 409].includes(x.status)) {
         try {
           const current = await selection.read(id);
           if (
             current.revision !== data.revision ||
-            current.annual?.version !== data.annual?.version
+            current.annual?.version !== data.annual?.version ||
+            current.can_review !== data.can_review ||
+            current.review_only !== data.review_only ||
+            current.can_write !== data.can_write ||
+            current.archived !== data.archived
           )
             setConflict(current);
         } catch (readError) {
+          if (readError.status === 404) load(null);
           error(readError.message);
         }
       }
@@ -868,7 +1055,10 @@ export function CaseDetail({ actions: openMaterial }) {
         <p role={err ? "alert" : "status"}>{err || "Завантаження справи…"}</p>
       </div>
     );
-  const editable = data.can_write && ["open", "paused"].includes(data.state);
+  const active = !data.archived && ["open", "paused"].includes(data.state);
+  const editable = data.can_write && active;
+  const annual = data.annual;
+  const status = active && annual ? repeatStatus(annual) : null;
   const endParticipation =
     data.consent.decision === "consent" ? "withdraw" : "refuse";
   let allowed =
@@ -884,7 +1074,7 @@ export function CaseDetail({ actions: openMaterial }) {
   if (data.can_transfer) {
     allowed.push("transfer", "minutes");
   }
-  if (data.can_review || data.can_transfer) {
+  if (data.can_review) {
     if (data.annual?.has_current) allowed.push("annual_review");
     if (data.previous_id || data.annual?.review_outcome === "allow")
       allowed.push("repeat_basis");
@@ -903,19 +1093,36 @@ export function CaseDetail({ actions: openMaterial }) {
         (key !== "repeat_basis" || data.annual.review_outcome === "allow"),
     );
   if (data.review_only)
-    allowed = allowed.filter((key) =>
-      ["annual_review", "repeat_basis"].includes(key),
-    );
+    allowed = allowed.filter((key) => reviewActions.includes(key));
+  let nextStep;
+  if (annual?.phase === "awaiting_decision" && data.can_review)
+    nextStep = { action: "annual_review" };
+  else if (annual?.phase === "awaiting_basis") {
+    if (annual.has_basis_document && data.can_review) nextStep = { action: "repeat_basis" };
+    else if (!annual.has_basis_document && !data.review_only) nextStep = { file: "protocol" };
+  } else if (!annual?.blocked && !data.review_only) {
+    if (allowed.includes("resume")) nextStep = { action: "resume" };
+    else if (!data.referral.number || !data.referral.dated ||
+      (data.stage === 1 && !data.referral.description?.trim())) nextStep = { referral: true };
+    else if (data.consent.decision !== "consent") {
+      nextStep = data.files.some((file) => file.kind === "consent")
+        ? { action: "consent" } : { file: "consent" };
+    } else if (allowed.includes("stage"))
+      nextStep = { action: "stage", label: "Зафіксувати етап " + stages[data.stage + 1] };
+    else if (allowed.includes("close"))
+      nextStep = data.files.some((file) => file.kind === "protocol")
+        ? { action: "close" } : { file: "protocol" };
+  }
   const docKinds = {
     minutes: ["protocol", "other"],
-    repeat_basis: ["protocol", "other"],
+    repeat_basis: data.review_only ? ["protocol"] : ["protocol", "other"],
     stage: ["referral", "examination", "interview", "protocol", "other"],
     close: ["protocol"],
     consent: ["consent"],
     withdraw: ["consent"],
     refuse: ["consent"],
   };
-  const book = journal?.startsWith("/selection?")
+  const book = safeReturn(journal, "").startsWith("/selection?")
     ? journal
     : "/selection?respondent=" + data.respondent_id;
   const origin = safeReturn(location.state?.returnTo, null);
@@ -926,7 +1133,9 @@ export function CaseDetail({ actions: openMaterial }) {
   function backLabel() {
     if (!origin) return "До журналу справ";
     if (location.state?.fromReport) return "До звіту";
-    if (origin.startsWith("/respondents/")) return "До картки респондента";
+    if (origin.startsWith("/respondents/") || (origin.startsWith("/respondents?") &&
+      new URLSearchParams(origin.split("?")[1]).get("dossier") === data.respondent_id))
+      return "До картки респондента";
     if (origin.startsWith("/selection/")) return "До справи";
     return "Повернутися";
   }
@@ -942,7 +1151,10 @@ export function CaseDetail({ actions: openMaterial }) {
       <Link
         className="selection-back"
         to={origin || book}
-        state={origin ? location.state?.returnState : undefined}
+        state={origin ? location.state?.returnState : {
+          ...location.state?.journalState,
+          selectionReturn: { id, index: location.state?.journalIndex },
+        }}
       >
         <Icon name="chevron" size={15} />{" "}
         {backLabel()}
@@ -951,6 +1163,7 @@ export function CaseDetail({ actions: openMaterial }) {
         <Link
           className="btn ghost case-person-link"
           to={"/respondents/" + data.respondent_id + "?section=certificates"}
+          state={caseOrigin}
         >
           <Icon name="user" size={17} /> <span>{data.person}</span>
           <Icon name="chevron" size={15} />
@@ -989,41 +1202,67 @@ export function CaseDetail({ actions: openMaterial }) {
             </div>
           )}
         </dl>
-        {data.annual?.has_current && (
+        {data.can_write === false && (
+          <p className="feedback info" role="status">Запис справ призупинено</p>
+        )}
+        {data.archived && <p className="hint">Картка респондента в архіві</p>}
+        {annual?.has_current && (
           <div className="feedback info" role="status">
-            <strong>
-              Попередній висновок ППВ від {fmtDate(data.annual.latest)}
-            </strong>
+            <strong>{status || "Чинний висновок ППВ"}</strong>
             <p>
-              {data.annual.blocked
-                ? data.annual.review_outcome === "allow"
-                  ? "Долучіть підписану підставу повторної процедури."
-                  : data.annual.review_outcome === "stop"
-                    ? "За рішенням керівника повторну процедуру зупинено."
-                    : "Перед продовженням потрібна перевірка уповноваженого керівника."
-                : "Підставу повторної процедури зареєстровано."}
+              Є чинний висновок ППВ від {fmtDate(annual.latest)}.
+              {active && annual.phase === "awaiting_decision" && " Перевірте матеріали справи."}
+              {active && annual.phase === "awaiting_basis" && (
+                annual.has_basis_document
+                  ? " Керівник перевіряє підписаний документ і дату перед фіксацією підстави."
+                  : " Відповідальний психолог долучає підписаний протокол, керівник фіксує підставу."
+              )}
+              {active && annual.phase === "cleared" && (
+                data.state === "paused" ? " Для продовження поновіть участь." : " Можна продовжити процедуру."
+              )}
             </p>
           </div>
+        )}
+        {active && data.owner_assigned === false && (
+          <p className="hint">
+            Перевірте закріплення ППВ. Для зміни відповідального зверніться до керівника центру.
+          </p>
         )}
         {data.previous_id && (
           <Link to={"/selection/" + data.previous_id} state={caseOrigin}>
             Попередня справа
           </Link>
         )}
-        {editable && !mode && allowed.length > 0 && (
+        {editable && !mode && (allowed.length > 0 || nextStep || !data.review_only) && (
           <div className="care-actions">
-            <button className="btn primary" onClick={() => edit("action")}>
-              Внести запис
-            </button>
-            {!data.review_only && (
-              <button className="btn ghost" onClick={() => edit("referral")}>
+            {nextStep && (
+              <button
+                id="case-primary-action"
+                className="btn primary"
+                onClick={() => edit(nextStep.action ? "action" : nextStep.file ? "file" : "referral", {
+                  ...nextStep, trigger: "primary-action",
+                })}
+              >
+                {nextStep.label || (nextStep.action
+                  ? decisions[nextStep.action]
+                  : nextStep.file === "protocol" ? "Долучити підписаний протокол"
+                  : nextStep.file === "consent" ? "Долучити підписану згоду" : "Уточнити направлення")}
+              </button>
+            )}
+            {allowed.some((action) => action !== nextStep?.action) && (
+              <button id="case-action" className="btn ghost" onClick={() => edit("action")}>
+                Внести запис
+              </button>
+            )}
+            {!data.review_only && !nextStep?.referral && (
+              <button id="case-referral" className="btn ghost" onClick={() => edit("referral")}>
                 Уточнити направлення
               </button>
             )}
           </div>
         )}
       </section>
-      {mode && (
+      {mode && editable && (
         <form
           className="care-card care-stack"
           onSubmit={submit}
@@ -1032,26 +1271,32 @@ export function CaseDetail({ actions: openMaterial }) {
             if (!e.target.closest(".datefield")) captureDraft(e.currentTarget);
           }}
         >
-          <h2>
+          <h2 tabIndex={-1} ref={formTitleRef}>
             {
               {
                 action: "Запис про процедуру",
                 referral: "Реквізити направлення",
                 file: "Долучити підписаний документ",
+                "signed-certificate": "Передати підписану довідку",
                 link: "Долучити матеріал з Oscar",
                 move: "Перенести матеріал до іншої справи",
               }[mode]
             }
           </h2>
-          {draftMode && (
+          {draftMode && !pendingAction && (
             <DraftStatus draft={personalDraft} restore={restoreDraft} />
           )}
-          {mode === "referral" && <ReferralFields data={data.referral} dateProps={{
-            value: "dated" in draftFields ? draftFields.dated || "" : data.referral?.dated || "",
-            onChange: (dated) => captureDraft(formRef.current, { dated: dated || null }),
-          }} />}
-          {mode === "action" && (
+          {mode === "referral" && (
             <>
+              <p className="hint">Зміна виду діяльності може потребувати нового рішення керівника.</p>
+              <ReferralFields data={data.referral} dateProps={{
+                value: "dated" in draftFields ? draftFields.dated || "" : data.referral?.dated || "",
+                onChange: (dated) => captureDraft(formRef.current, { dated: dated || null }),
+              }} />
+            </>
+          )}
+          {mode === "action" && (
+            <fieldset className="care-stack case-action-fields" disabled={!!pendingAction}>
               <label>
                 Дія
                 <select
@@ -1088,6 +1333,7 @@ export function CaseDetail({ actions: openMaterial }) {
                     Рішення
                     <select
                       name="review_outcome"
+                      aria-label="Рішення"
                       className="select"
                       required
                       defaultValue=""
@@ -1210,7 +1456,7 @@ export function CaseDetail({ actions: openMaterial }) {
                   />
                 </label>
               )}
-            </>
+            </fieldset>
           )}
           {mode === "move" && (
             <>
@@ -1258,7 +1504,7 @@ export function CaseDetail({ actions: openMaterial }) {
               <SourceField key={kind} id={id} kind={kind} choose={mark} />
             </>
           )}
-          {mode === "file" && (
+          {fileMode && (
             <>
               <div className="care-fields">
                 <label>
@@ -1269,13 +1515,15 @@ export function CaseDetail({ actions: openMaterial }) {
                     value={fk}
                     onChange={(e) => setFk(e.target.value)}
                   >
-                    {Object.entries(fileKinds).map(([value, label]) => (
+                    {Object.entries(fileKinds)
+                      .filter(([value]) => !signedCertificateMode || ["signed_final", "signed_stage"].includes(value))
+                      .map(([value, label]) => (
                       <option
                         key={value}
                         value={value}
                         disabled={
                           (isRegisteredForm(value) &&
-                            !data.registrars.length) ||
+                            !data.registrars?.length) ||
                           (data.annual?.blocked &&
                             ![
                               "external_conclusion",
@@ -1291,7 +1539,7 @@ export function CaseDetail({ actions: openMaterial }) {
                       </option>
                     ))}
                   </select>
-                  {!data.registrars.length && (
+                  {!data.registrars?.length && (
                     <span className="hint">
                       Для передання підписаної довідки Г.II або Г.III потрібен
                       призначений діловод.
@@ -1429,6 +1677,7 @@ export function CaseDetail({ actions: openMaterial }) {
                 {states[conflict.state]}
               </strong>
               <span>
+                {conflict.annual?.version !== annual?.version && "Склад чинних висновків змінився. "}
                 {conflict.history.at(-1)?.author} ·{" "}
                 {actions[conflict.history.at(-1)?.action]}
               </span>
@@ -1440,7 +1689,9 @@ export function CaseDetail({ actions: openMaterial }) {
                   setConflict(null);
                   setKey(crypto.randomUUID());
                   error("");
-                  if (!["open", "paused"].includes(conflict.state)) edit("");
+                  if (!conflict.can_write || conflict.archived ||
+                      !["open", "paused"].includes(conflict.state) ||
+                      (mode !== "action" && conflict.review_only)) edit("");
                 }}
               >
                 Прийняти актуальну редакцію
@@ -1449,13 +1700,16 @@ export function CaseDetail({ actions: openMaterial }) {
           )}
           {err && <p role="alert">{err}</p>}
           <div className="care-actions">
-            <button className="btn primary" disabled={busy || !!conflict}>
-              Зберегти запис
+            <button className="btn primary" disabled={busy || !!conflict || (mode === "action" && !!act && !allowed.includes(act))}>
+              {pendingAction && !busy ? "Повторити збереження" : "Зберегти запис"}
             </button>
             <button
               className="btn ghost"
               type="button"
-              onClick={() => edit("")}
+              onClick={() => {
+                flushSync(() => edit(""));
+                document.getElementById(formTrigger.current)?.focus();
+              }}
             >
               Скасувати
             </button>
@@ -1463,12 +1717,12 @@ export function CaseDetail({ actions: openMaterial }) {
         </form>
       )}
       <UnsavedNavigationGuard
-        when={dirty && !busy && (mode !== "referral" || !personalDraft.saved)}
+        when={materialOpen || (dirty && !busy && (mode !== "referral" || !personalDraft.saved))}
       />
       {!mode && err && <p role="alert">{err}</p>}
-      {notice && <p role="status">{notice}</p>}
+      {notice && <p role="status" tabIndex={-1} ref={savedMessage}>{notice}</p>}
       <section className="care-card case-inventory">
-        <h2>Опис справи</h2>
+        <h2 tabIndex={-1} ref={inventoryTitle}>Опис справи</h2>
         {!data.files.length && !data.materials.length && (
           <p className="case-inventory-empty">
             Документів і матеріалів ще немає.
@@ -1482,6 +1736,7 @@ export function CaseDetail({ actions: openMaterial }) {
           >
             {formTitle(x)} · {fmtDate(x.issued)} · {x.pages} стор.{" "}
             {x.number && " · № " + x.number}
+            {x.registered && " · Зареєстровано " + fmtDate(x.registered)}
             {x.awaiting && " · Передано на реєстрацію"}
             {x.origin_unit &&
               " · " +
@@ -1491,7 +1746,7 @@ export function CaseDetail({ actions: openMaterial }) {
           </button>
         ))}
         {data.materials.map((x) => (
-          <div key={x.kind + x.id}>
+          <div key={x.kind + x.id} tabIndex={-1} id={"case-material-" + x.id}>
             {typed[x.kind] || ["assessment", "attempt"].includes(x.kind) ? (
               <button
                 className="btn ghost"
@@ -1518,22 +1773,44 @@ export function CaseDetail({ actions: openMaterial }) {
           <div className="case-inventory-actions">
             {editable && !mode && (
               <div className="care-actions">
-                <button className="btn ghost" onClick={() => edit("file")}>
+                <button id="case-file" className="btn ghost" onClick={() => edit("file")}>
                   Долучити скан
                 </button>
+                {openMaterial?.onCreateCaseMaterial && (
+                  <button id="case-create-material" className="btn ghost" disabled={data.annual?.blocked}
+                    aria-expanded={chooseMaterial} onClick={() => setChooseMaterial(!chooseMaterial)}>
+                    Створити матеріал
+                  </button>
+                )}
+                {!!data.registrars?.length && (
+                  <button id="case-signed-certificate" className="btn ghost" disabled={data.annual?.blocked}
+                    onClick={() => edit("signed-certificate", { file: "signed_final" })}>
+                    Передати підписану довідку
+                  </button>
+                )}
                 {data.can_transfer && !!data.materials.length && (
-                  <button className="btn ghost" onClick={() => edit("move")}>
+                  <button id="case-move" className="btn ghost" onClick={() => edit("move")}>
                     Перенести матеріал
                   </button>
                 )}
                 <button
                   className="btn ghost"
                   disabled={data.annual?.blocked}
+                  id="case-link"
                   onClick={() => edit("link")}
                 >
                   Обрати матеріал з Oscar
                 </button>
               </div>
+            )}
+            {chooseMaterial && editable && !data.annual?.blocked && (
+              <fieldset className="care-actions case-material-choice">
+                <legend>Матеріал для цієї справи</legend>
+                {["interview", "certificate", "protocol"].map((kind, index) => (
+                  <button key={kind} className="btn ghost" ref={index === 0 ? materialChoice : null}
+                    onClick={() => createMaterial(kind)}>{materials[kind]}</button>
+                ))}
+              </fieldset>
             )}
             <div className="care-actions">
               <button

@@ -312,6 +312,7 @@ class RespondentDossierResponse(BaseModel):
     days_until_ppv_expiry: int | None = None
     ppv_locked: bool = False
     can_view_care: bool = False
+    can_open_selection: bool = False
     can_view_summary: bool = False
     can_view_testing_report: bool = False
     can_assign_questionnaires: bool = False

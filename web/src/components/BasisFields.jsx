@@ -1,10 +1,5 @@
 import DateField from "./DateField.jsx";
-const bases = {
-  "": "Не вказано",
-  self: "Самозвернення",
-  referral: "Направлення керівника",
-  psychologist: "Ініціатива психолога",
-};
+import { visitBasisLabels } from "../lib/people.js";
 export default function BasisFields({ notes, setNotes, disabled = false }) {
   const set = (key, value) => setNotes((old) => ({ ...old, [key]: value }));
   return (
@@ -24,7 +19,7 @@ export default function BasisFields({ notes, setNotes, disabled = false }) {
             }))
           }
         >
-          {Object.entries(bases).map(([v, n]) => (
+          {Object.entries(visitBasisLabels).map(([v, n]) => (
             <option key={v} value={v}>
               {n}
             </option>

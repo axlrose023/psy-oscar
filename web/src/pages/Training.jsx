@@ -85,7 +85,9 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
   const trainingReturn = returnReport || safeReturn(state?.trainingReturn, null);
   function closeSession() {
     if (trainingReturn) {
-      navigate(trainingReturn, { state: state.returnState });
+      navigate(trainingReturn, { state: state.trainingTask
+        ? { ...state.returnState, reopenTask: state.trainingTask }
+        : state.returnState });
       return;
     }
     setParams(

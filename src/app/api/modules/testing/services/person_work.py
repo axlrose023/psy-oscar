@@ -29,6 +29,7 @@ from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.recovery.service import personal_event
 from app.api.modules.selection.models import SelectionCase
+from app.api.modules.selection.routes import can_open_selection
 from app.api.modules.selection.routes import visible as visible_case
 from app.api.modules.testing.interactive.models import QuestionnaireAttempt as Attempt
 from app.api.modules.testing.interactive.models import QuestionnaireVersion
@@ -487,6 +488,7 @@ async def timeline(
     return {
         "items": items,
         "can_view_care": care_scope,
+        "can_open_selection": await can_open_selection(db, user, person, granted_scopes),
         **await dossier_access(db, user, person, granted_scopes),
         "next": f"{last['day'] or ''}|{last['kind']}|{hour or ''}|{last['id']}"
         if last

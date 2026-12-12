@@ -605,16 +605,96 @@
 .case-history > p {
   margin: 10px 0 0;
 }
+.selection-journal {
+  --case-inset: 20px;
+  max-width: 76rem;
+  margin-inline: 0;
+}
 .selection-create {
-  width: 100%;
-  max-width: 55rem;
+  container: selection-registration / inline-size;
+  padding: var(--case-inset);
+}
+.selection-create > h2 {
+  justify-self: start;
+}
+.case-material-drawer .ef-head-left {
+  min-width: 0;
+}
+.case-material-drawer .ef-head-title {
+  overflow-wrap: anywhere;
+}
+.case-material-drawer .ef-head-right {
+  flex-shrink: 0;
+}
+.case-material-drawer .ef-footer-actions {
+  flex-wrap: wrap;
+}
+.case-registration-fields,
+.case-material-choice {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.case-material-choice legend {
+  margin-bottom: 8px;
+  font-weight: 600;
+}
+.case-inventory [id^="case-material-"]:focus-visible {
+  outline: 2px solid var(--focus, #285d57);
+  outline-offset: 3px;
+}
+.app .case-registration-fields > .picker {
+  max-width: 40rem;
+  margin: 0;
+}
+.selection-create .picker label.field-label {
+  display: block;
+}
+.selection-create .picker .req {
+  margin-inline-start: 0;
+}
+.selection-create .care-fields {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+.selection-create .care-fields > label:not(.care-check) {
+  grid-row: span 2;
+  grid-template-rows: subgrid;
+  row-gap: .3rem;
+}
+.selection-create .care-fields > label > span {
+  align-self: end;
+}
+.selection-create .care-fields :is(.input, .datefield) {
+  align-self: start;
+}
+.selection-create .care-fields .input {
+  height: 40px;
+}
+.selection-create .care-check {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
+.case-registration-fields > label {
+  width: min(100%, 40rem);
+}
+@container selection-registration (min-width: 36rem) {
+  .selection-create .care-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container selection-registration (min-width: 56rem) {
+  .selection-create .care-fields {
+    grid-template-columns: 11rem 14rem minmax(0, 1fr) minmax(0, 1.3fr);
+  }
 }
 .case-filters {
   display: flex;
   align-items: flex-end;
   flex-wrap: wrap;
   gap: 12px;
-  padding: 14px;
+  padding: 14px var(--case-inset);
   border: 1px solid var(--line);
   border-radius: 5px;
   background: #f7f7f3;
@@ -633,6 +713,9 @@
 .case-filter-state {
   flex: 0 1 9rem;
 }
+.case-filter-review {
+  flex: 0 1 13rem;
+}
 .case-filter-dates {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -642,6 +725,19 @@
 }
 .case-filter-dates .input {
   min-width: 0;
+}
+.case-journal-list {
+  container: selection-cases / inline-size;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.selection-create + .case-journal-list {
+  margin-top: 6px;
+}
+.case-journal-list > h2 {
+  margin: 0;
+  padding-inline: calc(var(--case-inset) + 1px);
 }
 .case-list {
   margin: 0;
@@ -655,11 +751,11 @@
 }
 .case-list-link {
   display: grid;
-  grid-template-columns: minmax(0, 1.65fr) minmax(0, 0.9fr) minmax(0, 1fr) auto;
-  grid-template-areas: "person progress owner arrow";
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "person arrow" "progress arrow" "owner arrow";
   align-items: center;
   gap: 8px 20px;
-  padding: 12px 14px;
+  padding: 12px var(--case-inset);
   color: var(--text);
   text-decoration: none;
 }
@@ -672,7 +768,7 @@
   outline-offset: -2px;
 }
 .case-list-person,
-.case-list-progress {
+.case-list-owner {
   display: grid;
   justify-items: start;
   gap: 3px;
@@ -683,6 +779,11 @@
 }
 .case-list-progress {
   grid-area: progress;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-width: 0;
 }
 .case-list-owner {
   grid-area: owner;
@@ -693,9 +794,20 @@
 }
 .case-list-person > span,
 .case-list-progress > span:not(.case-status),
-.case-list-owner {
+.case-list-owner > span {
   color: var(--text-dim);
   font-size: 13px;
+}
+.case-action-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.case-list-progress > .case-list-review {
+  flex-basis: 100%;
+  color: var(--text);
+  font-weight: 600;
 }
 .case-status {
   padding: 3px 8px;
@@ -715,7 +827,7 @@
 }
 .case-list-message {
   margin: 0;
-  padding: 14px;
+  padding: 14px var(--case-inset);
   border: 1px solid var(--line);
   border-radius: 5px;
   color: var(--text-dim);
@@ -723,7 +835,21 @@
 .case-list-message[role="alert"] {
   color: var(--danger);
 }
+@container selection-cases (min-width: 46rem) {
+  .case-list-link {
+    grid-template-columns: minmax(0, 1fr) 12rem 16rem auto;
+    grid-template-areas: "person progress owner arrow";
+  }
+  .case-list-progress {
+    display: grid;
+    justify-items: start;
+    gap: 3px;
+  }
+}
 @media (max-width: 720px) {
+  .selection-journal {
+    --case-inset: 16px;
+  }
   .case-filters > .picker {
     flex-basis: 100%;
     max-width: none;
@@ -732,18 +858,11 @@
   .case-filter-owner {
     flex: 1 1 8rem;
   }
+  .case-filter-review {
+    flex-basis: 100%;
+  }
   .case-filter-dates {
     flex: 1 1 16rem;
-  }
-  .case-list-link {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "person arrow" "progress arrow" "owner arrow";
-  }
-  .case-list-progress {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 4px 8px;
   }
 }
 .respondent-report {
@@ -1398,3 +1517,28 @@
 .additional-work-summary dd { margin: 3px 0 0; overflow-wrap: anywhere; }
 .planning-confirm .additional-number { max-width: 9rem; }
 .additional-history-change { display: block; overflow-wrap: anywhere; }
+
+/* На телефоні дії психолога мають залишатися видимими без прокручування таблиці. */
+@media (max-width: 700px) {
+  .psychologist-directory { overflow: visible; }
+  .psychologist-directory .psychologist-table,
+  .psychologist-directory tbody { display: block; width: 100%; min-width: 0; }
+  .psychologist-directory thead {
+    position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+    overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0;
+  }
+  .psychologist-directory tbody tr {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 16px; padding: 16px; border-bottom: 1px solid var(--border, #d5d6cb);
+  }
+  .psychologist-directory tbody td {
+    display: block; min-width: 0; padding: 0; border: 0; overflow-wrap: anywhere;
+  }
+  .psychologist-directory tbody td::before {
+    content: attr(data-label); display: block; margin-bottom: 4px;
+    color: var(--text-dim); font-size: 12px;
+  }
+  .psychologist-directory tbody td:first-child,
+  .psychologist-directory tbody td:last-child { grid-column: 1 / -1; }
+  .psychologist-directory .respondent-row-actions { justify-content: flex-start; flex-wrap: wrap; }
+}

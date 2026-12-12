@@ -1,5 +1,10 @@
+from uuid import uuid4
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
+
+from app.api.modules.users.models import PersonnelCategoryFact, User
 
 
 @pytest.mark.asyncio
@@ -127,6 +132,67 @@ class TestCreateUser:
         resp = await client.post(self.endpoint, json=payload, headers=headers)
 
         assert resp.status_code == 422
+
+
+async def test_respondent_registration_saves_the_whole_card_once(
+    client, authenticated_psychologist, session
+):
+    headers = {"Authorization": "Bearer " + authenticated_psychologist["access_token"]}
+    request_id = str(uuid4())
+    profile = {
+        "first_name": "Тест",
+        "last_name": "Реєстрація",
+        "tax_number": "0123456789",
+        "department": " Відділ  А ",
+        "personnel_category": "employee",
+    }
+    payload = {
+        "username": "test-initial-registration",
+        "password": "Testpass123",
+        "registration": {"request_id": request_id, "profile": profile},
+    }
+    first = await client.post("/users", headers=headers, json=payload)
+    assert first.status_code == 201
+    assert first.json()["id"] == request_id
+    replay = await client.post("/users", headers=headers, json=payload)
+    assert replay.status_code == 201
+    assert replay.json()["id"] == request_id
+
+    changed = {
+        **payload,
+        "registration": {"request_id": request_id, "profile": {**profile, "last_name": "Змінено"}},
+    }
+    conflict = await client.post("/users", headers=headers, json=changed)
+    assert conflict.status_code == 409
+    assert conflict.json()["detail"]["saved_respondent_id"] == request_id
+
+    person = await session.scalar(select(User).where(User.username == payload["username"]))
+    assert person and person.tax_number == profile["tax_number"]
+    assert person.first_name == profile["first_name"]
+    assert person.department_key == "відділ а"
+    facts = await session.scalars(
+        select(PersonnelCategoryFact).where(PersonnelCategoryFact.person_id == person.id)
+    )
+    assert [fact.category for fact in facts] == ["employee"]
+
+    payload["username"] = "test-duplicate-registration"
+    payload["registration"]["request_id"] = str(uuid4())
+    duplicate = await client.post("/users", headers=headers, json=payload)
+    assert duplicate.status_code == 409
+    assert "ІПН уже існує" in duplicate.json()["detail"]
+
+    payload["username"] = "test-invalid-registration"
+    payload["registration"]["request_id"] = str(uuid4())
+    profile["tax_number"] = "9876543210"
+    profile["personnel_category"] = "family"
+    invalid = await client.post("/users", headers=headers, json=payload)
+    assert invalid.status_code == 422
+    rejected = await session.scalars(
+        select(User).where(
+            User.username.in_(["test-invalid-registration", "test-duplicate-registration"])
+        )
+    )
+    assert not list(rejected)
 
 
 @pytest.mark.parametrize("value", ["абвГ", "тількималі", "ТІЛЬКИВЕЛИКІ", "Аа" * 11])

@@ -10,9 +10,10 @@ import CareCertificates from "../components/CareCertificates.jsx";
 import { AppointmentForm } from "../components/CareHistory.jsx";
 import UnsavedNavigationGuard from "../components/UnsavedNavigationGuard.jsx";
 import { StatusBadge } from "../components/StatusBadge.jsx";
-import { fmtDate, todayLocal } from "../lib/people.js";
+import { certificateTime, fmtDate, todayLocal, visitBasisLabels } from "../lib/people.js";
 import { downloadBase64 } from "../lib/downloads.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
+import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 
 const services = {
   consultation: "Консультаційна бесіда",
@@ -317,6 +318,7 @@ export function PlanFields({ plan, disabled, change, results }) {
 }
 
 function CareEditor({ initial, user, onOpenEvent }) {
+  const processWorkspace = useProcessWorkspace(user, { retainNavigation: true });
   const [showHistory, setShowHistory] = useState(false);
   const navigate = useNavigate(),
     location = useLocation();
@@ -331,10 +333,14 @@ function CareEditor({ initial, user, onOpenEvent }) {
     [correct, setCorrect] = useState(false),
     [reason, setReason] = useState("");
   const [stale, setStale] = useState(null);
+  const [visitFeedback, setVisitFeedback] = useState(false);
+  const repair = v.status === "completed" && !v.occurred;
   const [planChanged, setPlanChanged] = useState(false);
   const dirty = JSON.stringify(notes) !== JSON.stringify(v.notes);
   const closed = !v.can_write || v.archived || v.status === "cancelled";
+  const canAssign = v.can_assign_tests && !closed && !v.occurred && v.status !== "completed";
   const readOnly = closed || (v.status === "completed" && !correct);
+  const planEnded = v.plan && v.plan.notes.state !== "active";
   const planLocked = closed || (!!v.plan && v.plan.notes.state !== "active");
   const visitDraft = useProfessionalDraft(
     "visit",
@@ -366,14 +372,14 @@ function CareEditor({ initial, user, onOpenEvent }) {
       navigate(
         safeReturn(
           location.state?.returnTo,
-          `/respondents/${v.respondent_id}?section=care`,
+          `/respondents/${v.respondent_id}?section=${processWorkspace ? "work" : "care"}`,
         ),
         { state: location.state?.returnState },
       );
     }
   }
-  function openNextVisit(id) {
-    navigate("/care/visits/" + id, {
+  function openCareSubject(id, subject = "visits") {
+    navigate(`/care/${subject}/${id}`, {
       state: {
         returnTo: location.pathname + location.search,
         returnState: location.state,
@@ -388,9 +394,10 @@ function CareEditor({ initial, user, onOpenEvent }) {
     if (originPath.startsWith("/care/visits/")) return "До попереднього прийому";
     if (originPath.startsWith("/care/plans/")) return "До плану допомоги";
     if (originPath.startsWith("/respondents/")) return "До картки респондента";
-    return "До супроводу";
+    return processWorkspace ? "До картки респондента" : "До супроводу";
   }
-  async function act(fn) {
+  async function act(fn, atVisit = false) {
+    setVisitFeedback(atVisit);
     setBusy(true);
     setError("");
     setMessage("");
@@ -419,13 +426,22 @@ function CareEditor({ initial, user, onOpenEvent }) {
         correction: reason,
       });
       setNotes(r.notes);
-      setV((old) => ({ ...old, ...r }));
-      if (complete) setV(await care.visit(v.event_id));
+      setV((old) => r.revision === old.revision ? { ...old, ...r } : {
+        ...old, ...r, registration_sent: null, can_register: false, registrars: [],
+        registration_unavailable: !!r.occurred,
+      });
       setReason("");
       setCorrect(false);
       setStale(null);
       setMessage(complete ? "Прийом завершено" : "Запис збережено");
-    });
+      try {
+        const fresh = await care.visit(v.event_id);
+        setV(fresh);
+        setNotes(fresh.notes);
+      } catch {
+        // The write succeeded. Leave registration disabled until it can be refreshed.
+      }
+    }, true);
   }
   function submitPlan(e) {
     e.preventDefault();
@@ -468,20 +484,59 @@ function CareEditor({ initial, user, onOpenEvent }) {
           <StatusBadge status={v.status} />
         </div>
         <p>
+          {v.control_reason ? "Контрольний прийом" : "Індивідуальний прийом"} ·{" "}
           {fmtDate(v.date)} {v.start_time?.slice(0, 5)} · {v.responsible}
         </p>
+        {v.control_reason && <p>Підстава контрольного прийому · {v.control_reason}</p>}
+        <div className="care-card care-stack">
+          <p>{v.plan
+            ? (planEnded ? (v.plan.notes.state === "declined" ? "Відмова від плану" : "План завершено") : "Прийом за чинним планом")
+            : v.plan_id ? "Прийом пов’язано з планом допомоги" : "Самостійний прийом"}</p>
+          {(v.plan || v.available_plan)?.notes.goals && (
+            <p>Ціль плану · {(v.plan || v.available_plan).notes.goals}</p>
+          )}
+          {(v.plan || v.available_plan) && (
+            <div className="care-actions">
+              <button
+                className={planEnded && !closed ? "btn primary" : "btn ghost"}
+                onClick={() => openCareSubject((v.plan || v.available_plan).id, "plans")}
+              >
+                {planEnded && !closed
+                  ? "До контрольного прийому в плані"
+                  : "Відкрити план допомоги"}
+              </button>
+              {v.available_plan && !v.plan && !closed && (
+                <button
+                  className="btn secondary"
+                  disabled={busy || dirty || planChanged}
+                  onClick={() =>
+                    act(async () => {
+                      await care.attach(v.event_id, v.available_plan.id);
+                      const fresh = await care.visit(v.event_id);
+                      setV(fresh);
+                      setPlan(fresh.plan.notes);
+                      setPlanOpen(true);
+                    })
+                  }
+                >
+                  Приєднати прийом до плану
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </header>
       {v.previous_summary && (
         <div className="care-card">
-          <h3>Попередній прийом · {fmtDate(v.previous_summary.date)}</h3>
+          <h3>Попередній прийом · {fmtDate(v.previous_summary.date)} {v.previous_summary.start_time?.slice(0, 5)}</h3>
           <div>{v.previous_summary.conclusion}</div>
           {v.previous_summary.homework && (
             <div>Домашнє завдання — {v.previous_summary.homework}</div>
           )}
         </div>
       )}
-      {error && <p role="alert">{error}</p>}
-      {message && <p role="status">{message}</p>}
+      {!visitFeedback && error && <p role="alert">{error}</p>}
+      {!visitFeedback && message && <p role="status">{message}</p>}
       {stale && (
         <details className="care-card">
           <summary>Збережена редакція</summary>
@@ -519,6 +574,9 @@ function CareEditor({ initial, user, onOpenEvent }) {
             </button>
           )}
         </div>
+        {repair && correct && (
+          <p className="hint">Підтвердьте, що прийом відбувся у вказану дату, і внесіть висновок.</p>
+        )}
         <fieldset disabled={busy || readOnly} className="care-stack">
           <div className="care-fields">
             <label>
@@ -569,7 +627,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
             />
           ))}
           <div className="care-stack">
-            <label className="field-check">
+            <label className="care-referral-toggle">
               <input
                 type="checkbox"
                 checked={!!notes.outgoing_referral}
@@ -668,15 +726,22 @@ function CareEditor({ initial, user, onOpenEvent }) {
         </fieldset>
         {!readOnly && (
           <div className="care-actions">
-            <button className="btn primary" disabled={busy}>
-              Зберегти запис
-            </button>
+            {!repair && (
+              <button className={v.occurred ? "btn primary" : "btn secondary"} disabled={busy}>
+                Зберегти запис
+              </button>
+            )}
             {!v.occurred && (
-              <button value="complete" className="btn ghost" disabled={busy}>
+              <button value="complete" className="btn primary" disabled={busy}>
                 Завершити прийом
               </button>
             )}
           </div>
+        )}
+        {visitFeedback && error && <p role="alert">{error}</p>}
+        {visitFeedback && message && <p role="status">{message}</p>}
+        {visitFeedback && message && v.occurred && (
+          <button type="button" className="btn ghost small" onClick={back}>{backLabel()}</button>
         )}
       </form>
       {v.testing?.length > 0 && (
@@ -728,14 +793,18 @@ function CareEditor({ initial, user, onOpenEvent }) {
           </ul>
         </section>
       )}
+      {canAssign && (dirty || planChanged) && (
+        <p className="hint">Збережіть зміни, щоб призначити тестування.</p>
+      )}
       <div className="care-actions">
-        {!closed && !v.occurred && v.can_assign_tests !== false && (
+        {canAssign && (
           <button
             className="btn ghost"
             disabled={dirty || planChanged}
             onClick={() =>
               navigate(
                 `/questionnaires?event=${v.event_id}&respondent=${v.respondent_id}&new=1`,
+                { state: { returnTo: location.pathname + location.search, returnState: location.state } },
               )
             }
           >
@@ -745,7 +814,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
         {v.next_id ? (
           <button
             className="btn ghost"
-            onClick={() => openNextVisit(v.next_id)}
+            onClick={() => openCareSubject(v.next_id)}
           >
             Відкрити наступний контакт
           </button>
@@ -758,28 +827,11 @@ function CareEditor({ initial, user, onOpenEvent }) {
               disabled={dirty || planChanged}
               onClick={() => setFollow(true)}
             >
-              Запланувати наступний контакт
+              {planEnded ? "Новий прийом поза планом" : "Запланувати наступний контакт"}
             </button>
           )
         )}
-        {v.available_plan && !v.plan && !closed && (
-          <button
-            className="btn ghost"
-            disabled={busy || dirty}
-            onClick={() =>
-              act(async () => {
-                await care.attach(v.event_id, v.available_plan.id);
-                const fresh = await care.visit(v.event_id);
-                setV(fresh);
-                setPlan(fresh.plan.notes);
-                setPlanOpen(true);
-              })
-            }
-          >
-            Продовжити чинний план
-          </button>
-        )}
-        {v.revision > 0 && !v.available_plan && !planOpen && !closed && (
+         {v.revision > 0 && !v.available_plan && !planOpen && !closed && (
           <button
             className="btn ghost"
             disabled={dirty}
@@ -793,8 +845,10 @@ function CareEditor({ initial, user, onOpenEvent }) {
         <AppointmentForm
           respondentId={v.respondent_id}
           previous={v.event_id}
+          planId={v.plan && !planEnded ? v.plan.id : undefined}
           onCancel={() => setFollow(false)}
-          onOpen={openNextVisit}
+          title={planEnded ? "Новий прийом поза планом" : undefined}
+          onOpen={openCareSubject}
         />
       )}
       {planOpen && (
@@ -807,22 +861,24 @@ function CareEditor({ initial, user, onOpenEvent }) {
               setPlanChanged(true);
             }}
           />
-          {v.plan && user.role === "admin" && !planLocked && (
+          {v.can_transfer_by_assignment && !planLocked && (
             <button
               type="button"
               className="btn ghost small"
               disabled={busy || planChanged || dirty}
               onClick={() =>
                 act(async () => {
-                  const p = await care.transfer(v.event_id, v.plan.revision);
-                  setV((old) => ({ ...old, plan: p }));
+                  await care.transfer(v.event_id, v.plan.revision);
+                  const updated = await care.visit(v.event_id);
+                  setV(updated);
+                  setPlan(updated.plan?.notes || emptyPlan());
                   setMessage(
                     "Відповідальний відповідає чинному закріпленню ПсС",
                   );
                 })
               }
             >
-              Передати чинному закріпленому психологу
+              Змінити за чинним закріпленням ПсС
             </button>
           )}
           <PlanFields
@@ -843,11 +899,47 @@ function CareEditor({ initial, user, onOpenEvent }) {
       {v.revision > 0 && (
         <section className="care-card">
           <h2>Документи прийому</h2>
+          {v.occurred && (
+            <>
+              <p>{visitBasisLabels[v.notes.basis] && v.notes.basis
+                ? [visitBasisLabels[v.notes.basis], v.notes.basis_detail, v.notes.referral_number].filter(Boolean).join(" · ")
+                : "Підставу не внесено"}</p>
+              {!v.notes.basis && (v.can_set_basis && !closed ? (
+                <Link
+                  className="btn ghost small"
+                  to={`/care/visits/${v.event_id}/basis`}
+                  state={{ returnTo: location.pathname + location.search, returnState: location.state }}
+                >
+                  Зареєструвати підставу
+                </Link>
+              ) : (
+                <p className="hint">Підставу можна звірити з уповноваженим психологом рівня 1.</p>
+              ))}
+              {v.certificate_excluded && (
+                <div className="care-actions">
+                  <p>Особисте звернення. Матеріали зберігаються в КПС без довідки Г.IX.</p>
+                  {backLabel() === "До картки респондента" ? (
+                    <button type="button" className="btn ghost small" onClick={back}>
+                      До картки респондента
+                    </button>
+                  ) : (
+                    <Link
+                      className="btn ghost small"
+                      to={`/respondents/${v.respondent_id}?section=${processWorkspace ? "work" : "care"}`}
+                    >
+                      До картки респондента
+                    </Link>
+                  )}
+                </div>
+              )}
+            </>
+          )}
           <div className="care-actions">
             {Object.entries({
-              ...(v.plan ? { VIII: "План допомоги", XI: "Згода" } : {}),
+              ...(v.plan ? { VIII: "Завантажити Г.VIII", XI: "Згода" } : {}),
               X: "Щоденник спостережень",
-              ...(v.occurred ? { IX: "Проєкт довідки" } : {}),
+              ...(v.occurred && !v.certificate_excluded && !v.registration_unavailable
+                ? { IX: "Проєкт довідки" } : {}),
             }).map(([key, label]) => (
               <button
                 key={key}
@@ -876,6 +968,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
         </details>
       )}
       <CareCertificates
+        key={v.revision}
         visit={v}
         disabled={dirty || planChanged || busy}
         onIssued={(r) =>
@@ -893,14 +986,24 @@ export default function CareVisitPage({ currentUser, onOpenEvent }) {
     [record, setRecord] = useState(null),
     [registry, setRegistry] = useState(null),
     [error, setError] = useState("");
+  const location = useLocation();
+  const navigate = useNavigate();
+  const registryRevision = new URLSearchParams(location.search).get("registration");
+  const registryReturn = safeReturn(location.state?.returnTo, "/#care-registration");
+  const fromPlanSchedule = location.state?.fromPlanSchedule;
   useEffect(() => {
     let alive = true;
     async function load() {
       try {
+        if (registryRevision !== null) {
+          const packet = await careCertificates.context(id, registryRevision);
+          if (alive) setRegistry(packet);
+          return;
+        }
         const v = await care.visit(id);
         if (alive) setRecord(v);
       } catch (e) {
-        if (e.status === 403)
+        if (!fromPlanSchedule && registryRevision === null && e.status === 403)
           try {
             const packet = await careCertificates.context(id);
             if (alive) setRegistry(packet);
@@ -915,23 +1018,42 @@ export default function CareVisitPage({ currentUser, onOpenEvent }) {
     return () => {
       alive = false;
     };
-  }, [id]);
+  }, [id, registryRevision, fromPlanSchedule]);
   if (error)
     return (
-      <div role="alert" className="page">
-        {error}
+      <div className="page care-page care-stack">
+        <p role="alert">{error}</p>
+        {registryRevision !== null && (
+          <Link className="btn ghost small care-back" to={registryReturn}>До робочого столу</Link>
+        )}
+        {fromPlanSchedule && (
+          <Link className="btn ghost small care-back"
+            to={safeReturn(location.state.returnTo, "/respondents")}
+            state={location.state.returnState}>
+            До плану допомоги
+          </Link>
+        )}
+        {location.state?.fromEvent && (
+          <button className="btn ghost small care-back" onClick={() => {
+            const origin = safeReturn(location.state.returnTo, null);
+            if (origin) navigate(origin, { state: location.state.returnState });
+            else navigate(-1);
+            onOpenEvent(id);
+          }}>До заходу</button>
+        )}
       </div>
     );
   if (registry)
     return (
       <div className="page care-page care-stack">
-        <Link className="btn ghost small care-back" to="/">
+        <Link className="btn ghost small care-back" to={registryReturn}>
           До робочого столу
         </Link>
         <h1>{registry.person}</h1>
-        <p>Прийом · {fmtDate(registry.occurred)}</p>
+        <p>Г.IX · {fmtDate(registry.occurred)} · {certificateTime(registry, true)}</p>
         <CareCertificates
           visit={registry}
+          registryReturn={registryReturn}
           onIssued={(r) =>
             setRegistry((old) => ({
               ...old,

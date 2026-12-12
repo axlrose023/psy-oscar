@@ -9,6 +9,7 @@ import { RespondentForm } from "../pages/Respondents.jsx";
 import AssignmentBlock from "./AssignmentBlock.jsx";
 import { AppointmentForm } from "./CareHistory.jsx";
 import DateField from "./DateField.jsx";
+import SelectionJournalButton from "./SelectionJournalButton.jsx";
 import Icon from "./Icon.jsx";
 
 const sections = {
@@ -84,6 +85,7 @@ export default function PersonProcess({
   onClose,
   openLegacy,
   onOpenEvent,
+  onOpenSelection,
   onPlanEvent,
   onOpenResult,
   onOpenInterview,
@@ -176,6 +178,10 @@ export default function PersonProcess({
   }, [section, filters, respondentId, requestKey]);
 
   const data = page?.requestKey === requestKey ? page : null;
+  const caseReturnFocus = useRef(null);
+  useEffect(() => {
+    if (data && location.state?.focusSelectionCase) caseReturnFocus.current?.focus();
+  }, [data, location.key, location.state]);
   async function more() {
     if (!data?.next || loadingMore) return;
     setLoadingMore(true);
@@ -237,6 +243,16 @@ export default function PersonProcess({
     const back = full
       ? location.pathname + location.search
       : "/respondents/" + respondentId;
+    const caseParams = new URLSearchParams(location.search);
+    if (!full) {
+      caseParams.set("dossier", respondentId);
+      caseParams.set("dossierSection", section);
+      for (const [key, value] of Object.entries(filters)) {
+        if (value) caseParams.set(key, value);
+        else caseParams.delete(key);
+      }
+    }
+    const caseBack = full ? back : location.pathname + "?" + caseParams;
     return (
       <ul className="person-records">
         {items.map((row) => {
@@ -265,7 +281,11 @@ export default function PersonProcess({
                 <Link
                   className="person-record"
                   to={path}
-                  state={{ returnTo: back, returnState: location.state }}
+                  state={row.kind === "case" ? {
+                    returnTo: caseBack,
+                    returnState: { ...location.state, focusSelectionCase: row.id },
+                  } : { returnTo: back, returnState: location.state }}
+                  ref={location.state?.focusSelectionCase === row.id ? caseReturnFocus : null}
                   onClick={full ? undefined : onClose}
                 >
                   {content}
@@ -334,6 +354,11 @@ export default function PersonProcess({
             )}
           </nav>
         )}
+        {section === "work" && data?.can_open_selection && onOpenSelection && (
+          <div className="care-actions">
+            <SelectionJournalButton respondentId={respondentId} section={section} onOpen={onOpenSelection} />
+          </div>
+        )}
         {personError && <p role="alert">{personError}</p>}
         <nav className="person-section-tabs" aria-label="Розділи КПС">
           {Object.entries(sections).map(([k, label]) => (
@@ -378,7 +403,7 @@ export default function PersonProcess({
                 </div>
               </dl>
             )}
-            {person && (
+            {person?.can_edit_respondent && (
               <div className="care-actions">
                 <button
                   className="btn ghost small"
@@ -387,6 +412,9 @@ export default function PersonProcess({
                   Уточнити дані КПС
                 </button>
               </div>
+            )}
+            {person && !person.can_edit_respondent && !person.is_archived && (
+              <p className="hint">Для уточнення даних КПС потрібне чинне закріплення.</p>
             )}
             {facts.length > 0 && (
               <details className="care-card">
@@ -497,7 +525,7 @@ export default function PersonProcess({
                         {data.can_assign_questionnaires
                           ? "Для нового прийому потрібне закріплення за напрямом ПсС."
                           : "Для тестування потрібне чинне закріплення, для прийому — закріплення за напрямом ПсС."}
-                        {" "}Його оформлює керівник підрозділу.{" "}
+                        {" "}Його оформлює уповноважений керівник. Якщо чинних закріплень ще немає, зверніться до керівника Центру.{" "}
                         <button className="text-btn" onClick={() => select("access")}>Переглянути закріплення</button>
                       </p>
                     )}

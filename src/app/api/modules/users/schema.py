@@ -34,6 +34,7 @@ class UserResponse(BaseModel):
     position: str | None = None
     pz_direction: str | None = None
     department: str | None = None
+    can_edit_respondent: bool = False
 
 
 class DirectoryOption(BaseModel):
@@ -200,6 +201,7 @@ class UserDetailResponse(UserResponse):
     extended_categories_enabled: bool = False
     calendar_registrar: bool = False
     can_manage_staff: bool = False
+    can_review_selection: bool = False
     can_edit_rating: bool = False
     photo: str | None = None
     email: str | None = None
@@ -320,13 +322,21 @@ class UsersPaginationParams(PaginationParams):
     without_psychologist: bool = False
 
 
-# --- Create (existing, unchanged) ---
+# --- Create ---
+
+
+class RespondentRegistration(BaseModel):
+    request_id: UUID
+    profile: UpdateUserProfileRequest
+
+    model_config = ConfigDict(extra="forbid")
 
 
 class CreateUserRequest(BaseModel):
     username: str = Field(..., min_length=1)
     password: str = Field(..., min_length=1)
     role: UserRole = UserRole.respondent
+    registration: RespondentRegistration | None = None
 
     model_config = ConfigDict(extra="forbid")
 

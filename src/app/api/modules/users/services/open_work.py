@@ -5,6 +5,7 @@ from sqlalchemy import select
 
 from app.api.common.dates import kyiv_day
 from app.api.modules.adaptation.models import AdaptationPeriod
+from app.api.modules.care.access import calendar_person_name
 from app.api.modules.care.models import CarePlan
 from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.models import Event, EventAssignee
@@ -12,6 +13,7 @@ from app.api.modules.selection.models import SelectionCase
 from app.api.modules.tasks.enums import TaskStatus
 from app.api.modules.tasks.models import Task, TaskAssignee
 from app.api.modules.users.enums import UserRole
+from app.api.modules.users.models import User
 from app.api.modules.users.services.professional_access import subordinate_ids
 
 
@@ -52,7 +54,14 @@ async def outstanding(uow, target, actor):
         ),
         (
             "Активний план допомоги",
-            select(CarePlan.id, CarePlan.primary_id, CarePlan.respondent_id).where(
+            select(
+                CarePlan.id,
+                CarePlan.primary_id,
+                CarePlan.respondent_id,
+                calendar_person_name().label("person_name"),
+            )
+            .join(User, User.id == CarePlan.respondent_id)
+            .where(
                 CarePlan.state == "active",
                 (CarePlan.respondent_id if person else CarePlan.primary_id)
                 == target.id,
@@ -116,15 +125,17 @@ async def outstanding(uow, target, actor):
                 restricted = True
                 continue
             destination = link(key, pid)
-            if not own and title in ("Активний план допомоги", "Період адаптації"):
-                kind = "plans" if title == "Активний план допомоги" else "periods"
+            is_plan = title == "Активний план допомоги"
+            if not own and (is_plan or title == "Період адаптації"):
+                kind = "plans" if is_plan else "periods"
                 destination = f"/responsibility/{kind}/{key}"
             items.append(
                 {
                     "id": key,
                     "title": title,
                     "owner_id": owner,
-                    "date": record[3] if len(record) > 3 else None,
+                    "date": record[3] if len(record) > 3 and not is_plan else None,
+                    **({"person": record.person_name} if is_plan and not person else {}),
                     "href": destination,
                 }
             )

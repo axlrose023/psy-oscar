@@ -1,7 +1,7 @@
 import { DraftStatus } from "../components/ProfessionalDraft.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
-import { useEffect, useState } from "react";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { care } from "../api/index.js";
 import { AppointmentForm } from "../components/CareHistory.jsx";
 import UnsavedNavigationGuard from "../components/UnsavedNavigationGuard.jsx";
@@ -18,10 +18,13 @@ export default function CarePlanPage() {
     [draft, setDraft] = useState(null),
     [error, setError] = useState("");
   const [editing, setEditing] = useState(false),
-    [scheduling, setScheduling] = useState(false),
-    [reason, setReason] = useState("");
+    [scheduling, setScheduling] = useState(false);
   const [busy, setBusy] = useState(false),
     [notice, setNotice] = useState("");
+  const scheduleHeading = useRef(null);
+  const returningContact = useRef(null);
+  const focusVisit = location.state?.focusVisit;
+  const loadedPlanId = row?.id;
   useEffect(() => {
     let active = true;
     care
@@ -39,10 +42,29 @@ export default function CarePlanPage() {
       active = false;
     };
   }, [id]);
+  useEffect(() => {
+    if (!loadedPlanId || !focusVisit) return;
+    const target = returningContact.current || scheduleHeading.current;
+    target?.scrollIntoView?.({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+  }, [loadedPlanId, focusVisit]);
   async function reload() {
     const updated = await care.getPlan(id);
     setRow(updated);
     setDraft(updated.notes);
+  }
+  async function reloadAfterTransfer() {
+    try {
+      await reload();
+    } catch (e) {
+      if (e.status !== 403) throw e;
+      setRow(null);
+      setDraft(null);
+      navigate(`/responsibility/plans/${id}`, {
+        replace: true,
+        state: location.state,
+      });
+    }
   }
   async function printPlan() {
     setBusy(true);
@@ -119,7 +141,7 @@ export default function CarePlanPage() {
           )
         }
       >
-        До картки
+        {location.state?.returnTo?.startsWith("/care/visits/") ? "До прийому" : "До картки"}
       </button>
       <header>
         <h1>План психологічної допомоги</h1>
@@ -224,7 +246,7 @@ export default function CarePlanPage() {
           {!editing && !scheduling && (
             <section className="care-card care-stack">
               <div className="care-heading">
-                <h2>Графік допомоги</h2>
+                <h2 ref={scheduleHeading} tabIndex={-1}>Графік допомоги</h2>
                 <button
                   className="btn ghost small"
                   disabled={busy}
@@ -237,18 +259,31 @@ export default function CarePlanPage() {
                 <ul className="person-records">
                   {row.schedule.map((r) => (
                     <li key={r.event_id}>
-                      <div className="person-record care-schedule-record">
+                      <div className="person-record care-schedule-record"
+                        ref={r.event_id === focusVisit ? returningContact : null}
+                        tabIndex={-1}>
                         <span>
                           <strong>
                             {r.date} {r.time} · {r.staff}
                           </strong>
-                          <small>
-                            {r.goals || "Ціль на дату прийому не підтверджено"}
-                          </small>
+                          {r.goals && <small>{r.goals}</small>}
+                          {r.conclusion && <small>{r.conclusion}</small>}
                         </span>
-                        <span className="person-record-state">
-                          {r.released ? "Передані відомості" : "Проведено"}
-                        </span>
+                        <div className="care-schedule-action">
+                          <span className="person-record-state">
+                            {r.released ? "Передані відомості" : "Проведено"}
+                          </span>
+                          {r.can_open_visit && (
+                            <Link className="btn ghost small" to={`/care/visits/${r.event_id}`}
+                              state={{
+                                fromPlanSchedule: true,
+                                returnTo: location.pathname + location.search + location.hash,
+                                returnState: { ...location.state, focusVisit: r.event_id },
+                              }}>
+                              Відкрити прийом
+                            </Link>
+                          )}
+                        </div>
                       </div>
                     </li>
                   ))}
@@ -259,38 +294,23 @@ export default function CarePlanPage() {
             </section>
           )}
           {!editing && !scheduling && row.can_write && (
-            <SubjectTransfer kind="plans" subject={row} onChange={reload} />
+            <SubjectTransfer kind="plans" subject={row} onChange={reloadAfterTransfer} />
           )}
           {scheduling && (
-            <div className="care-card care-stack">
-              {!active && (
-                <label className="field">
-                  <span>Підстава контрольного прийому</span>
-                  <input
-                    className="input"
-                    value={reason}
-                    maxLength={200}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </label>
-              )}
-              {(active || reason.trim()) && (
-                <AppointmentForm
-                  respondentId={row.respondent_id}
-                  planId={id}
-                  controlReason={reason.trim()}
-                  onCancel={() => setScheduling(false)}
-                  onOpen={(visit) =>
-                    navigate("/care/visits/" + visit, {
-                      state: {
-                        returnTo: location.pathname,
-                        returnState: location.state,
-                      },
-                    })
-                  }
-                />
-              )}
-            </div>
+            <AppointmentForm
+              respondentId={row.respondent_id}
+              planId={id}
+              control={!active}
+              onCancel={() => setScheduling(false)}
+              onOpen={(visit) =>
+                navigate("/care/visits/" + visit, {
+                  state: {
+                    returnTo: location.pathname + location.search,
+                    returnState: location.state,
+                  },
+                })
+              }
+            />
           )}
         </>
       )}

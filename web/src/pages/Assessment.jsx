@@ -1,9 +1,10 @@
 import CaseLink from "../components/CaseLink.jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { supervised, testing, workflow } from "../api/index.js";
+import { supervised, testing, visitCalendarOrigin, workflow } from "../api/index.js";
 import { ACTIVITY_TYPES, PPV_VERDICTS } from "../data.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
+import { screeningReturn } from "../lib/planning-calendar.js";
 import { fmtDate } from "../lib/people.js";
 import Icon from "../components/Icon.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
@@ -118,7 +119,7 @@ export default function AssessmentPage({ actions }) {
   async function start() {
     setBusy(true);
     try {
-      await supervised.launch(data.next_attempt_id);
+      await supervised.launch(data.next_attempt_id, visitCalendarOrigin(location.state, data.care_visit_id));
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -126,23 +127,32 @@ export default function AssessmentPage({ actions }) {
     }
   }
   const completed = data?.completed === data?.total;
+  const origin = safeReturn(location.state?.returnTo, null);
+  const returnState = location.state?.returnState;
+  const toScreening = !!returnState?.reopenEvent?.testPerson || (!origin && !!data?.screening_source);
+  function back() {
+    if (toScreening) {
+      navigate(origin || "/planning?activity=screening", {
+        state: screeningReturn(data?.screening_source, returnState, data?.completed > 0,
+          data?.items.findLast((item) => item.status === "scored")?.id),
+      });
+      return;
+    }
+    navigate(origin || (data?.care_visit_id
+      ? `/care/visits/${data.care_visit_id}`
+      : data ? `/respondents/${data.respondent_id}` : "/questionnaires"), { state: returnState });
+  }
   return (
     <div className="page assessment-page">
       <CaseLink kind="assessment" id={id}/>
       <UnsavedNavigationGuard when={dirty} />
       <button
         className="btn ghost workspace-back"
-        onClick={() =>
-          navigate(
-            safeReturn(
-              location.state?.returnTo,
-              data?.care_visit_id ? `/care/visits/${data.care_visit_id}` : data ? `/respondents/${data.respondent_id}` : "/questionnaires",
-            ), {state:location.state?.returnState}
-          )
-        }
+        onClick={back}
       >
         <Icon name="arrow" size={16} />
-        {!location.state?.returnTo && data?.care_visit_id ? "До прийому" : "Повернутися"}
+        {toScreening && data?.screening_source ? "До заходу" : location.state?.fromReport ? "До звіту"
+          : !origin && data?.care_visit_id ? "До прийому" : "Повернутися"}
       </button>
       {error && (
         <p role="alert" className="ef-error">

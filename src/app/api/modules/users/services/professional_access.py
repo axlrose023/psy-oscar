@@ -72,6 +72,11 @@ async def subordinate_ids(db, actor: User, on: date) -> set[UUID] | None:
     return set(await db.scalars(staff))
 
 
+def selection_review_owners(actor: User, area: set[UUID] | None) -> set[UUID] | None:
+    """None retains the configured centre mandate, including the actor's cases."""
+    return None if area is None else area - {actor.id}
+
+
 async def may_manage_staff(db, actor: User, target_id: UUID) -> bool:
     covered = await subordinate_ids(db, actor, kyiv_day())
     return covered is None or target_id in covered and target_id != actor.id

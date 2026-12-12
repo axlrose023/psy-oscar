@@ -117,6 +117,10 @@ async def test_named_registrar_and_field_limited_transfer(
     )
     assert completed.status_code == 200
     revision = completed.json()["revision"]
+    schedule = (await client.get(root, headers=owner)).json()["schedule"]
+    assert [row["event_id"] for row in schedule if row["can_open_visit"]] == [
+        v["event_id"]
+    ]
     request = {"registrar_id": str(recipient.id), "revision": revision}
     for _ in range(2):
         assert (
@@ -163,6 +167,15 @@ async def test_named_registrar_and_field_limited_transfer(
     assert (
         await client.post(root + "/handover", headers=owner, json=hand)
     ).json() == packet.json()
+    management = "/assignments/mandates/plans/" + plan["id"]
+    context = (await client.get(management, headers=assignment_head)).json()
+    assert {
+        row["handover_status"]
+        for row in context["transfer_options"]
+        if row["id"] == str(recipient.id)
+    } == {"ready"}
+    assert not {"schedule", "notes"}.intersection(context)
+    assert "Конфіденційний опис" not in str(context)
     cmd = {
         "recipient_id": str(recipient.id),
         "request_id": str(uuid4()),
@@ -171,10 +184,21 @@ async def test_named_registrar_and_field_limited_transfer(
         "end_date": day,
         "basis": "Навчальна передача",
     }
+    for flag in ("care_writes_enabled", "assignment_writes_enabled"):
+        with monkeypatch.context() as disabled:
+            disabled.setattr(get_config(), flag, False)
+            disabled_context = await client.get(management, headers=assignment_head)
+            assert not disabled_context.json().get("transfer_options")
+            refused = await client.post(management, headers=assignment_head, json=cmd)
+            assert refused.status_code == 409
     response = await client.post(
-        "/assignments/mandates/plans/" + plan["id"], headers=assignment_head, json=cmd
+        management, headers=assignment_head, json=cmd
     )
     assert response.status_code == 200, response.text
+    repeat = (
+        await client.post(management, headers=assignment_head, json=cmd)
+    ).json()
+    assert repeat["id"] == response.json()["id"] and repeat["applied_at"]
     material = await client.get(root + "/documents/VIII", headers=substitute)
     assert material.status_code == 200, material.text
     with ZipFile(BytesIO(base64.b64decode(material.json()["data"]))) as z:
@@ -188,6 +212,36 @@ async def test_named_registrar_and_field_limited_transfer(
         )
     record = (await client.get(root, headers=substitute)).json()["schedule"]
     assert len(record) == 1 and record[0]["released"] and "observation" not in record[0]
+    assert not record[0]["can_open_visit"]
+    assert (await client.get(visit_url, headers=substitute)).status_code == 403
+    assert (await client.get(visit_url + "/changes", headers=substitute)).status_code == 403
+    assert (
+        await client.put(
+            visit_url,
+            headers=substitute,
+            json={
+                "revision": revision,
+                "notes": {"observation": "Неприпустиме редагування"},
+            },
+        )
+    ).status_code == 403
+    update = await client.put(
+        root,
+        headers=substitute,
+        json={
+            "revision": cmd["expected_revision"] + 1,
+            "notes": {**notes, "goals": "Погоджена наступна ціль"},
+        },
+    )
+    assert update.status_code == 200, update.text
+    assert (await client.get(root, headers=substitute)).json()["notes"]["goals"] == (
+        "Погоджена наступна ціль"
+    )
+    with monkeypatch.context() as centre:
+        centre.setattr(get_config(), "care_leaders", get_config().care_leaders | {recipient.id})
+        centre_row = (await client.get(root, headers=substitute)).json()["schedule"][0]
+        assert not centre_row["released"] and not centre_row["can_open_visit"]
+        assert (await client.get(visit_url, headers=substitute)).status_code == 403
     assert not (
         await client.get(f"/reports/people/{person}/options", headers=substitute)
     ).json()["can_view_summary"]
@@ -330,7 +384,9 @@ async def test_private_consultation_plan_return_and_documents(
     assert (await client.post(base + "/visits", headers=psych, json=nxt)).json()[
         "event_id"
     ] == b["event_id"]
-    assert (await client.get(base, headers=psych)).json()["active_plan_event"]
+    history = (await client.get(base, headers=psych)).json()
+    assert history["active_plan_event"]
+    assert history["active_plan_id"] == plan.json()["id"]
     for form in ("VIII", "IX", "X", "XI"):
         doc = await client.get(url + "/documents/" + form, headers=psych)
         assert doc.status_code == 200, doc.text
@@ -453,8 +509,21 @@ async def test_registration_needs_named_clerk_and_preserves_signed_copy(
             care_leaders=set(),
         ),
     )
+    assert (await client.get(url, headers=psych)).json()["can_register"] is False
+    assert (await client.get(url + "/registration", headers=psych)).status_code == 403
+    assert (await client.post(reg, headers=psych, json=data)).status_code == 403
+    sent = await client.post(
+        url + "/registration",
+        headers=psych,
+        json={"revision": 2, "registrar_id": str(psychologist_user.id)},
+    )
+    assert sent.status_code == 200, sent.text
+    assert (await client.get(url, headers=psych)).json()["can_register"] is True
     r = await client.post(reg, headers=psych, json=data)
     assert r.status_code == 200, r.text
+    assert (
+        await client.post(reg, headers=psych, json={**data, "request_id": str(uuid4())})
+    ).status_code == 409
     assert (await client.post(reg, headers=psych, json=data)).json()["id"] == r.json()[
         "id"
     ]
@@ -469,6 +538,9 @@ async def test_registration_needs_named_clerk_and_preserves_signed_copy(
             },
         )
     ).status_code == 200
+    assert (await client.get(url, headers=psych)).json()["registration_sent"] is None
+    assert (await client.get(url + "/registration?revision=2", headers=psych)).status_code == 409
+    assert (await client.post(reg, headers=psych, json=data)).json()["id"] == r.json()["id"]
     binary = (
         await client.get(reg + "/" + r.json()["id"] + "/document", headers=psych)
     ).json()
@@ -487,6 +559,7 @@ async def test_registration_needs_named_clerk_and_preserves_signed_copy(
 @pytest.mark.asyncio
 async def test_separate_clerk_sees_registration_only(
     client,
+    uow,
     authenticated_user,
     authenticated_psychologist,
     psychologist_user,
@@ -496,7 +569,11 @@ async def test_separate_clerk_sees_registration_only(
 ):
     from types import SimpleNamespace
 
+    from sqlalchemy import update
+
     from app.api.modules.care import access, routes
+    from app.api.modules.events.enums import EventStatus
+    from app.api.modules.events.models import Event
 
     config = SimpleNamespace(
         care_registrars={psychologist_user.id},
@@ -507,29 +584,56 @@ async def test_separate_clerk_sees_registration_only(
     monkeypatch.setattr(access, "get_config", lambda: config)
     admin = headers(authenticated_user)
     clerk = headers(authenticated_psychologist)
-    event = await client.post(
-        "/events",
-        headers=admin,
-        json={
-            "activity_type": "aid",
-            "date": date.today().isoformat(),
-            "respondent_id": str(care_person.id),
-            "psychologist_ids": [str(user.id), str(psychologist_user.id)],
-        },
+    event_fields = {
+        "activity_type": "aid",
+        "date": date.today().isoformat(),
+        "respondent_id": str(care_person.id),
+        "psychologist_ids": [str(user.id), str(psychologist_user.id)],
+    }
+    shortcut_at_create = await client.post(
+        "/events", headers=admin, json={**event_fields, "status": "completed"}
     )
+    assert shortcut_at_create.status_code == 409
+    event = await client.post("/events", headers=admin, json=event_fields)
     assert event.status_code == 201, event.text
     url = "/care/visits/" + event.json()["id"]
+    shortcut = await client.post(f"/events/{event.json()['id']}/complete", headers=admin, json={})
+    assert shortcut.status_code == 409, shortcut.text
+    assert (await client.get(url, headers=admin)).json()["revision"] == 0
+    # Seed the legacy combination the old calendar command could leave behind.
+    await uow.session.execute(
+        update(Event).where(Event.id == UUID(event.json()["id"]))
+        .values(status=EventStatus.COMPLETED)
+    )
+    await uow.commit()
+    historical = (await client.get(url, headers=admin)).json()
+    assert historical["status"] == "completed" and historical["occurred"] is None
+    correction = {
+        "revision": 0,
+        "notes": {"conclusion": "Висновок", "observation": "Приватна нотатка"},
+        "correction": "Підтверджено проведену зустріч",
+    }
+    assert (await client.put(url, headers=admin, json=correction)).status_code == 422
     r = await client.put(
         url,
         headers=admin,
-        json={
-            "revision": 0,
-            "notes": {"conclusion": "Висновок", "observation": "Приватна нотатка"},
-            "complete": True,
-        },
+        json={**correction, "complete": True},
     )
     assert r.status_code == 200, r.text
+    assert r.json()["occurred"] == event_fields["date"]
     assert (await client.get(url, headers=clerk)).status_code == 403
+    invalid = await client.put(
+        url, headers=admin, json={"revision": 1, "notes": {}, "correction": "Уточнення"}
+    )
+    assert invalid.status_code == 422, invalid.text
+    assert (await client.get(url, headers=admin)).json()["notes"]["conclusion"] == "Висновок"
+    assert (await client.get(url + "/registration", headers=clerk)).status_code == 403
+    sent = await client.post(
+        url + "/registration",
+        headers=admin,
+        json={"revision": 1, "registrar_id": str(psychologist_user.id)},
+    )
+    assert sent.status_code == 200, sent.text
     packet = await client.get(url + "/registration", headers=clerk)
     assert (
         packet.status_code == 200

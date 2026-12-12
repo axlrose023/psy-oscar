@@ -14,6 +14,7 @@ import { events as eventsApi } from "../api/index.js";
 import { ACTIVITY_TYPES } from "../data.js";
 import {
   calendarEvent,
+  eventTimeRange,
   inclusiveRangeEnd,
   loadCalendarEvents,
 } from "../lib/planning-calendar.js";
@@ -299,7 +300,11 @@ export default function CalendarPlanning({
           eventContent={({ event, timeText, view }) => (
             <span className={`planning-event-content${view.type === "dayGridMonth" ? " is-month" : ""}`}>
               <span className="planning-event-title">
-                {timeText && !view.type.startsWith("list") && <strong>{timeText} </strong>}
+                {view.type.startsWith("list") ? (
+                  <strong>
+                    {eventTimeRange(event.extendedProps.source.start_time, event.extendedProps.source.end_time)}{" "}
+                  </strong>
+                ) : timeText && <strong>{timeText} </strong>}
                 {event.title}
               </span>
               <small className="planning-event-status">{event.extendedProps.status}</small>
@@ -318,9 +323,7 @@ export default function CalendarPlanning({
             info.el.title = [
               info.event.title,
               info.event.extendedProps.status,
-              source?.start_time
-                ? `${source.start_time.slice(0, 5)}${source.end_time ? "–" + source.end_time.slice(0, 5) : ""}`
-                : "Без заданого часу",
+              eventTimeRange(source?.start_time, source?.end_time),
             ]
               .filter(Boolean)
               .join("\n");

@@ -1,5 +1,13 @@
 const pluralRules = new Intl.PluralRules("uk");
 
+export const GROUP_METHODS = {
+  climate: "Соціально-психологічний клімат",
+  sociometry: "Соціометричне дослідження",
+  morale: "Морально-психологічний стан",
+  readiness: "Готовність до виконання обов’язків",
+  leadership: "Авторитет і лідерство",
+};
+
 export function countedNoun(count, one, few, many) {
   const form = pluralRules.select(count);
   return form === "one" ? one : form === "few" ? few : many;

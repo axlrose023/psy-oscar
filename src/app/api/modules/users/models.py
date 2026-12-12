@@ -28,6 +28,10 @@ class User(Base, UUID7IDMixin, DateTimeMixin):
 
     username: Mapped[str] = mapped_column(String, index=True, unique=True)
     password: Mapped[str] = mapped_column(String)
+    registration_actor_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    registration_fingerprint: Mapped[str | None] = mapped_column(String(128))
     role: Mapped[UserRole] = mapped_column(
         Enum(
             UserRole,

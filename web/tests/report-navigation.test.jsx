@@ -146,15 +146,19 @@ it("keeps edit and archive actions separate from opening a person's row", async 
     archive = vi.fn();
   render(
     <DirectoryDataTable
-      data={[{ id: "person", first_name: "Ім'я", is_active: true }]}
+      data={[
+        { id: "person", first_name: "Ім'я", is_active: true, can_edit_respondent: true },
+        { id: "other", first_name: "Друга картка", is_active: true, can_edit_respondent: false },
+      ]}
       onOpen={open}
       onEdit={edit}
       onArchive={archive}
     />,
   );
   const row = within(screen.getByRole("table")).getByRole("row", {
-    name: /Відкрити досьє/,
+    name: /Відкрити досьє: Ім'я/,
   });
+  expect(screen.queryByRole("button", { name: "Редагувати: Друга картка" })).toBeNull();
   await user.click(within(row).getByRole("button", { name: /Редагувати:/ }));
   await user.click(within(row).getByRole("button", { name: /Архівувати:/ }));
   expect(edit).toHaveBeenCalledTimes(1);

@@ -1,10 +1,15 @@
 from datetime import date
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import Field, model_validator
 
 from app.api.modules.care.schema import Input, Short
+from app.api.modules.testing.schema import (
+    CreateInterviewProtocolRequest,
+    CreatePpvCertificateRequest,
+    CreatePpvProtocolRequest,
+)
 
 Kind = Literal[
     "event", "result", "attempt", "assessment", "interview", "certificate", "protocol"
@@ -81,6 +86,24 @@ class Decision(Command):
 class Attach(Command):
     kind: Kind
     material_id: UUID
+
+
+class NewInterview(Command):
+    kind: Literal["interview"]
+    payload: CreateInterviewProtocolRequest
+
+
+class NewCertificate(Command):
+    kind: Literal["certificate"]
+    payload: CreatePpvCertificateRequest
+
+
+class NewProtocol(Command):
+    kind: Literal["protocol"]
+    payload: CreatePpvProtocolRequest
+
+
+NewMaterial = Annotated[NewInterview | NewCertificate | NewProtocol, Field(discriminator="kind")]
 
 
 class Move(Attach):

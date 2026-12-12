@@ -3,7 +3,7 @@ import useRecordPage from "../hooks/useRecordPage.js";
 import RecordPager from "./RecordPager.jsx";
 import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
 import { certificateLabel, interviewLabel, eventLabel } from "../lib/clinical-document-options.js";
-import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
+import RespondentDocumentDraft, { CaseDocumentHeading, CaseMaterialSelect } from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi, events as eventsApi } from "../api/index.js";
@@ -23,6 +23,8 @@ const VERDICT_OPTIONS = [
   { value: "not_recommended", label: "Не рекомендований" },
 ];
 
+const singleLink = (items) => items?.length === 1 ? items[0].id : "";
+
 function todayIso() {
   const d = new Date();
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
@@ -30,6 +32,7 @@ function todayIso() {
 }
 
 function PpvCertificateFormFields({
+  caseContext,
   changeRespondent,
   focusRespondent,
   certificateId,
@@ -61,8 +64,8 @@ function PpvCertificateFormFields({
   }, [error]);
 
   const [respondentId, setRespondentId] = useState(initialRespondentId || "");
-  const [eventId, setEventId] = useState(initialEventId || "");
-  const [interviewId, setInterviewId] = useState("");
+  const [eventId, setEventId] = useState(() => initialEventId || singleLink(caseContext?.items("event")));
+  const [interviewId, setInterviewId] = useState(() => singleLink(caseContext?.items("interview")));
   const [certificateDate, setCertificateDate] = useState(todayIso());
   const [basisAndPurpose, setBasisAndPurpose] = useState("");
   const [psychologicalPortrait, setPsychologicalPortrait] = useState("");
@@ -83,8 +86,8 @@ function PpvCertificateFormFields({
     ? [owner.last_name, owner.first_name].filter(Boolean).join(" ")
     : "";
 
-  const results = useRecordPage(testingApi.listResults, respondentId ? { respondent_id: respondentId } : null, 12);
-  const invalid = useRecordPage(testingApi.listResults, respondentId ? { respondent_id: respondentId, invalid_only: true } : null, 1);
+  const results = useRecordPage(testingApi.listResults, !caseContext && respondentId ? { respondent_id: respondentId } : null, 12);
+  const invalid = useRecordPage(testingApi.listResults, !caseContext && respondentId ? { respondent_id: respondentId, invalid_only: true } : null, 1);
 
   // Load existing certificate for editing
   useEffect(() => {
@@ -136,6 +139,17 @@ function PpvCertificateFormFields({
 
 
   async function save() {
+    if (caseContext?.retry) {
+      setSaving(true);
+      try {
+        await caseContext.save();
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
@@ -169,6 +183,10 @@ function PpvCertificateFormFields({
       commission_decision: commissionDecision.trim() || null,
     };
     try {
+      if (caseContext) {
+        await caseContext.save({ respondent_id: respondentId, ...shared });
+        return;
+      }
       const saved = isNew
         ? await testingApi.createCertificate({ respondent_id: respondentId, ...shared })
         : await testingApi.updateCertificate(certificateId, shared);
@@ -198,7 +216,7 @@ function PpvCertificateFormFields({
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer">
+      <aside className={caseContext ? "drawer case-material-drawer" : "drawer"}>
         <div className="drawer-head">
           <div className="ef-head-left">
             <span className="ef-head-title">
@@ -218,6 +236,7 @@ function PpvCertificateFormFields({
         </div>
 
         <div className="drawer-body">
+          {caseContext && <CaseDocumentHeading context={caseContext} />}
           <CaseLink kind="certificate" id={certificateId} onOpen={onClose}/>
           {loading && <div className="ef-loading">Завантаження…</div>}
 
@@ -230,7 +249,7 @@ function PpvCertificateFormFields({
           {!loading && (
             <>
             <fieldset
-              disabled={!canEdit}
+              disabled={!canEdit || !!caseContext && (saving || caseContext.retry)}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
             >
               {!canEdit && (
@@ -261,7 +280,7 @@ function PpvCertificateFormFields({
                     eventId || interviewId || basisAndPurpose || psychologicalPortrait || contraindications || verdict ||
                     recommendedActivity || legalReference || recommendations || isRepeat || previousCertificateId || commissionDecision || certificateDate !== todayIso()
                   )}
-                  disabled={!isNew}
+                  disabled={!isNew || !!caseContext}
                 />
               </div>
 
@@ -301,17 +320,23 @@ function PpvCertificateFormFields({
                       onChange={(v) => setCertificateDate(v)}
                     />
                   </label>
-                  <LinkedRecordSelect
+                  {caseContext ? (
+                    <CaseMaterialSelect label="Психодіагностична бесіда (3-й етап)" items={caseContext.items("interview")}
+                      value={interviewId} onChange={setInterviewId} />
+                  ) : <LinkedRecordSelect
                     label="Психодіагностична бесіда (3-й етап)" respondentId={respondentId}
                     list={testingApi.listInterviews} dateField="interview_date" format={interviewLabel} stored={storedLinks.interview}
                     value={interviewId} onChange={setInterviewId}
-                  />
+                  />}
                 </div>
-                <LinkedRecordSelect
+                {caseContext ? (
+                    <CaseMaterialSelect label="Захід" items={caseContext.items("event")}
+                      value={eventId} onChange={setEventId} />
+                  ) : <LinkedRecordSelect
                     label="Захід" respondentId={respondentId}
                     list={eventsApi.list} format={eventLabel} empty="— Без прив’язки до заходу —"
                     value={eventId} onChange={setEventId}
-                  />
+                  />}
                 <label className="field">
                   <span className="field-label">
                     Підстави та мета проведення ППВ
@@ -329,6 +354,16 @@ function PpvCertificateFormFields({
               </div>
 
             </fieldset>
+              {!!caseContext?.items("result").length && (
+                <div className="ef-block">
+                  <div className="ef-block-label">Результати в описі справи</div>
+                  <ul>
+                    {caseContext.items("result").map((result) => (
+                      <li key={result.id}>{fmtDate(result.dated)} · {result.title} · {result.id.slice(-6)}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {/* ── Результати тестування цього респондента ── */}
               {(results.total > 0 || results.loading || results.error || invalid.error) && (
                 <div className="ef-block">
@@ -373,7 +408,7 @@ function PpvCertificateFormFields({
                 </div>
               )}
 
-            <fieldset disabled={!canEdit} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+            <fieldset disabled={!canEdit || !!caseContext && (saving || caseContext.retry)} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
               {/* ── Психологічний портрет ── */}
               <div className="ef-block">
                 <div className="ef-block-label">Психологічний портрет</div>
@@ -494,12 +529,15 @@ function PpvCertificateFormFields({
                 </label>
                 {isRepeat && (
                   <>
-                    <LinkedRecordSelect
+                    {caseContext ? (
+                    <CaseMaterialSelect label="Попередня довідка" items={caseContext.case.previous_certificates || []}
+                      value={previousCertificateId} onChange={setPreviousCertificateId} />
+                  ) : <LinkedRecordSelect
                     label="Попередня довідка" respondentId={respondentId}
                     list={testingApi.listCertificates} dateField="certificate_date" format={certificateLabel} exclude={certificateId}
                     stored={storedLinks.previous} value={previousCertificateId} onChange={setPreviousCertificateId}
                     empty="— Оберіть довідку —" hint="У повторній довідці вкажіть висновок попередньої довідки."
-                  />
+                  />}
                     <label className="field">
                       <span className="field-label">
                         Рішення комісії (скасування/підтвердження попереднього
@@ -552,9 +590,9 @@ function PpvCertificateFormFields({
                 <button
                   className="btn primary"
                   onClick={save}
-                  disabled={saving}
+                  disabled={saving || caseContext?.conflict}
                 >
-                  {saving ? "…" : "Зберегти"}
+                  {saving ? "…" : caseContext?.retry ? "Повторити збереження" : caseContext ? "Зберегти й долучити" : "Зберегти"}
                 </button>
               )}
             </div>

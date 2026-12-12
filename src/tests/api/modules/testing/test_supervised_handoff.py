@@ -1,12 +1,16 @@
-from datetime import UTC, datetime, timedelta
-from uuid import UUID
+from datetime import UTC, date, datetime, timedelta
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+from redis.exceptions import ConnectionError as RedisConnectionError
 from sqlalchemy import select
 
+from app.api.modules.events.models import Event, EventParticipant
+from app.api.modules.testing.interactive import handoff
 from app.api.modules.testing.interactive.models import QuestionnaireHandoff
 from app.api.modules.users.models import User
+from app.settings import get_config
 from tests.api.modules.testing.test_questionnaires import assign, headers, version
 
 
@@ -23,15 +27,77 @@ async def prepare(client, admin, respondent_user):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("activity", "cache_available"),
+    [("screening", True), ("aid", True), ("aid", False)],
+)
 async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_password(
-    app, client, authenticated_user, respondent_user
+    app, client, session, user, authenticated_user, respondent_user,
+    activity, cache_available, monkeypatch,
 ):
     admin = headers(authenticated_user)
-    aid = await prepare(client, admin, respondent_user)
+    named_visit = activity == "aid"
+    stored = {}
+    reads = []
+
+    class CalendarCache:
+        async def __aenter__(self):
+            if not cache_available:
+                raise RedisConnectionError("test cache unavailable")
+            return self
+
+        async def __aexit__(self, *_):
+            pass
+
+        async def set(self, key, value, *, ex):
+            assert ex == handoff.CALENDAR_TTL
+            stored[key] = value
+
+        async def getdel(self, key):
+            reads.append(key)
+            return stored.pop(key, None)
+
+    monkeypatch.setattr(handoff, "calendar_store", lambda _: CalendarCache())
+    if named_visit:
+        monkeypatch.setattr(get_config(), "care_leaders", {user.id})
+    event = Event(
+        date=date.today(),
+        activity_type=activity,
+        psychologist_id=user.id,
+        created_by_id=user.id,
+        respondent_id=respondent_user.id if named_visit else None,
+        participants=[] if named_visit else [EventParticipant(user_id=respondent_user.id)],
+    )
+    session.add(event)
+    await session.commit()
+    vid, _ = await version(client, admin)
+    await client.post(
+        f"/testing/questionnaires/{vid}/status",
+        headers=admin,
+        json={"status": "published"},
+    )
+    request = {
+        "version_id": vid,
+        "respondent_id": str(respondent_user.id),
+        "event_id": str(event.id),
+        "request_id": str(uuid4()),
+    }
+    initial = await client.post("/testing/attempts", json=request, headers=admin)
+    assert initial.status_code == 201, initial.text
+    aid = initial.json()["id"]
+    replay = await client.post("/testing/attempts", json=request, headers=admin)
+    assert replay.json()["id"] == aid
+    assert "screening_source" not in initial.json()
     async with AsyncClient(
         transport=ASGITransport(app), base_url="http://test"
     ) as device:
-        launched = await device.post(f"/testing/attempts/{aid}/handoff", headers=admin)
+        route = "/planning?activity=aid"
+        planning_view = {"cursor": event.date.isoformat(), "search": "Навчальний фільтр"}
+        launched = await device.post(
+            f"/testing/attempts/{aid}/handoff",
+            headers=admin,
+            json={"calendar_return": route, "planning_view": planning_view},
+        )
         assert launched.status_code == 200, launched.text
         cookie = launched.headers["set-cookie"]
         assert (
@@ -40,6 +106,9 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
             and "Path=/testing/handoff" in cookie
         )
         old_cookie = device.cookies.get("psy_test_session")
+        assert len(launched.headers.get_list("set-cookie")) == 1
+        assert bool(stored) == (named_visit and cache_available)
+        assert "calendar_return" not in launched.json()
         # Browser Back, other staff routes and the old refresh cannot restore the cabinet.
         assert (await device.get("/users/me", headers=admin)).status_code == 401
         assert (await device.get("/testing/attempts", headers=admin)).status_code == 401
@@ -70,7 +139,17 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
         )
         assert current.json()["id"] == aid
         assert (
-            not {"calculation", "scoring", "respondent_id", "respondent_name"}
+            not {
+                "calculation",
+                "scoring",
+                "respondent_id",
+                "respondent_name",
+                "event_id",
+                "screening_source",
+                "calendar_return",
+                "planning_view",
+                "care_visit_id",
+            }
             & current.json().keys()
         )
         assert current.json()["content"]["questions"] == []
@@ -99,16 +178,39 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
             "/testing/handoff/return", json={"password": "not-the-password"}
         )
         assert wrong.status_code == 401
+        assert "calendar_return" not in wrong.json()
+        assert not reads
         assert (await device.get("/users/me", headers=admin)).status_code == 401
         returned = await device.post(
             "/testing/handoff/return", json={"password": "admin123"}
         )
         assert returned.status_code == 200, returned.text
         assert returned.json()["attempt_id"] == aid
+        assert "screening_source" not in returned.json()
+        assert not stored
+        if named_visit and cache_available:
+            assert returned.json()["calendar_return"] == route
+            assert returned.json()["care_visit_id"] == str(event.id)
+            assert returned.json()["planning_view"] == planning_view
+            assert len(reads) == 1
+        else:
+            assert "calendar_return" not in returned.json()
         fresh = headers(returned.json())
         assert (await device.get("/users/me", headers=fresh)).status_code == 200
         profile = await device.get(f"/testing/attempts/{aid}", headers=fresh)
         assert profile.json()["calculation"]["scales"][0]["raw"] == 1
+        if named_visit:
+            assert profile.json()["care_visit_id"] == str(event.id)
+        if not named_visit:
+            assert profile.json()["screening_source"] == {
+                "event_id": str(event.id),
+                "respondent_id": str(respondent_user.id),
+                "date": event.date.isoformat(),
+            }
+            await session.delete(event.participants[0])
+            await session.commit()
+            profile = await device.get(f"/testing/attempts/{aid}", headers=fresh)
+            assert profile.json()["screening_source"] is None
         # Closing never revalidates the old staff token family or restricted cookie.
         assert (await device.get("/users/me", headers=admin)).status_code == 401
         assert (

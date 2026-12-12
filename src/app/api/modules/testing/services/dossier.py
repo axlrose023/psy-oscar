@@ -5,6 +5,7 @@ from app.api.common.dates import kyiv_day
 from app.api.common.utils import build_filters
 from app.api.modules.care.access import has_care_scope
 from app.api.modules.selection import annual
+from app.api.modules.selection.routes import can_open_selection
 from app.api.modules.testing.interactive.service import result_visibility
 from app.api.modules.testing.manager import TestingManager
 from app.api.modules.testing.models import (
@@ -21,7 +22,7 @@ from app.api.modules.testing.schema import (
     TestResultResponse,
     TestResultUserResponse,
 )
-from app.api.modules.testing.services.report_access import dossier_access
+from app.api.modules.testing.services.report_access import dossier_access, person_scopes
 from app.api.modules.users.models import User
 
 _MAX_ITEMS = 500
@@ -67,8 +68,11 @@ class RespondentDossierService(TestingManager):
             (annual.anniversary(latest_day) - kyiv_day()).days if latest_day else None
         )
 
+        db = self.uow.session
+        scopes = await person_scopes(db, current_user, respondent_id)
         return RespondentDossierResponse(
-            **await dossier_access(self.uow.session, current_user, respondent),
+            **await dossier_access(db, current_user, respondent, scopes),
+            can_open_selection=await can_open_selection(db, current_user, respondent, scopes),
             totals={"results": result_count, "interviews": interview_count,
                     "certificates": certificate_count, "protocols": protocol_count},
             respondent=TestResultUserResponse.model_validate(respondent),

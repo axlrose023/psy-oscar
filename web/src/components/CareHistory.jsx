@@ -4,15 +4,19 @@ import { care } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
 import { StatusBadge } from "./StatusBadge.jsx";
 
-export function AppointmentForm({ respondentId, previous, planId, controlReason, onOpen, onCancel }) {
+export function AppointmentForm({
+  respondentId, previous, planId, control = false, title, onOpen, onCancel,
+}) {
   const [date, setDate] = useState(todayLocal),
     [start, setStart] = useState(""),
-    [end, setEnd] = useState("");
+    [end, setEnd] = useState(""),
+    [controlReason, setControlReason] = useState("");
   const [key] = useState(() => crypto.randomUUID()),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   async function submit(e) {
     e.preventDefault();
+    if (busy || (control && !controlReason.trim())) return;
     setError("");
     setBusy(true);
     try {
@@ -23,7 +27,7 @@ export function AppointmentForm({ respondentId, previous, planId, controlReason,
         end_time: end || null,
         previous_id: previous || null,
         ...(planId ? { plan_id: planId } : {}),
-        ...(controlReason ? { control_reason: controlReason } : {}),
+        ...(control ? { control_reason: controlReason.trim() } : {}),
       });
       onOpen(v.event_id);
     } catch (err) {
@@ -34,7 +38,19 @@ export function AppointmentForm({ respondentId, previous, planId, controlReason,
   }
   return (
     <form className="care-card" onSubmit={submit}>
-      <h3>{previous ? "Наступний контакт" : "Новий прийом"}</h3>
+      <h3>{title || (control ? "Контрольний прийом" : previous ? "Наступний контакт" : "Новий прийом")}</h3>
+      {control && (
+        <label className="field">
+          <span>Підстава контрольного прийому</span>
+          <input
+            className="input"
+            required
+            maxLength={200}
+            value={controlReason}
+            onChange={(e) => setControlReason(e.target.value)}
+          />
+        </label>
+      )}
       <div className="care-fields">
         <label>
           Дата
@@ -67,7 +83,7 @@ export function AppointmentForm({ respondentId, previous, planId, controlReason,
       </div>
       {error && <p role="alert">{error}</p>}
       <div className="care-actions">
-        <button disabled={busy} className="btn primary">
+        <button disabled={busy || (control && !controlReason.trim())} className="btn primary">
           Створити прийом
         </button>
         <button type="button" onClick={onCancel} className="btn ghost">
@@ -137,10 +153,12 @@ export function CareHistory({ respondentId, onOpen }) {
           </button>
         </div>
       )}
-      {page.active_plan_event && (
+      {(page.active_plan_id || page.active_plan_event) && (
         <button
           className="btn ghost care-inline-action"
-          onClick={() => onOpen(page.active_plan_event)}
+          onClick={() => page.active_plan_id
+            ? onOpen(page.active_plan_id, "plans")
+            : onOpen(page.active_plan_event)}
         >
           Відкрити чинний план допомоги
         </button>

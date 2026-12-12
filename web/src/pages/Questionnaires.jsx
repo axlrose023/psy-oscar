@@ -5,6 +5,7 @@ import AttemptDataTable from "../components/AttemptDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { reportSourceLabel } from "../lib/report-presentation.js";
 import { manualDefinition } from "../lib/questionnaire-authoring.js";
+import { screeningReturn } from "../lib/planning-calendar.js";
 import UnsavedNavigationGuard from "../components/UnsavedNavigationGuard.jsx";
 import { useEffect, useState, useRef, useCallback } from "react";
 import {
@@ -25,6 +26,7 @@ import {
   events,
   testing,
   supervised,
+  visitCalendarOrigin,
   users,
 } from "../api/index.js";
 import RespondentPicker from "../components/RespondentPicker.jsx";
@@ -586,6 +588,12 @@ export default function QuestionnairesPage({
   );
   return (
     <div className="page qt-page">
+      {origin && originState?.returnState?.reopenEvent?.testPerson && !assigning && (
+        <button className="btn ghost qt-no-print" style={{ alignSelf: "flex-start" }}
+          onClick={() => navigate(origin, { replace: true, state: originState.returnState })}>
+          <Icon name="arrow" size={16} /> До заходу
+        </button>
+      )}
       <div className="qt-page-heading">
         <div>
           <h1 className="page-title">
@@ -1327,6 +1335,10 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
       setObservations(d.observations || "");
       setConfirm(false);
       setSaved(!cancel);
+      if (cancel && d.activity_type === "screening") {
+        if (location.state?.returnState?.reopenEvent?.testPerson || (!origin && d.screening_source))
+          back(d);
+      }
     } catch (e) {
       setError(e.message);
     } finally {
@@ -1337,7 +1349,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
     setBusy(true);
     setError("");
     try {
-      await supervised.launch(id);
+      await supervised.launch(id, visitCalendarOrigin(location.state, data?.care_visit_id));
     } catch (e) {
       setError(e.message);
       setBusy(false);
@@ -1400,6 +1412,22 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
     ? `/care/visits/${data.care_visit_id}`
     : null;
   const linkedEvent = !origin && !visitPath && onOpenEvent && data?.event_id;
+  const fromScreening = !!location.state?.returnState?.reopenEvent?.testPerson;
+  const toScreening = fromScreening || (!origin && !!data?.screening_source);
+  function back(record = data) {
+    if (fromScreening || (!origin && record?.screening_source)) {
+      navigate(origin || "/planning?activity=screening", {
+        state: screeningReturn(
+          record?.screening_source, location.state?.returnState, record?.status === "scored", record?.id,
+        ),
+      });
+      return;
+    }
+    if (linkedEvent && data?.activity_type !== "screening") onOpenEvent(linkedEvent);
+    else navigate(origin || visitPath || "/questionnaires", {
+      state: origin ? location.state?.returnState : undefined,
+    });
+  }
   return (
     <div
       className={`page qt-page qt-result-page ${workspaceEnabled ? "workspace-result" : ""}`}
@@ -1408,16 +1436,10 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
       <button
         className="btn ghost qt-no-print"
         style={{ alignSelf: "flex-start" }}
-        onClick={() =>
-          linkedEvent
-            ? onOpenEvent(linkedEvent)
-            : navigate(origin || visitPath || "/questionnaires", {
-                state: origin ? location.state?.returnState : undefined,
-              })
-        }
+        onClick={() => back()}
       >
         <Icon name="arrow" size={16} />
-        {linkedEvent
+        {((toScreening && data?.screening_source) || (linkedEvent && data?.activity_type !== "screening"))
           ? "До заходу"
           : origin && location.state?.fromReport
             ? "До звіту"

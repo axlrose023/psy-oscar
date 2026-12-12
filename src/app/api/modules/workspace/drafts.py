@@ -98,6 +98,8 @@ async def source_revision(uow, user, kind, key, *, lock=False):
         case = await selection.get_case(
             db, key, user, lock=lock, review=kind == "case-review"
         )
+        if kind == "case-review":
+            await selection.require_review(db, case, user)
         person_id, revision, closed = (
             case.respondent_id,
             case.revision,
@@ -116,6 +118,18 @@ def state(row, revision):
             "fields": row.fields,
         }
     return {"source_revision": revision, "version": 0, "fields": {}}
+
+
+async def visible_state(db, user, kind, key, row, revision):
+    current = state(row, revision)
+    if (
+        kind == "case-action"
+        and current["fields"].get("action") in selection.review_actions
+    ):
+        case = await db.get(selection.SelectionCase, key)
+        if not await selection.can_review_case(db, case, user):
+            return state(None, revision)
+    return current
 
 
 def validate_fields(kind, fields):
@@ -154,7 +168,7 @@ async def read_draft(
 ):
     rev = await source_revision(uow, user, kind, key)
     row = await uow.session.get(ProfessionalDraft, (user.id, kind, key))
-    return state(row, rev)
+    return await visible_state(uow.session, user, kind, key, row, rev)
 
 
 @router.put("/drafts/{kind}/{key}")
@@ -170,11 +184,14 @@ async def save_draft(
     if (
         kind == "case-review"
         and body.fields
-        and body.fields.get("action") not in {"annual_review", "repeat_basis"}
+        and body.fields.get("action") not in selection.review_actions
     ):
         raise HTTPException(403, "Ця дія потребує доступу до справи")
+    if kind == "case-action" and body.fields.get("action") in selection.review_actions:
+        case = await uow.session.get(selection.SelectionCase, key)
+        await selection.require_review(uow.session, case, user)
     row = await uow.session.get(ProfessionalDraft, (user.id, kind, key))
-    current = state(row, rev)
+    current = await visible_state(uow.session, user, kind, key, row, rev)
     if rev != body.source_revision:
         raise HTTPException(409, "Запис оновлено. Відкрийте актуальну редакцію.")
     if body.fields == current["fields"]:

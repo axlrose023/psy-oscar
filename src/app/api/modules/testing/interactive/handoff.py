@@ -3,13 +3,16 @@
 import datetime
 import hashlib
 import secrets
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import jwt
+import redis.asyncio as aioredis
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from redis.exceptions import RedisError
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 
@@ -43,7 +46,48 @@ from app.settings import Config
 
 COOKIE = "psy_test_session"
 COOKIE_PATH = "/testing/handoff"
+CALENDAR_TTL = 24 * 60 * 60
 router = APIRouter(route_class=DishkaRoute, dependencies=[Depends(no_cache)])
+
+
+class HandoffOrigin(BaseModel):
+    calendar_return: str | None = Field(default=None, max_length=1000)
+    planning_view: dict | None = None
+
+
+def calendar_origin(value):
+    if not isinstance(value, str) or not value.startswith("/planning"):
+        return None
+    path = urlsplit(value)
+    return value if path.path == "/planning" and not path.netloc else None
+
+
+def calendar_store(config):
+    return aioredis.from_url(
+        config.redis_url, socket_connect_timeout=0.5, socket_timeout=0.5
+    )
+
+
+async def remember_calendar(config, handoff_id, origin):
+    try:
+        async with calendar_store(config) as cache:
+            await cache.set(
+                f"testing:handoff:calendar:{handoff_id}",
+                origin.model_dump_json(),
+                ex=CALENDAR_TTL,
+            )
+    except RedisError:
+        # The assessment still links to the visit through its server-side source.
+        return
+
+
+async def take_calendar(config, handoff_id):
+    try:
+        async with calendar_store(config) as cache:
+            raw = await cache.getdel(f"testing:handoff:calendar:{handoff_id}")
+        return HandoffOrigin.model_validate_json(raw) if raw else None
+    except (RedisError, ValueError):
+        return None
 
 
 def utc(value):
@@ -93,6 +137,7 @@ async def launch(
     response: Response,
     service: FromDishka[QuestionnaireService],
     config: FromDishka[Config],
+    body: HandoffOrigin | None = None,
     user: User = Depends(AuthenticatePsychologist()),
     token: str = Depends(oauth2_scheme),
 ):
@@ -122,6 +167,12 @@ async def launch(
     sid = await require_live_session(payload, service.uow, user)
     now = datetime.datetime.now(datetime.UTC)
     secret = secrets.token_urlsafe(48)
+    remember_origin = (
+        body
+        and calendar_origin(body.calendar_return)
+        and len(body.model_dump_json().encode()) <= 1800
+        and await service.care_visit_id(a, user)
+    )
     handoff = QuestionnaireHandoff(
         attempt_id=a.id,
         owner_id=user.id,
@@ -149,6 +200,8 @@ async def launch(
         path=COOKIE_PATH,
         max_age=24 * 60 * 60,
     )
+    if remember_origin:
+        await remember_calendar(config, handoff.id, body)
     return {"attempt_id": a.id}
 
 
@@ -286,6 +339,7 @@ async def return_to_psychologist(
     response: Response,
     service: FromDishka[QuestionnaireService],
     jwt_service: FromDishka[JwtService],
+    config: FromDishka[Config],
 ):
     h, _ = await session_context(
         request, service, allow_expired=True, check_person=False
@@ -356,8 +410,22 @@ async def return_to_psychologist(
                     raise
             else:
                 assessment_id = member
+    visit_return = {}
+    visit_id = await service.care_visit_id(a, owner) if allowed else None
+    if visit_id:
+        # Browser context is released only to the reauthenticated psychologist
+        # and only while the original named visit is still accessible.
+        origin = await take_calendar(config, h.id)
+        calendar = calendar_origin(origin.calendar_return) if origin else None
+        if calendar:
+            visit_return = {
+                "calendar_return": calendar,
+                "planning_view": origin.planning_view,
+                "care_visit_id": visit_id,
+            }
     return {
         **tokens.model_dump(),
         "attempt_id": allowed,
         "assessment_id": assessment_id,
+        **visit_return,
     }

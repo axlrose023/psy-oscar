@@ -20,12 +20,12 @@ export default function RespondentWorkspace({ currentUser, actions }) {
       presentation="page"
       activeTab={params.get("section") || "overview"}
       onTabChange={(section) => {
-        setParams(section === "overview" ? {} : { section }, {
-          replace: true,
-          state: location.state,
-        });
+        const next = new URLSearchParams(params);
+        if (section === "overview") next.delete("section");
+        else next.set("section", section);
+        setParams(next, { replace: true, state: location.state });
       }}
-      onClose={() => navigate(safeReturn(location.state?.returnTo))}
+      onClose={() => navigate(safeReturn(location.state?.returnTo), { state: location.state?.returnState })}
       {...actions}
     />
   );

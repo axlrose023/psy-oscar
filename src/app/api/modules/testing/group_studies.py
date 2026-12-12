@@ -2,7 +2,7 @@
 
 import base64
 import datetime
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 from uuid import UUID
 
 from dishka import FromDishka
@@ -23,11 +23,17 @@ from app.api.modules.users.models import User
 from app.database.uow import UnitOfWork
 
 Method = Literal["climate", "sociometry", "morale", "readiness", "leadership"]
+GROUP_METHODS = get_args(Method)
 Label = Annotated[
     str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
 ]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
 router = APIRouter(route_class=DishkaRoute)
+GROUP_ACTIVITIES = (ActivityType.SPD, ActivityType.SCREENING)
+
+
+def protocol_scope(user):
+    return True if user.role == UserRole.admin else GroupProtocol.owner_id == user.id
 
 
 class GroupIndicator(BaseModel):
@@ -131,7 +137,7 @@ async def event_context(event_id, uow, user, *, lock=False):
     )
     manager._ensure_can_modify(event, user)
     if (
-        event.activity_type not in (ActivityType.SPD, ActivityType.SCREENING)
+        event.activity_type not in GROUP_ACTIVITIES
         or event.respondent_id
     ):
         raise HTTPException(400, "Оберіть захід СПД або груповий скринінг")
@@ -146,9 +152,9 @@ async def get_protocols(
     user: User = Depends(AuthenticatePsychologist()),
 ):
     await event_context(event_id, uow, user)
-    query = select(GroupProtocol).where(GroupProtocol.event_id == event_id)
-    if user.role != UserRole.admin:
-        query = query.where(GroupProtocol.owner_id == user.id)
+    query = select(GroupProtocol).where(
+        GroupProtocol.event_id == event_id, protocol_scope(user)
+    )
     response.headers["Cache-Control"] = "no-store"
     return [
         summary(row)

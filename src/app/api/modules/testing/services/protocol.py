@@ -65,6 +65,13 @@ class PpvProtocolService(TestingManager):
     async def create_protocol(
         self, request: CreatePpvProtocolRequest, current_user: User
     ) -> PpvProtocol:
+        protocol = await self.prepare_protocol(request, current_user)
+        await self.uow.commit()
+        return await self.uow.ppv_protocols.get_by_id(protocol.id)
+
+    async def prepare_protocol(
+        self, request: CreatePpvProtocolRequest, current_user: User
+    ) -> PpvProtocol:
         await self._ensure_respondent_exists(request.respondent_id)
         await self._ensure_related_respondent(
             self.uow.ppv_certificates.get_by_id,
@@ -87,8 +94,7 @@ class PpvProtocolService(TestingManager):
         await self._record_protocol_history(
             protocol.id, current_user.id, "created", "Протокол ППВ створено"
         )
-        await self.uow.commit()
-        return await self.uow.ppv_protocols.get_by_id(protocol.id)
+        return protocol
 
     async def get_protocols(
         self, params: PpvProtocolsPaginationParams, current_user: User

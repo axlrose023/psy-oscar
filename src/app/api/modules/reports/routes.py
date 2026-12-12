@@ -6,11 +6,20 @@ from uuid import UUID
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import exists, select
+from sqlalchemy import exists, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
+from app.api.common.dates import kyiv_day
+from app.api.modules.adaptation.access import period_access
+from app.api.modules.adaptation.models import (
+    AdaptationDocument,
+    AdaptationPeriod,
+    AdaptationStage,
+)
 from app.api.modules.care.routes import private_response, staff
+from app.api.modules.events import calendar_access
+from app.api.modules.events.enums import ActivityType
 from app.api.modules.events.models import Event
 from app.api.modules.reports.export import render
 from app.api.modules.reports.models import ReportCopy
@@ -24,6 +33,8 @@ from app.api.modules.reports.service import (
 )
 from app.api.modules.reports.workload import workload_value
 from app.api.modules.selection.routes import leader
+from app.api.modules.testing.group_studies import GROUP_METHODS, protocol_scope
+from app.api.modules.testing.models import GroupProtocol
 from app.api.modules.testing.services.report_access import person_scopes, report_access
 from app.api.modules.testing.training.service import label
 from app.api.modules.users.enums import UserRole
@@ -36,7 +47,6 @@ router = APIRouter(route_class=DishkaRoute, dependencies=[Depends(private_respon
 
 @router.get("/options")
 async def options(uow: FromDishka[UnitOfWork], user: User = staff):
-    from app.api.common.dates import kyiv_day
     from app.api.modules.users.services.professional_access import subordinate_ids
 
     head = leader(user)
@@ -125,6 +135,59 @@ async def personal_print(
     }
 
 
+async def attach_preview_sources(db, user, rows):
+    stage, period, doc = AdaptationStage, AdaptationPeriod, AdaptationDocument
+    allowed = period_access(user, kyiv_day())
+    for section, key in (("adaptation", stage.id), ("documents", doc.id)):
+        candidates = {
+            UUID(row["id"]): row
+            for row in rows.get(section, ())
+            if row["direction"] == ActivityType.ADAPTATION
+        }
+        if not candidates:
+            continue
+        query = select(key, period.id, stage.id).select_from(stage)
+        if section == "documents":
+            query = query.add_columns(doc.number).join(doc, doc.stage_id == stage.id)
+        query = (
+            query.join(period, period.id == stage.period_id)
+            .join(User, User.id == period.respondent_id)
+            .where(key.in_(candidates), allowed)
+        )
+        for row_id, period_id, stage_id, *number in await db.execute(query):
+            source = {"period_id": period_id, "stage_id": stage_id}
+            if number:
+                source.update(document_id=row_id, document_number=number[0])
+            candidates[row_id]["source"] = source
+
+    candidates = {}
+    for row in rows.get("screening", ()):
+        if row["direction"] == ActivityType.SPD:
+            event_id, method = row["id"].split("/", 1)
+            candidates[UUID(event_id), method] = row
+    if candidates:
+        group = GroupProtocol
+        own_events = None if user.role == UserRole.admin else {user.id}
+        query = (
+            select(group.event_id, group.method)
+            .join(Event, Event.id == group.event_id)
+            .where(
+                tuple_(group.event_id, group.method).in_(candidates),
+                group.method.in_(GROUP_METHODS),
+                Event.activity_type == ActivityType.SPD,
+                Event.respondent_id.is_(None),
+                calendar_access.scope(own_events),
+                protocol_scope(user),
+                group.finalized_at.is_not(None),
+            )
+        )
+        for event_id, method in await db.execute(query):
+            candidates[event_id, method]["source"] = {
+                "event_id": event_id,
+                "method": method,
+            }
+
+
 @router.post("/preview")
 async def preview(
     filters: ReportFilter,
@@ -146,6 +209,7 @@ async def preview(
         for k, v in rows.items()
         if not section or k == section
     }
+    await attach_preview_sources(uow.session, user, data["rows"])
     return {
         **data,
         "version": version,

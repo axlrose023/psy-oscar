@@ -20,6 +20,7 @@ from app.api.common.dates import kyiv_day
 from app.api.modules.care.models import CareVisit
 from app.api.modules.care.routes import private_response, staff
 from app.api.modules.events.calendar_access import peers
+from app.api.modules.events.enums import EventStatus
 from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.events.schedule import mark_due
 from app.api.modules.tasks.models import Task, TaskAssignee
@@ -72,6 +73,7 @@ class DayRow(BaseModel):
     due_on: Date | None = None
     start: str | None = None
     source: str
+    control: bool = False
 
 
 class Day(BaseModel):
@@ -317,6 +319,10 @@ async def workday(
             person.first_name,
             person.username,
             visit_key,
+            case(
+                (visit_access, CareVisit.initial_request["control_reason"].as_string().is_not(None)),
+                else_=False,
+            ),
         )
         .outerjoin(CareVisit, CareVisit.event_id == Event.id)
         .outerjoin(person, person.id == Event.respondent_id)
@@ -326,10 +332,9 @@ async def workday(
         if not can_register:
             raise HTTPException(403, "Підстави реєструє керівник підрозділу")
         q = q.where(
-            CareVisit.event_id.is_not(None),
-            Event.status != "cancelled",
+            CareVisit.occurred <= day,
+            Event.status == EventStatus.COMPLETED,
             func.coalesce(CareVisit.details["basis"].as_string(), "") == "",
-            Event.date <= day,
             person.is_archived.is_(False),
         )
         if covered is not None:
@@ -361,6 +366,7 @@ async def workday(
         first,
         username,
         visit,
+        control,
     ) in await db.execute(
         q.order_by(Event.date, Event.start_time.asc().nulls_last(), Event.id)
         .offset((page - 1) * limit)
@@ -381,6 +387,7 @@ async def workday(
                 due_on=when,
                 start=start.strftime("%H:%M") if start else None,
                 source=activity,
+                control=kind == "visit" and bool(control),
             )
         )
     return result

@@ -320,6 +320,13 @@ class WorkflowService:
         items = await self.q.summaries(attempts, user)
         completed = sum(a.status == "scored" for a in attempts)
         cancelled = any(a.status == "cancelled" for a in attempts)
+        screening_source = None
+        if row.event_id and all(
+            (a.event_id, a.respondent_id, a.activity_type)
+            == (row.event_id, row.respondent_id, row.activity_type)
+            for a in attempts
+        ):
+            screening_source = await self.q.screening_source(attempts[0], user)
         return {
             "id": row.id,
             "name": row.name,
@@ -329,6 +336,7 @@ class WorkflowService:
             "event_id": row.event_id,
             "activity_type": row.activity_type,
             "care_visit_id": await self.q.care_visit_id(attempts[0], user),
+            "screening_source": screening_source,
             "can_link_materials": not limited,
             "completed": completed,
             "total": len(items),

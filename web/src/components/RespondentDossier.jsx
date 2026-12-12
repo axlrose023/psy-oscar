@@ -1,4 +1,5 @@
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
+import SelectionJournalButton from "./SelectionJournalButton.jsx";
 import PersonProcess from "./PersonProcess.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useCallback, useEffect, useState } from "react";
@@ -60,6 +61,7 @@ function LegacyDossier({
   currentUser,
   onClose,
   onOpenResult,
+  onOpenSelection,
   onOpenEvent,
   onNewRecovery,
   calendarRevision = 0,
@@ -274,7 +276,7 @@ function LegacyDossier({
                         <p className="hint">
                           {currentUser?.role === "admin"
                             ? "Для перегляду потрібен підтверджений клінічний доступ керівника."
-                            : "Для перегляду потрібне чинне закріплення за напрямом ПсС."}
+                            : "Для перегляду потрібне чинне закріплення за напрямом ПсС. Якщо чинних закріплень ще немає, зверніться до керівника Центру."}
                         </p>
                         <button
                           type="button"
@@ -298,9 +300,9 @@ function LegacyDossier({
                     <CareHistory
                       key={respondentId + calendarRevision}
                       respondentId={respondentId}
-                      onOpen={(id) => {
+                      onOpen={(id, subject = "visits") => {
                         if (!fullPage) onClose();
-                        navigate(`/care/visits/${id}`, {
+                        navigate(`/care/${subject}/${id}`, {
                           state: {
                             returnTo: `/respondents/${respondentId}?section=care`,
                             returnState: dossierState,
@@ -320,6 +322,9 @@ function LegacyDossier({
                 {tab === "overview" && (
                   <>
                     <h2>Психологічний супровід</h2>
+                    {data.can_open_selection && onOpenSelection && (
+                      <SelectionJournalButton respondentId={respondentId} section={tab} onOpen={onOpenSelection} />
+                    )}
                     <p className="hint">
                       Призначення, результати обстежень і документи цієї людини
                       в одному досьє.
@@ -575,15 +580,9 @@ function LegacyDossier({
                 )}
                 {tab === "certificates" && (
                   <>
-                    <button
-                      className="btn ghost small"
-                      onClick={() => {
-                        if (!fullPage) onClose();
-                        navigate("/selection?respondent=" + respondentId);
-                      }}
-                    >
-                      Справи ППВ респондента
-                    </button>
+                    {data.can_open_selection && onOpenSelection && (
+                      <SelectionJournalButton respondentId={respondentId} section={tab} onOpen={onOpenSelection} />
+                    )}
                     {sectionHeader("Довідки про результати ППВ", () =>
                       onNewCertificate(respondentId),
                     )}

@@ -41,6 +41,7 @@ from app.api.modules.users.schema import (
 from app.api.modules.users.services.personnel import facts
 from app.api.modules.users.services.professional_access import (
     process_workspace,
+    selection_review_owners,
     subordinate_ids,
 )
 from app.api.modules.users.services.staff_access import (
@@ -93,6 +94,8 @@ async def get_me(
     )
     area = await subordinate_ids(service.uow.session, current_user, kyiv_day())
     profile.can_manage_staff = area is None or bool(area - {current_user.id})
+    owners = selection_review_owners(current_user, area)
+    profile.can_review_selection = owners is None or bool(owners)
     profile.calendar_registrar = current_user.id in get_config().care_registrars
     profile.extended_categories_enabled = get_config().extended_categories_enabled
     profile.can_edit_rating = area is None
@@ -137,7 +140,7 @@ async def get_user_by_id(
     current_user: User = Depends(AuthenticatePsychologist()),
     user_id: UUID = Path(...),
 ) -> UserDetailResponse:
-    return await service.get_user_by_id(user_id)
+    return await service.get_user_for_editor(user_id, current_user)
 
 
 @router.get("/{user_id}/category-facts")
@@ -166,6 +169,8 @@ async def update_my_profile(
     )
     area = await subordinate_ids(service.uow.session, current_user, kyiv_day())
     profile.can_manage_staff = area is None or bool(area - {current_user.id})
+    owners = selection_review_owners(current_user, area)
+    profile.can_review_selection = owners is None or bool(owners)
     profile.calendar_registrar = current_user.id in get_config().care_registrars
     profile.extended_categories_enabled = get_config().extended_categories_enabled
     profile.can_edit_rating = area is None

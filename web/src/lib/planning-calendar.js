@@ -12,6 +12,36 @@ export function formatPlanningDate(iso) {
   return iso?.split("-").reverse().join(".") || "—";
 }
 
+export function screeningReturn(source, returnState, focusResults, focusAttempt) {
+  const remembered = returnState?.reopenEvent;
+  if (!source && !remembered?.testPerson) return returnState;
+  if (!source || (remembered && (
+    source.event_id !== remembered.id || source.respondent_id !== remembered.testPerson
+  ))) {
+    const state = { ...returnState };
+    delete state.reopenEvent;
+    return state;
+  }
+  return {
+    ...returnState,
+    planningView: returnState?.planningView || {
+      cursor: source.date,
+      period: { from: source.date, to: source.date },
+    },
+    reopenEvent: {
+      id: source.event_id,
+      testPerson: source.respondent_id,
+      focusResults,
+      focusAttempt,
+    },
+  };
+}
+
+export function eventTimeRange(start, end) {
+  if (!start) return "Час не вказано";
+  return [start.slice(0, 5), end?.slice(0, 5)].filter(Boolean).join("–");
+}
+
 const kyivDateFormatter = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Europe/Kyiv",
 });

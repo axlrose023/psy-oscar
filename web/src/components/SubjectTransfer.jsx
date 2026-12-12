@@ -1,8 +1,9 @@
 import DateField from "./DateField.jsx";
 import { useState, useEffect } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useLocation, useParams, Link } from "react-router-dom";
 import { assignments, care } from "../api/index.js";
 import { fmtDate } from "../lib/people.js";
+import { safeReturn } from "../lib/clinical-workflow.jsx";
 
 const releaseFields = {
   observation: "Спостереження",
@@ -23,6 +24,8 @@ function kyivDate(offset = 0) {
 
 export function ResponsibilityPage() {
   const { kind, id } = useParams();
+  const location = useLocation();
+  const origin = kind === "plans" ? safeReturn(location.state?.returnTo, null) : null;
   const [record, setRecord] = useState(null),
     [error, setError] = useState("");
   useEffect(() => {
@@ -39,10 +42,19 @@ export function ResponsibilityPage() {
       active = false;
     };
   }, [kind, id]);
+  async function reload() {
+    try {
+      setRecord(await assignments.mandateContext(kind, id));
+    } catch (e) {
+      if (kind !== "plans" || (e.status !== 403 && e.status !== 404)) throw e;
+      setRecord(null);
+      setError(e.message);
+    }
+  }
   return (
     <section className="page care-page care-stack">
-      <Link className="text-btn" to="/psychologists">
-        До психологів
+      <Link className="text-btn" to={origin || "/psychologists"} state={location.state?.returnState}>
+        {origin ? "Повернутися" : "До психологів"}
       </Link>
       <h1>
         {kind === "plans"
@@ -59,9 +71,7 @@ export function ResponsibilityPage() {
           <SubjectTransfer
             kind={kind}
             subject={record}
-            onChange={async () =>
-              setRecord(await assignments.mandateContext(kind, id))
-            }
+            onChange={reload}
           />
         </>
       ) : (
@@ -78,19 +88,23 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
     [end, setEnd] = useState(""),
     [basis, setBasis] = useState("");
   const [busy, working] = useState(false),
-    [error, fail] = useState(""),
+    [error, fail] = useState(null),
     [notice, inform] = useState(""),
     [requestId, newRequest] = useState(() => crypto.randomUUID());
   const options = subject.transfer_options || [],
     prepare = subject.handover_options || [];
   const [mode, switchMode] = useState(options.length ? "transfer" : "prepare");
-  if (!options.length && !prepare.length) return null;
-  const preparing = mode === "prepare",
-    candidates = preparing ? prepare : options,
-    mandate = subject.mandate;
+  const isPlan = kind === "plans";
+  const mandate = subject.mandate;
+  if (!options.length && !prepare.length && !(isPlan && mandate)) return null;
+  const preparing = prepare.length > 0 && (mode === "prepare" || !options.length);
+  const candidates = preparing ? prepare : options;
+  const handoverStatus = options.find((option) => option.id === recipient)?.handover_status;
+  const prepareLabel = isPlan ? "Підготувати відомості" : "Підготувати матеріали";
+  const transferLabel = isPlan ? "Оформити передачу" : "Підтвердити передачу";
   async function run(action, message) {
     working(true);
-    fail("");
+    fail(null);
     inform("");
     try {
       await action();
@@ -100,7 +114,19 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
       inform(message);
       await onChange();
     } catch (e) {
-      fail(e.message);
+      fail(e);
+    } finally {
+      working(false);
+    }
+  }
+  async function refreshAfterConflict() {
+    working(true);
+    try {
+      await onChange();
+      newRequest(crypto.randomUUID());
+      fail(null);
+    } catch (e) {
+      fail(e);
     } finally {
       working(false);
     }
@@ -123,7 +149,7 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
             recipient_id: recipient,
             contacts,
           }),
-        "Матеріали підготовлено для обраного психолога.",
+        "Відомості підготовлено для обраного психолога.",
       );
     }
     return run(
@@ -141,12 +167,14 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
   }
   return (
     <details className="care-card">
-      <summary>Передача відповідальності</summary>
+      <summary>{isPlan ? "Передача плану" : "Передача відповідальності"}</summary>
       <div className="care-stack">
         {mandate && (
           <div className="care-actions">
             <span>
-              {mandate.applied_at ? "Чинне доручення" : "Заплановано передачу"}{" "}
+              {mandate.review_reason
+                ? "Передача потребує перевірки"
+                : mandate.applied_at ? "Чинне доручення" : "Заплановано передачу"}{" "}
               · {fmtDate(mandate.start_date)} – {fmtDate(mandate.end_date)}
             </span>
             <button
@@ -164,23 +192,24 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
             </button>
           </div>
         )}
+        {isPlan && mandate?.review_reason && <p role="status">{mandate.review_reason}</p>}
         {prepare.length > 0 && options.length > 0 && (
           <label className="field">
             Дія
             <select
               className="select"
-              value={mode}
+              value={preparing ? "prepare" : "transfer"}
               onChange={(e) => {
                 switchMode(e.target.value);
                 setRecipient("");
               }}
             >
-              <option value="transfer">Оформити доручення</option>
-              <option value="prepare">Підготувати матеріали</option>
+              <option value="transfer">{isPlan ? transferLabel : "Оформити доручення"}</option>
+              <option value="prepare">{prepareLabel}</option>
             </select>
           </label>
         )}
-        {(!mandate || mandate.applied_at || preparing) && (
+        {candidates.length > 0 && (!mandate || mandate.applied_at || mandate.review_reason || preparing) && (
           <form className="care-stack" onSubmit={submit}>
             <fieldset disabled={busy} className="care-stack">
               <label className="field">
@@ -205,6 +234,10 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
                   <p>
                     Позначте проведені вами прийоми та відомості, які отримає
                     цей психолог після передачі плану.
+                  </p>
+                  <p>
+                    Керівник обох психологів оформлює передачу через «Передача планів» у розділі «Психологи».
+                    Якщо план зміниться, підготуйте відомості повторно.
                   </p>
                   {(subject.schedule || [])
                     .filter(
@@ -255,6 +288,16 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
                 </div>
               ) : (
                 <>
+                  {isPlan && recipient && (
+                    <p role="status">
+                      {handoverStatus === "ready"
+                        ? "Для обраного психолога є відомості поточної редакції."
+                        : handoverStatus === "stale"
+                          ? "План змінено. Попросіть відповідального підготувати відомості повторно або оформіть передачу без відомостей про прийоми."
+                          : "Для обраного психолога немає підготовлених відомостей про прийоми."}
+                      {start > kyivDate() && " Для запланованої передачі редакцію перевірять на дату виконання."}
+                    </p>
+                  )}
                   <div className="care-fields">
                     <label>
                       Початок
@@ -293,12 +336,22 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
                   !recipient || (preparing && !Object.keys(selected).length)
                 }
               >
-                {preparing ? "Підготувати матеріали" : "Підтвердити передачу"}
+                {preparing ? prepareLabel : transferLabel}
               </button>
             </fieldset>
           </form>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <div>
+            <p role="alert">{error.message}</p>
+            {isPlan && error.status === 409 && (
+              <button className="btn ghost small" type="button" disabled={busy}
+                onClick={refreshAfterConflict}>
+                Перечитати редакцію і права
+              </button>
+            )}
+          </div>
+        )}
         {notice && <p role="status">{notice}</p>}
       </div>
     </details>

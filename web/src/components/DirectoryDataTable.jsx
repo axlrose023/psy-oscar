@@ -19,7 +19,7 @@ export default function DirectoryDataTable({
       enableHiding: false,
       meta: { className: "ready-primary-cell" },
       cell: ({ row: { original: u } }) => (
-        <button className="table-link" onClick={() => onOpen(u.id)}>
+        <button className="table-link" data-respondent-dossier={u.id} onClick={() => onOpen(u.id)}>
           {name(u)}
         </button>
       ),
@@ -71,14 +71,16 @@ export default function DirectoryDataTable({
           <button className="btn ghost small" onClick={() => onOpen(u.id)}>
             Досьє
           </button>
-          <button
-            className="row-icon-button"
-            title="Редагувати"
-            aria-label={`Редагувати: ${name(u)}`}
-            onClick={() => onEdit(u)}
-          >
-            <Icon name="edit" size={17} />
-          </button>
+          {u.can_edit_respondent && (
+            <button
+              className="row-icon-button"
+              title="Редагувати"
+              aria-label={`Редагувати: ${name(u)}`}
+              onClick={() => onEdit(u)}
+            >
+              <Icon name="edit" size={17} />
+            </button>
+          )}
           {!u.is_archived && (
             <button
               className="row-icon-button"

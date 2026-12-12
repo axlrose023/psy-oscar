@@ -1,13 +1,14 @@
-from datetime import date
+from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 import pytest
 
 from app.api.modules.care.models import CareVisit
-from app.api.modules.events.models import Event
+from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.reports import routes
 from app.api.modules.testing.enums import MethodicCategory
 from app.api.modules.testing.models import (
+    GroupProtocol,
     Methodic,
     QuestionnaireAttempt,
     QuestionnaireVersion,
@@ -16,6 +17,69 @@ from app.api.modules.testing.models import (
 from app.settings import get_config
 from tests.api.modules.testing.test_questionnaires import headers
 from tests.api.modules.testing.test_questionnaires import version as make_version
+
+
+@pytest.mark.asyncio
+async def test_report_group_source_requires_current_event_and_protocol_access(
+    client, session, psychologist_user, authenticated_psychologist, user
+):
+    actor = headers(authenticated_psychologist)
+    day = date(2026, 1, 2)
+    event = Event(
+        date=day,
+        status="completed",
+        activity_type="spd",
+        psychologist_id=psychologist_user.id,
+        created_by_id=psychologist_user.id,
+    )
+    session.add(event)
+    await session.flush()
+    protocol = GroupProtocol(
+        event_id=event.id,
+        method="morale",
+        owner_id=psychologist_user.id,
+        revision=1,
+        recorded={
+            "unit": "QA",
+            "ends": str(day),
+            "received": 5,
+            "excluded": 0,
+            "listed": 9,
+        },
+        finalized_at=datetime.now(UTC),
+    )
+    session.add(protocol)
+    await session.commit()
+    filters = {
+        "scope": "psychologist",
+        "start": str(day),
+        "end": str(day),
+        "sections": ["screening"],
+    }
+    preview = await client.post(
+        "/reports/preview?section=screening", json=filters, headers=actor
+    )
+    assert preview.status_code == 200, preview.text
+    data = preview.json()
+    row = data["rows"]["screening"][0]
+    assert row["source"] == {"event_id": str(event.id), "method": "morale"}
+    group_path = f"/testing/group-studies/{event.id}"
+    assert (await client.get(group_path, headers=actor)).json()[0]["method"] == "morale"
+
+    # The actor remains an event co-assignee after losing protocol ownership.
+    session.add(EventAssignee(event_id=event.id, user_id=psychologist_user.id))
+    event.psychologist_id = user.id
+    protocol.owner_id = user.id
+    await session.commit()
+    assert (await client.get(group_path, headers=actor)).json() == []
+    assert (
+        await client.get(group_path + "/morale/documents/VI", headers=actor)
+    ).status_code == 404
+    newer = (await client.post("/reports/preview", json=filters, headers=actor)).json()
+    assert newer["version"] == data["version"]
+    assert newer["rows"]["screening"] == [
+        {k: v for k, v in row.items() if k != "source"}
+    ]
 
 
 @pytest.mark.asyncio

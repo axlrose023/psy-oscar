@@ -51,6 +51,9 @@ def has_group_study(event_id):
     )
 
 
+CARE_COMPLETION_REQUIRED = "Завершіть прийом у розділі «Запис прийому»"
+
+
 class EventService(EventManager):
     async def _build_assignees(
         self, requested_ids: list[UUID] | None, current_user: User, *, initial=False
@@ -166,6 +169,12 @@ class EventService(EventManager):
         self, request: CreateEventRequest, current_user: User
     ) -> Event:
         """Stage the calendar event and history for an atomic professional workflow."""
+        if (
+            request.activity_type == ActivityType.AID
+            and request.respondent_id
+            and request.status == EventStatus.COMPLETED
+        ):
+            raise HTTPException(409, CARE_COMPLETION_REQUIRED)
         check_category_rollout(request.personnel_category)
         assignees = await self._build_assignees(
             self._request_assignee_ids(request), current_user, initial=True
@@ -858,8 +867,8 @@ class EventService(EventManager):
 
                 recovery_body = RecoveryInput(revision=profile.revision, **profile.data)
         self._ensure_modifiable(event)
-        if await self.uow.session.get(CareVisit, event_id):
-            raise HTTPException(409, "Завершіть прийом у розділі «Запис прийому»")
+        if event.activity_type == ActivityType.AID and event.respondent_id:
+            raise HTTPException(409, CARE_COMPLETION_REQUIRED)
         recorded_training = await self.uow.session.get(TrainingRecord, event_id)
         if recorded_training and recorded_training.session_date != event.date:
             raise HTTPException(

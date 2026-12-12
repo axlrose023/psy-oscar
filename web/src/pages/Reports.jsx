@@ -6,9 +6,10 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { reporting } from "../api/index.js";
-import { safeReturn } from "../lib/clinical-workflow.jsx";
+import { adaptationStagePath, safeReturn } from "../lib/clinical-workflow.jsx";
 import { downloadBase64 } from "../lib/downloads.js";
 import { fmtDate } from "../lib/people.js";
+import { GROUP_METHODS } from "../lib/test-labels.js";
 import { ACTIVITY_TYPES } from "../data.js";
 import Icon from "../components/Icon.jsx";
 import DateField from "../components/DateField.jsx";
@@ -436,8 +437,8 @@ function Results({
   }, [section, page, serialized, version, detailKey]);
   const pageDetail = detail?.key === detailKey ? detail : null;
   const items = page ? pageDetail?.items : data.rows[section];
-  const returnToSource = useReportSource(!!items);
   const error = page ? pageDetail?.error : "";
+  const returnToSource = useReportSource(!!items && !refreshing);
 
   const events = data.event_statuses;
   return (
@@ -603,6 +604,7 @@ function Results({
               </span>
             )}
           </div>
+          <p key={detailKey} id="report-source-notice" role="status" />
           {error ? (
             <p role="alert">
               {error}{" "}
@@ -613,52 +615,65 @@ function Results({
           ) : !items ? (
             <p role="status">Завантаження…</p>
           ) : items.length ? (
-            items.map((r) => (
-              <article className="report-row" key={r.id}>
-                <time dateTime={r.date}>{fmtDate(r.date)}</time>
-                <div>
-                  <strong>{r.title}</strong>
-                  {r.unit && <small className="sub">{r.unit}</small>}
-                  {r.detail && <p>{r.detail}</p>}
-                </div>
-                <div className="report-row-actions">
-                  {section === "screening" && (
-                    <small>
-                      {r.population
-                        ? `Охоплення: ${r.received} / ${r.population} (${Math.round((100 * r.received) / r.population)}%)`
-                        : "Охоплення не визначено"}
-                    </small>
-                  )}
-                  {r.url ? (
-                    <Link
-                      id={"report-source-" + r.id}
-                      className="report-record-link"
-                      to={r.url}
-                      state={{
-                        fromReport: true,
-                        returnTo: location.pathname + location.search,
-                        returnState: returnToSource(r.id),
-                      }}
-                    >
-                      Відкрити запис <Icon name="chevron" size={14} />
-                    </Link>
-                  ) : (
-                    recordDrawers[section] && (
-                      <button
+            items.map((r) => {
+              const source = r.source;
+              const adaptationPath = source?.period_id
+                ? adaptationStagePath(source.period_id, source.stage_id)
+                : null;
+              const path = adaptationPath
+                ? adaptationPath + (source.document_id ? "&document=" + source.document_id : "")
+                : r.url;
+              const label = source?.document_id ? "Відкрити довідку"
+                : adaptationPath ? "Відкрити етап"
+                  : source?.event_id ? "Відкрити протокол" : "Відкрити запис";
+              const detail = r.detail || source?.document_number;
+              return (
+                <article className="report-row" key={r.id}>
+                  <time dateTime={r.date}>{fmtDate(r.date)}</time>
+                  <div>
+                    <strong>{GROUP_METHODS[source?.method] || r.title}</strong>
+                    {r.unit && <small className="sub">{r.unit}</small>}
+                    {detail && <p>{detail}</p>}
+                  </div>
+                  <div className="report-row-actions">
+                    {section === "screening" && (
+                      <small>
+                        {r.population
+                          ? `Охоплення: ${r.received} / ${r.population} (${Math.round((100 * r.received) / r.population)}%)`
+                          : "Охоплення не визначено"}
+                      </small>
+                    )}
+                    {path ? (
+                      <Link
                         id={"report-source-" + r.id}
-                        className="text-btn"
-                        type="button"
-                        onClick={() =>
-                          onOpenRecord(recordDrawers[section], r.id, returnToSource(r.id))
-                        }
+                        className="report-record-link"
+                        to={path}
+                        state={{
+                          fromReport: true,
+                          returnTo: location.pathname + location.search,
+                          returnState: returnToSource(r.id),
+                        }}
                       >
-                        Відкрити запис <Icon name="chevron" size={14} />
-                      </button>
-                    )
-                  )}
-                </div>
-              </article>
-            ))
+                        {label} <Icon name="chevron" size={14} />
+                      </Link>
+                    ) : (
+                      (source?.event_id || recordDrawers[section]) && (
+                        <button
+                          id={"report-source-" + r.id}
+                          className="text-btn"
+                          type="button"
+                          onClick={() => source?.event_id
+                            ? onOpenRecord("event", source.event_id, returnToSource(r.id), source.method)
+                            : onOpenRecord(recordDrawers[section], r.id, returnToSource(r.id))}
+                        >
+                          {label} <Icon name="chevron" size={14} />
+                        </button>
+                      )
+                    )}
+                  </div>
+                </article>
+              );
+            })
           ) : (
             <p>За вибраними умовами записів немає.</p>
           )}

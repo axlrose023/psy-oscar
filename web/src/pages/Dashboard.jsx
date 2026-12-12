@@ -1,3 +1,4 @@
+import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import ProcessDay from "./ProcessDay.jsx";
 import {
@@ -233,6 +234,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
       <div className="page">
         <div className="page-head">
           <h1 className="page-title">Робочий стіл</h1>
+          <SelectionReviewLink user={currentUser} />
         </div>
         <div className="page-body">
           <p className="ef-error" role="alert">
@@ -255,6 +257,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
           <p>План дня та робота з респондентами</p>
         </div>
         <div className="quick-actions">
+          <SelectionReviewLink user={currentUser} />
           <button
             className="btn ghost"
             onClick={() => navigate("/questionnaires?new=1")}

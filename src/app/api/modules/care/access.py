@@ -20,9 +20,13 @@ def assigned_care_people(user_id):
     )
 
 
+def care_leader_has_scope(user):
+    return user.id in get_config().care_leaders
+
+
 async def has_care_scope(uow, person_id, user):
     if user.role == UserRole.admin:
-        return user.id in get_config().care_leaders
+        return care_leader_has_scope(user)
     assigned = assigned_care_people(user.id).where(
         RespondentAssignment.respondent_id == person_id
     )

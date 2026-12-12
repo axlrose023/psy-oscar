@@ -184,8 +184,14 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
 
   const [linkedEvents, setLinkedEvents]   = useState(null);
   useEffect(() => {
-    if (focusEvent && linkedEvents) document.getElementById("task-event-"+focusEvent)?.querySelector("button")?.focus();
-  }, [focusEvent, linkedEvents]);
+    if (!focusEvent || !linkedEvents || loading) return;
+    const frame = requestAnimationFrame(() => {
+      const button = document.getElementById("task-event-" + focusEvent)?.querySelector("button");
+      button?.scrollIntoView?.({ block: "nearest" });
+      button?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [focusEvent, linkedEvents, loading]);
   useEffect(() => {
     if (focusChild && !loading) document.getElementById("task-child-" + focusChild)?.focus();
   }, [focusChild, loading]);

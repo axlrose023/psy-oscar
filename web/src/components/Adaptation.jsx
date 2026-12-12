@@ -80,6 +80,7 @@ function Stage({
   onOpenEvent,
   permissions,
   onDraft,
+  documentId,
 }) {
   const [value, setValue] = useState(s.notes),
     [err, setErr] = useState(""),
@@ -424,6 +425,7 @@ function Stage({
           {s.documents.map((d) => (
             <div key={d.id} className="care-actions">
               <button
+                id={d.id === documentId ? "adaptation-issued-" + d.id : undefined}
                 className="btn ghost"
                 onClick={() =>
                   run(async () =>
@@ -452,7 +454,7 @@ function Stage({
     </div>
   );
 }
-function StageRow({ stage, period, expanded, ...props }) {
+function StageRow({ stage, period, expanded, documentId, ...props }) {
   const [open, setOpen] = useState(!!expanded),
     [loaded, setLoaded] = useState(null),
     [err, setError] = useState("");
@@ -460,10 +462,19 @@ function StageRow({ stage, period, expanded, ...props }) {
   useEffect(() => {
     if (expanded && heading.current) {
       heading.current.parentElement.open = true;
-      heading.current.scrollIntoView?.({ block: "nearest" });
-      heading.current?.focus({ preventScroll: true });
+      if (!documentId) {
+        heading.current.scrollIntoView?.({ block: "nearest" });
+        heading.current.focus({ preventScroll: true });
+      }
     }
-  }, [expanded]);
+  }, [expanded, documentId]);
+  const ready = loaded?.revision === stage.revision;
+  useEffect(() => {
+    if (!expanded || !documentId || !ready || !open) return;
+    const target = document.getElementById("adaptation-issued-" + documentId);
+    target?.scrollIntoView?.({ block: "center" });
+    target?.focus({ preventScroll: true });
+  }, [expanded, documentId, ready, open]);
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -505,11 +516,12 @@ function StageRow({ stage, period, expanded, ...props }) {
       {err && <p role="alert">{err}</p>}
       {applicable &&
         (open || loaded) &&
-        (loaded?.revision === stage.revision ? (
+        (ready ? (
           <Stage
             key={stage.revision}
             stage={{ ...stage, notes: loaded.notes }}
             period={period}
+            documentId={documentId}
             {...props}
           />
         ) : (
@@ -664,7 +676,9 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
     });
   }, []);
   const { search } = useLocation();
-  const selected = new URLSearchParams(search).get("stage");
+  const query = new URLSearchParams(search);
+  const selected = query.get("stage");
+  const selectedDocument = periodId ? query.get("document") : null;
   const load = useCallback(async () => {
     if (!periodId) return adaptation.list(respondentId);
     const period = await adaptation.getPeriod(periodId);
@@ -709,10 +723,15 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
     </p>
   );
   if (!data) return errorNotice || <p role="status">Завантаження…</p>;
+  const selectedStage = periodId && data.items[0].stages.find((s) => s.id === selected);
   return (
     <section className="care-stack">
       <UnsavedNavigationGuard when={drafts.length > 0} />
       {errorNotice}
+      {periodId && (selected || selectedDocument) &&
+        (!selectedStage || (selectedDocument && !selectedStage.documents.some((d) => d.id === selectedDocument))) && (
+          <p role="alert">Запис недоступний.</p>
+        )}
       <div className="care-heading">
         {periodId ? (
           <div>
@@ -794,6 +813,7 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
               onDraft={onDraft}
               permissions={data}
               expanded={selected === s.id}
+              documentId={selected === s.id ? selectedDocument : null}
             />
           ))}
           {data.can_write &&

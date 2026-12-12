@@ -1,10 +1,14 @@
 import asyncio
 import datetime
+import hashlib
+import json
 from collections import Counter
 from uuid import UUID
 
 from fastapi import HTTPException, status
+from passlib.hash import pbkdf2_sha256
 from sqlalchemy import func, or_, select, update
+from sqlalchemy.exc import IntegrityError
 
 from app.api.common.dates import kyiv_day
 from app.api.common.scans import decode_scan
@@ -33,6 +37,7 @@ from app.api.modules.users.schema import (
     DirectoryOption,
     RespondentDirectoryOptions,
     UpdateUserProfileRequest,
+    UserResponse,
     UsersPaginationParams,
     UsersPaginationResponse,
     WorkloadItem,
@@ -50,6 +55,8 @@ from app.api.modules.users.services.professional_access import (
 from app.database.uow import UnitOfWork
 
 _WORKLOAD_LIMIT = 1000
+_TAX_NUMBER_CONFLICT = "КПС із таким ІПН уже існує. Перевірте також архівні картки."
+_PROFILE_ASSIGNMENT_REQUIRED = "Для уточнення даних КПС потрібне чинне закріплення."
 
 
 def _person_label(user: "User | None") -> str | None:
@@ -181,15 +188,49 @@ class UserService:
             filters=filters,
         )
         total = await self.uow.users.get_total_count(filters)
+        editable = await self._editable_respondents(users, current_user)
         return UsersPaginationResponse(
             total=total,
-            items=users,
+            items=[
+                UserResponse.model_validate(person).model_copy(
+                    update={"can_edit_respondent": person.id in editable}
+                )
+                for person in users
+            ],
             page=params.page,
             page_size=params.page_size,
         )
 
     async def get_user_by_id(self, user_id: UUID) -> User:
         return await self._get_detail_or_404(user_id)
+
+    async def _editable_respondents(self, people, actor):
+        person_ids = {
+            person.id for person in people
+            if person.role == UserRole.respondent and not person.is_archived
+        }
+        if not person_ids:
+            return set()
+        if actor.role == UserRole.admin:
+            return person_ids
+        if actor.role != UserRole.psychologist:
+            return set()
+        db = self.uow.session
+        area = await subordinate_ids(db, actor, kyiv_day())
+        if area is None:
+            return person_ids
+        return set(await db.scalars(
+            select(RespondentAssignment.respondent_id).where(
+                RespondentAssignment.respondent_id.in_(person_ids),
+                RespondentAssignment.psychologist_id.in_(area | {actor.id}),
+                *current_assignment(),
+            )
+        ))
+
+    async def get_user_for_editor(self, user_id: UUID, actor: User) -> User:
+        person = await self._get_detail_or_404(user_id)
+        person.can_edit_respondent = bool(await self._editable_respondents([person], actor))
+        return person
 
     async def respondent_directory_options(
         self, current_user: User, include_inactive: bool
@@ -244,6 +285,9 @@ class UserService:
         )
 
     async def create_user(self, request: CreateUserRequest, current_user: User) -> User:
+        if request.registration is not None:
+            return await self._register_respondent(request, current_user)
+
         filters = build_filters(User, {"username": request.username})
         existing = await self.uow.users.get_all(limit=1, offset=0, filters=filters)
         if existing:
@@ -267,6 +311,90 @@ class UserService:
         await self.uow.users.create(user)
         await self.uow.commit()
         return user
+
+    async def _register_respondent(self, request: CreateUserRequest, actor: User) -> User:
+        registration = request.registration
+        assert registration is not None
+        if request.role != UserRole.respondent:
+            raise HTTPException(422, "Первинна реєстрація КПС доступна для респондента")
+        data = registration.profile.model_dump(exclude_unset=True)
+        if data.pop("rating", None) is not None:
+            raise HTTPException(422, "Рейтинг психолога не належить до КПС")
+        for field in ("last_name", "first_name"):
+            data[field] = (data.get(field) or "").strip()
+        if not data["last_name"] or not data["first_name"]:
+            raise HTTPException(422, "Вкажіть прізвище та ім’я респондента")
+        tax_number = (data.get("tax_number") or "").strip() or None
+        data["tax_number"] = tax_number
+        department = data.get("department")
+        data["department_key"] = department.casefold() if department else None
+        actor_id = actor.id
+        db = self.uow.session
+        payload = json.dumps(
+            request.model_dump(mode="json", exclude_unset=True), sort_keys=True
+        ).encode()
+        # Keep an immutable verifier of the submitted data, including credentials.
+        # Later profile edits and password changes have no effect on a replay.
+        digest = hashlib.sha256(payload).hexdigest()
+
+        async def registered():
+            existing = await db.get(User, registration.request_id)
+            if existing is None:
+                return None
+            if (
+                existing.registration_actor_id != actor_id
+                or existing.role != UserRole.respondent
+                or existing.is_archived
+                or not existing.is_active
+            ):
+                raise HTTPException(409, "Цей запит на реєстрацію вже використано")
+            if not existing.registration_fingerprint or not await asyncio.to_thread(
+                pbkdf2_sha256.verify, digest, existing.registration_fingerprint
+            ):
+                raise HTTPException(409, {
+                    "message": "КПС уже створено з іншими даними або початковий запит недоступний. Звірте збережену картку.",
+                    "saved_respondent_id": str(existing.id),
+                })
+            return existing
+
+        if existing := await registered():
+            return existing
+
+        hashed_password = await asyncio.to_thread(
+            self.auth_service.hash_password, request.password
+        )
+        fingerprint = await asyncio.to_thread(
+            pbkdf2_sha256.using(rounds=600_000).hash, digest
+        )
+        person = User(
+            id=registration.request_id,
+            registration_fingerprint=fingerprint,
+            registration_actor_id=actor_id,
+            username=request.username,
+            password=hashed_password,
+            role=UserRole.respondent,
+            is_active=True,
+        )
+        try:
+            await self.uow.users.create(person)
+            await apply_fact(db, person, actor, data, registration.profile.category_fact)
+            await self.uow.users.update(person, data)
+            await self.uow.commit()
+        except IntegrityError as exc:
+            await self.uow.rollback()
+            if existing := await registered():
+                return existing
+            await self._check_tax_conflict(tax_number, registration.request_id, exc)
+            if await db.scalar(select(User.id).where(User.username == request.username)):
+                raise HTTPException(409, "Логін уже використовується") from exc
+            raise
+        return person
+
+    async def _check_tax_conflict(self, tax_number, user_id, exc):
+        if tax_number and await self.uow.session.scalar(
+            select(User.id).where(User.tax_number == tax_number, User.id != user_id)
+        ):
+            raise HTTPException(409, _TAX_NUMBER_CONFLICT) from exc
 
     # --- Birthdays ---
 
@@ -335,6 +463,11 @@ class UserService:
             and await may_manage_staff(self.uow.session, current_user, user.id)
         ):
             await self._ensure_can_edit(user_id, current_user)
+        if user.role == UserRole.respondent and current_user.role != UserRole.respondent:
+            # Assignment changes acquire the same lock before applying a revocation.
+            await self.uow.session.refresh(user, with_for_update=True)
+            if not await self._editable_respondents([user], current_user):
+                raise HTTPException(403, _PROFILE_ASSIGNMENT_REQUIRED)
         if "rating" in data:
             # The previous client sends the entire profile even when only a phone changed.
             if data["rating"] == user.rating:
@@ -361,9 +494,14 @@ class UserService:
             )
         if not data:
             return await self._get_detail_or_404(user_id)
-        await self.uow.users.update(user, data)
-        await self.uow.commit()
-        return await self._get_detail_or_404(user_id)
+        try:
+            await self.uow.users.update(user, data)
+            await self.uow.commit()
+        except IntegrityError as exc:
+            await self.uow.rollback()
+            await self._check_tax_conflict(data.get("tax_number"), user_id, exc)
+            raise
+        return await self.get_user_for_editor(user_id, current_user)
 
     async def change_password(
         self, current_user: User, request: ChangePasswordRequest

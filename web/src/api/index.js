@@ -108,6 +108,7 @@ async function request(method, path, body, params, _retry = true) {
     }
     const error = new Error(msg);
     error.status = res.status;
+    if (data?.detail?.saved_respondent_id) error.savedRespondentId = data.detail.saved_respondent_id;
     if (Array.isArray(data?.detail?.issues)) error.issues = data.detail.issues;
     throw error;
   }
@@ -367,6 +368,32 @@ export const questionnaires = {
 };
 
 const HANDOFF_MARKER = "psy_handoff_active";
+const HANDOFF_CALENDAR = "psy_handoff_calendar";
+
+export function visitCalendarOrigin(state, visitId) {
+  if (!visitId || state?.returnTo !== `/care/visits/${visitId}`) return null;
+  const visit = state.returnState;
+  return visit?.fromEvent && /^\/planning(?:[?#]|$)/.test(visit.returnTo)
+    && visit.returnTo.length <= 1000
+    ? { calendar_return: visit.returnTo, planning_view: visit.returnState?.planningView }
+    : null;
+}
+
+export function takeHandoffCalendar(path) {
+  try {
+    const raw = sessionStorage.getItem(HANDOFF_CALENDAR);
+    if (!raw) return null;
+    sessionStorage.removeItem(HANDOFF_CALENDAR);
+    const { destination, visitId, calendar, planningView } = JSON.parse(raw);
+    if (path !== destination) return null;
+    return {
+      returnTo: `/care/visits/${visitId}`,
+      returnState: { fromEvent: true, returnTo: calendar, returnState: { planningView } },
+    };
+  } catch {
+    return null;
+  }
+}
 export const workflow = {
   queue: (params) => get("/testing/workflow/queue", params),
   preview: (id, params) => get(`/testing/workflow/preview/${id}`, params),
@@ -433,9 +460,9 @@ export const supervised = {
   answer: (questionId, body) =>
     handoffRequest("PUT", `answers/${questionId}`, body),
   submit: (body) => handoffRequest("POST", "submit", body),
-  async launch(id) {
+  async launch(id, calendarOrigin) {
     try {
-      await post(`/testing/attempts/${id}/handoff`, {});
+      await post(`/testing/attempts/${id}/handoff`, calendarOrigin || {});
     } catch (error) {
       // Recover a successful handoff when its network response was lost.
       try {
@@ -451,13 +478,22 @@ export const supervised = {
     const data = await handoffRequest("POST", "return", { password });
     setTokens(data.access_token, data.refresh_token);
     localStorage.removeItem(HANDOFF_MARKER);
-    window.location.replace(
-      data.assessment_id
-        ? `/assessments/${data.assessment_id}`
-        : data.attempt_id
-          ? `/questionnaires/${data.attempt_id}`
-          : "/",
-    );
+    const destination = data.assessment_id
+      ? `/assessments/${data.assessment_id}`
+      : data.attempt_id ? `/questionnaires/${data.attempt_id}` : "/";
+    try {
+      if (data.care_visit_id && data.calendar_return) {
+        sessionStorage.setItem(HANDOFF_CALENDAR, JSON.stringify({
+          destination, visitId: data.care_visit_id, calendar: data.calendar_return,
+          planningView: data.planning_view,
+        }));
+      } else {
+        sessionStorage.removeItem(HANDOFF_CALENDAR);
+      }
+    } catch {
+      // The result still links to the original visit if tab storage is unavailable.
+    }
+    window.location.replace(destination);
   },
   loginForPsychologist() {
     localStorage.removeItem(HANDOFF_MARKER);
@@ -484,7 +520,7 @@ export const care = {
 export const careCertificates = {
   pending: () => get("/care/registrations/pending"),
   send: (id, body) => post(`/care/visits/${id}/registration`, body),
-  context: (id) => get(`/care/visits/${id}/registration`),
+  context: (id, revision) => get(`/care/visits/${id}/registration`, { revision }),
   register: (id, data) => post(`/care/visits/${id}/certificates`, data),
   download: (id, certificate, kind) =>
     get(`/care/visits/${id}/certificates/${certificate}/${kind}`),
@@ -532,6 +568,7 @@ export const selection = {
   available: (id, kind, offset) =>
     get(casesPath + "/" + id + "/available/" + kind, { offset }),
   attach: (id, body) => post(casesPath + "/" + id + "/materials", body),
+  createMaterial: (id, body) => post(casesPath + "/" + id + "/materials/new", body),
   file: (id, body) => post(casesPath + "/" + id + "/files", body),
   original: (id, file) => get(casesPath + "/" + id + "/files/" + file),
   form: (id, name) => get(casesPath + "/" + id + "/forms/" + name),

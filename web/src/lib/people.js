@@ -79,3 +79,20 @@ export function todayLocal() {
   ].join("-");
 }
 
+
+export const visitBasisLabels = {
+  "": "Не вказано",
+  self: "Самозвернення",
+  referral: "Направлення керівника",
+  psychologist: "Ініціатива психолога",
+};
+
+export function certificateTime(row, showId = false) {
+  const interval = row.start_time && row.end_time
+    ? `${row.start_time.slice(0, 5)}–${row.end_time.slice(0, 5)}`
+    : row.start_time?.slice(0, 5);
+  // UUIDv7 begins with a timestamp. Its tail distinguishes same-time visits.
+  const id = row.event_id.slice(-8);
+  return [interval, (!row.start_time || !row.end_time || showId) && id]
+    .filter(Boolean).join(" · ");
+}

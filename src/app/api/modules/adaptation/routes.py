@@ -12,7 +12,7 @@ from sqlalchemy.orm import load_only
 
 from app.api.common.dates import kyiv_day
 from app.api.common.scans import decode_scan
-from app.api.modules.adaptation.access import visible_period
+from app.api.modules.adaptation.access import period_access, visible_period
 from app.api.modules.adaptation.models import (
     AdaptationDocument,
     AdaptationMeeting,
@@ -134,14 +134,14 @@ async def access(uow, period_id, user, lock=False):
     p = await uow.session.get(AdaptationPeriod, period_id, with_for_update=lock)
     if not p:
         raise HTTPException(404, "Період не знайдено")
-    if await mandates.active_grant(uow.session, p, user):
-        person = await uow.session.get(User, p.respondent_id)
-        if person and not person.is_archived:
-            return p
+    if await uow.session.scalar(
+        select(AdaptationPeriod.id)
+        .join(User, User.id == AdaptationPeriod.respondent_id)
+        .where(AdaptationPeriod.id == p.id, period_access(user, kyiv_day()))
+    ):
+        return p
     await person_access(uow, p.respondent_id, user)
-    if user.role != UserRole.admin and p.psychologist_id != user.id:
-        raise HTTPException(403, "Етап веде призначений психолог")
-    return p
+    raise HTTPException(403, "Етап веде призначений психолог")
 
 
 @router.get("/periods/{period_id}")
@@ -898,15 +898,20 @@ async def issue_form(
     return {"id": row.id}
 
 
-@router.get("/{pid}/stages/{sid}/issued/{doc_id}")
-async def issued(
-    pid: UUID, sid: UUID, doc_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff
-):
+async def issued_for(uow, pid, sid, doc_id, user):
     p = await access(uow, pid, user)
     await stage_for(uow, p, sid)
     row = await uow.session.get(AdaptationDocument, doc_id)
     if not row or row.stage_id != sid:
         raise HTTPException(404, "Примірник не знайдено")
+    return row
+
+
+@router.get("/{pid}/stages/{sid}/issued/{doc_id}")
+async def issued(
+    pid: UUID, sid: UUID, doc_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff
+):
+    row = await issued_for(uow, pid, sid, doc_id, user)
     return document("XIII", row.document)
 
 
@@ -914,12 +919,11 @@ async def issued(
 async def signed_copy(
     pid: UUID, sid: UUID, doc_id: UUID, uow: FromDishka[UnitOfWork], user: User = staff
 ):
-    p = await access(uow, pid, user)
-    await stage_for(uow, p, sid)
-    row = await uow.session.get(AdaptationDocument, doc_id)
-    if not row or row.stage_id != sid:
-        raise HTTPException(404, "Примірник не знайдено")
-    return scan_file(await uow.session.get(AdaptationScan, row.scan_id))
+    row = await issued_for(uow, pid, sid, doc_id, user)
+    scan = await uow.session.get(AdaptationScan, row.scan_id)
+    if not scan or scan.stage_id != sid:
+        raise HTTPException(404, "Скан не знайдено")
+    return scan_file(scan)
 
 
 @router.post("/{pid}/transfer/{revision}", dependencies=write)

@@ -1,23 +1,28 @@
 import DateField from "./DateField.jsx";
 import { encodeScan } from "../lib/scans.js";
-import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { careCertificates } from "../api/index.js";
 import { downloadBase64 } from "../lib/downloads.js";
-import { fmtDate, todayLocal } from "../lib/people.js";
+import { certificateTime, fmtDate, todayLocal } from "../lib/people.js";
 
-export default function CareCertificates({ visit, onIssued, disabled }) {
+export default function CareCertificates({ visit, onIssued, disabled, registryReturn }) {
   const [registrar, setRegistrar] = useState(""),
     [sent, setSent] = useState(null);
   const dispatch =
-    sent?.revision === visit.revision ? sent.data : visit.registration_sent;
+    visit.registration_unavailable ? null :
+      sent?.revision === visit.revision ? sent.data : visit.registration_sent;
+  const canRegister = dispatch && !dispatch.issued &&
+    (sent?.revision === visit.revision ? sent.data.can_register : visit.can_register) &&
+    !visit.archived && !visit.certificate_excluded && visit.can_write !== false;
   const [opened, open] = useState(false),
     [recipient, setRecipient] = useState(""),
     [number, setNumber] = useState(""),
     [date, setDate] = useState(todayLocal),
     [file, setFile] = useState(null),
     [busy, setBusy] = useState(false),
-    [err, setErr] = useState("");
+    [err, setErr] = useState(""),
+    [registryStale, setRegistryStale] = useState(false);
   const [requestId, newRequest] = useState(() => crypto.randomUUID());
   async function register(e) {
     e.preventDefault();
@@ -46,6 +51,7 @@ export default function CareCertificates({ visit, onIssued, disabled }) {
       setFile(null);
     } catch (e) {
       setErr(e.message);
+      if (e.status === 409 && e.message.startsWith("Редакцію змінено")) setRegistryStale(true);
     } finally {
       setBusy(false);
     }
@@ -67,13 +73,19 @@ export default function CareCertificates({ visit, onIssued, disabled }) {
     !visit.certificates.length &&
     !visit.can_register &&
     !visit.registrars?.length &&
-    !dispatch
+    !dispatch &&
+    !visit.registration_unavailable
   )
     return null;
   return (
     <section className="care-card">
       <h2>Реєстрація довідок</h2>
-      {dispatch && (
+      {visit.registration_unavailable ? (
+        <p role="status">Статус реєстрації не вдалося оновити. Оновіть сторінку.</p>
+      ) : !dispatch && visit.occurred && !visit.archived && !visit.certificate_excluded && (
+        <p role="status">Поточну редакцію не передано</p>
+      )}
+      {dispatch && !visit.certificate_excluded && (
         <p role="status">
           {dispatch.issued ? "Зареєстровано" : "Передано на реєстрацію"} ·{" "}
           {dispatch.registrar}
@@ -127,7 +139,7 @@ export default function CareCertificates({ visit, onIssued, disabled }) {
       {visit.certificates.map((c) => (
         <div key={c.id} className="care-actions">
           <span>
-            № {c.number} · {fmtDate(c.date)} · {c.recipient}
+            Виданий примірник · № {c.number} · {fmtDate(c.date)} · {c.recipient}
           </span>
           <button
             className="btn ghost small"
@@ -143,12 +155,7 @@ export default function CareCertificates({ visit, onIssued, disabled }) {
           </button>
         </div>
       ))}
-      {visit.can_register &&
-        !dispatch?.issued &&
-        (!sent || visit.registration_sent) &&
-        visit.occurred &&
-        !visit.archived &&
-        !opened && (
+      {canRegister && !registryStale && !opened && (
           <button
             disabled={disabled}
             className="btn ghost"
@@ -157,7 +164,7 @@ export default function CareCertificates({ visit, onIssued, disabled }) {
             Зареєструвати підписану довідку
           </button>
         )}
-      {opened && (
+      {canRegister && !registryStale && opened && (
         <form className="care-stack" onSubmit={register}>
           <div className="care-fields">
             <label>
@@ -216,11 +223,16 @@ export default function CareCertificates({ visit, onIssued, disabled }) {
         </form>
       )}
       {err && <p role="alert">{err}</p>}
+      {registryStale && registryReturn && (
+        <Link className="btn ghost small" to={registryReturn}>До робочого столу</Link>
+      )}
     </section>
   );
 }
 
 export function CareRegistrationQueue() {
+  const location = useLocation();
+  const queue = useRef(null);
   const [rows, setRows] = useState([]),
     [error, setError] = useState("");
   useEffect(() => {
@@ -237,18 +249,27 @@ export function CareRegistrationQueue() {
       active = false;
     };
   }, []);
-  if (!rows.length && !error) return null;
+  useEffect(() => {
+    if (location.hash === "#care-registration") queue.current?.focus();
+  }, [location.hash, rows]);
+  if (!rows.length && !error && location.hash !== "#care-registration") return null;
   return (
-    <section className="care-card care-stack">
+    <section className="care-card care-stack" id="care-registration" ref={queue} tabIndex={-1}>
       <h2>Довідки Г.IX до реєстрації</h2>
+      {!rows.length && !error && <p>Довідок до реєстрації немає.</p>}
       {rows.map((r) => (
         <Link
           className="care-row"
           key={r.event_id}
-          to={"/care/visits/" + r.event_id}
-          state={{ returnTo: "/" }}
+          to={`/care/visits/${r.event_id}?registration=${r.revision}`}
+          state={{ returnTo: location.pathname + location.search + "#care-registration" }}
         >
-          {r.person} · {fmtDate(r.date)}
+          {r.person} · {fmtDate(r.date)} · {certificateTime(r, rows.some((other) =>
+            other.event_id !== r.event_id &&
+            other.person === r.person && other.date === r.date &&
+            other.start_time?.slice(0, 5) === r.start_time?.slice(0, 5) &&
+            other.end_time?.slice(0, 5) === r.end_time?.slice(0, 5)
+          ))}
         </Link>
       ))}
       {error && <p role="alert">{error}</p>}

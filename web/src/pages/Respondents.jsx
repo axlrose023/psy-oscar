@@ -4,6 +4,7 @@ import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useState, useCallback, useEffect, useId, useRef } from "react";
+import { Link, useLocation } from "react-router-dom";
 import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { users } from "../api/index.js";
 import { PERSONNEL_CATEGORIES, MILITARY_RANKS } from "../data.js";
@@ -104,15 +105,20 @@ export function RespondentForm({
   const [saving, setSaving] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState("");
-  const [createdId, setCreatedId] = useState(null);
   const [error, setError] = useState(null);
+  const [savedRespondent, setSavedRespondent] = useState(null);
+  const taxConflict = error?.includes("ІПН уже існує");
   const errorRef = useRef(null);
+  const taxRef = useRef(null);
+  const taxErrorId = useId();
   useEffect(() => {
-    if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [error]);
+    if (taxConflict) taxRef.current?.focus();
+    else if (error) errorRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error, taxConflict]);
 
   function set(k, v) {
     setForm((f) => ({ ...f, [k]: v }));
+    if (k === "tax_number" && taxConflict) setError(null);
   }
 
   async function submit(e) {
@@ -129,17 +135,6 @@ export function RespondentForm({
     setSaving(true);
     setError(null);
     try {
-      let saved;
-      if (isNew && !createdId) {
-        saved = await users.create({
-          username: form.username,
-          password: form.password,
-          role: "respondent",
-        });
-        setCreatedId(saved.id);
-      } else {
-        saved = { id: createdId || user.id };
-      }
       const profileFields = [
         "last_name",
         "first_name",
@@ -170,10 +165,21 @@ export function RespondentForm({
             form.personnel_category === "contract" && form.first_contract,
         };
       }
-      await users.update(saved.id || user.id, body);
-      onSaved(saved.id || user.id);
+      if (isNew) {
+        const saved = await users.create({
+          username: form.username,
+          password: form.password,
+          role: "respondent",
+          registration: { request_id: requestId, profile: body },
+        });
+        onSaved(saved.id);
+      } else {
+        await users.update(user.id, body);
+        onSaved(user.id);
+      }
     } catch (err) {
       setError(err.message);
+      if (err.savedRespondentId) setSavedRespondent(err.savedRespondentId);
       setSaving(false);
     }
   }
@@ -196,7 +202,7 @@ export function RespondentForm({
           </button>
         </div>
         <form className="drawer-body" onSubmit={submit}>
-          {error && (
+          {error && !taxConflict && (
             <div
               role="alert"
               ref={errorRef}
@@ -213,6 +219,16 @@ export function RespondentForm({
             </div>
           )}
 
+          {savedRespondent && (
+            <Link
+              className="btn secondary small"
+              to={`/respondents/${savedRespondent}`}
+              target="_blank"
+              rel="noopener"
+            >
+              Переглянути збережену КПС (нова вкладка)
+            </Link>
+          )}
           <p className="hint">
             Психолог запускає тестування з досьє. Респонденту не потрібно
             входити у власний кабінет.
@@ -227,10 +243,14 @@ export function RespondentForm({
               <input
                 className="input"
                 value={form.tax_number}
+                ref={taxRef}
+                aria-invalid={taxConflict || undefined}
+                aria-describedby={taxConflict ? taxErrorId : undefined}
                 maxLength={10}
                 inputMode="numeric"
                 onChange={(e) => set("tax_number", e.target.value)}
               />
+              {taxConflict && <span id={taxErrorId} className="ef-error" role="alert">{error}</span>}
             </label>
             <label className="field">
               <span className="field-label">Прізвище</span>
@@ -447,6 +467,7 @@ export function RespondentForm({
 
 export default function RespondentsPage({ currentUser, onOpenDossier }) {
   const { features } = useUiFeatures();
+  const location = useLocation();
   const [view, setView] = useListView("", {
     q: "",
     category: "",
@@ -488,6 +509,17 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
   const data = search === query && response?.key === queryKey ? response.data : null;
   const loading = pending || search !== query;
   useLastAvailablePage(page, data?.total, 20, setView);
+  const focusedRoute = useRef(null);
+  useEffect(() => {
+    const id = location.state?.focusRespondent;
+    if (!data || !id || focusedRoute.current === location.key) return;
+    const buttons = document.querySelectorAll("[data-respondent-dossier]");
+    const target = Array.from(buttons).find((button) =>
+      button.dataset.respondentDossier === id && button.getClientRects().length
+    );
+    (target || searchField.current)?.focus();
+    focusedRoute.current = location.key;
+  }, [data, location.key, location.state]);
   useEffect(() => {
     let active = true;
     users
@@ -810,6 +842,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
                       <td>
                         <button
                           className="table-link"
+                          data-respondent-dossier={u.id}
                           onClick={() => onOpenDossier(u.id)}
                         >
                           {fullName(u) || u.username}
@@ -841,14 +874,16 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
                           >
                             Досьє
                           </button>
-                          <button
-                            className="row-icon-button"
-                            aria-label={`Редагувати: ${fullName(u) || u.username}`}
-                            title="Редагувати"
-                            onClick={() => setEditUser(u)}
-                          >
-                            <Icon name="edit" size={17} />
-                          </button>
+                          {u.can_edit_respondent && (
+                            <button
+                              className="row-icon-button"
+                              aria-label={`Редагувати: ${fullName(u) || u.username}`}
+                              title="Редагувати"
+                              onClick={() => setEditUser(u)}
+                            >
+                              <Icon name="edit" size={17} />
+                            </button>
+                          )}
                           {!u.is_archived && (
                             <button
                               className="row-icon-button"

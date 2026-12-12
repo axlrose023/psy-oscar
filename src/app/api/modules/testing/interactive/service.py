@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from app.api.common.dates import kyiv_day
 from app.api.modules.care.access import has_care_scope
 from app.api.modules.care.models import CarePlan, CareVisit
-from app.api.modules.events.enums import EventStatus
+from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.manager import EventManager
 from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.testing.interactive.annex import raven_age_group, valid_answer
@@ -195,6 +195,32 @@ class QuestionnaireService:
             )
         return await self.db.scalar(query)
 
+    async def screening_source(self, attempt, user):
+        if (
+            not attempt.event_id
+            or attempt.activity_type != ActivityType.SCREENING
+            or user.role == UserRole.respondent
+        ):
+            return None
+        manager = EventManager(self.uow)
+        try:
+            event = await manager._get_event_or_404(attempt.event_id)
+            manager._ensure_can_modify(event, user)
+        except HTTPException as exc:
+            if exc.status_code in (403, 404):
+                return None
+            raise
+        if (
+            event.activity_type != ActivityType.SCREENING
+            or not event.includes_respondent(attempt.respondent_id)
+        ):
+            return None
+        return {
+            "event_id": event.id,
+            "respondent_id": attempt.respondent_id,
+            "date": event.date,
+        }
+
     async def serialize(self, a, user, detail=False, *, references=None):
         if references is None:
             v = await self.version(a.version_id)
@@ -263,6 +289,7 @@ class QuestionnaireService:
                 ):
                     observations = None
                 result["care_visit_id"] = await self.care_visit_id(a, user)
+                result["screening_source"] = await self.screening_source(a, user)
                 self.audit(a, user, "viewed")
                 await self.db.commit()
                 result.update(

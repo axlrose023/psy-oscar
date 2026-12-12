@@ -1,3 +1,4 @@
+import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
 import DateField from "../components/DateField.jsx";
 import { useDebouncedSearch } from "../hooks/useListView.js";
 import { useCallback, useEffect, useState } from "react";
@@ -12,7 +13,7 @@ import { workspace, users } from "../api/index.js";
 import { ACTIVITY_TYPES, TASK_STATUSES } from "../data.js";
 import { kyivDateTime } from "../lib/dates.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
-import { EVENT_STATUSES, formatPlanningDate } from "../lib/planning-calendar.js";
+import { EVENT_STATUSES, eventTimeRange, formatPlanningDate } from "../lib/planning-calendar.js";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import WorkQueue from "../components/WorkQueue.jsx";
 import {
@@ -168,9 +169,12 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
             {currentUser.first_name} {currentUser.last_name}
           </p>
         </div>
-        <Link className="btn primary" to="/respondents" state={{ returnTo }}>
-          Знайти респондента
-        </Link>
+        <div className="quick-actions">
+          <SelectionReviewLink user={currentUser} />
+          <Link className="btn primary" to="/respondents" state={{ returnTo }}>
+            Знайти респондента
+          </Link>
+        </div>
       </header>
       <div className="day-layout">
         <div className="day-main">
@@ -231,7 +235,10 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                               {row.kind === "basis"
                                 ? "Зареєструвати підставу"
                                 : row.kind === "visit"
-                                  ? "Індивідуальний прийом"
+                                  ? [
+                                      row.control ? "Контрольний прийом" : "Індивідуальний прийом",
+                                      EVENT_STATUSES.find((s) => s.value === row.state)?.label,
+                                    ].filter(Boolean).join(" · ")
                                   : (row.kind === "task"
                                       ? TASK_STATUSES
                                       : EVENT_STATUSES
@@ -239,7 +246,10 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                                       ?.label || ""}
                             </small>
                           </span>
-                          <span aria-hidden="true">›</span>
+                          <span className="day-open">
+                            {row.kind === "visit" && (row.state === "completed" ? "Переглянути" : "Відкрити прийом")}
+                            <span aria-hidden="true"> ›</span>
+                          </span>
                         </button>
                       </li>
                     ))}
@@ -466,7 +476,7 @@ export function BasisPage() {
         ...draft,
         revision: state.data.revision,
       });
-      navigate(back, { replace: true });
+      navigate(back, { replace: true, state: location.state?.returnState });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -475,8 +485,8 @@ export function BasisPage() {
   }
   return (
     <div className="page process-day">
-      <Link className="report-back" to={back}>
-        ← До черги
+      <Link className="report-back" to={back} state={location.state?.returnState}>
+        {back.startsWith("/care/visits/") ? "← До прийому" : "← До черги"}
       </Link>
       <header className="process-page-head">
         <h1>Підстава прийому</h1>
@@ -486,6 +496,13 @@ export function BasisPage() {
           <h2>
             {state.data.person} · {fmtDate(state.data.date)}
           </h2>
+          <p className="hint">
+            {[
+              eventTimeRange(state.data.start_time, state.data.end_time),
+              state.data.psychologist,
+              EVENT_STATUSES.find((status) => status.value === state.data.status)?.label,
+            ].filter(Boolean).join(" · ")}
+          </p>
           <BasisFields
             notes={draft || state.data.basis}
             setNotes={(apply) =>

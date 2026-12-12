@@ -39,6 +39,7 @@ import {
   users as usersApi,
   testing as testingApi,
   isHandoffActive,
+  takeHandoffCalendar,
 } from "./api/index.js";
 import { TopBar, Sidebar, StatusBar } from "./components/Shell.jsx";
 const EventForm = lazy(() => import("./components/EventForm.jsx"));
@@ -169,14 +170,30 @@ export default function App() {
   const [drawer, setDrawer] = useState(null);
   const signedInId = currentUser?.id;
   useEffect(() => {
-    if (!location.state?.reopenEvent || !signedInId || isHandoffActive()) return;
-    const { reopenEvent, ...state } = location.state;
+    if (!signedInId || isHandoffActive()) return;
+    const state = takeHandoffCalendar(location.pathname);
+    if (state) navigate(location.pathname + location.search, { replace: true, state });
+  }, [location.pathname, location.search, navigate, signedInId]);
+  useEffect(() => {
+    if ((!location.state?.reopenEvent && !location.state?.reopenTask) ||
+        !signedInId || currentUser.role === "respondent" || isHandoffActive()) return;
+    const { reopenEvent, reopenTask, ...state } = location.state;
     const timer = window.setTimeout(() => {
       navigate(location.pathname + location.search + location.hash, { replace: true, state });
-      setDrawer({ type: "event", id: reopenEvent });
+      if (reopenEvent) {
+        const event = typeof reopenEvent === "string" ? { id: reopenEvent } : reopenEvent;
+        setDrawer({ ...event, type: "event" });
+      } else {
+        setDrawer({ ...reopenTask, type: "task" });
+      }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [location, navigate, signedInId]);
+  }, [location, navigate, signedInId, currentUser?.role]);
+  useEffect(() => {
+    if (!drawer?.caseContext || location.pathname === "/selection/" + drawer.caseContext.case.id) return;
+    const timer = window.setTimeout(() => setDrawer((current) => current === drawer ? null : current), 0);
+    return () => window.clearTimeout(timer);
+  }, [drawer, location.pathname]);
   // Досьє ППВ живе окремо від drawer: з нього відкриваються форми поверх нього
   const [dossierId, setDossierId] = useState(null);
 
@@ -192,7 +209,10 @@ export default function App() {
     if (workspaceEnabled) {
       setDossierId(null);
       navigate(`/respondents/${id}`, {
-        state: { returnTo: location.pathname + location.search },
+        state: {
+          returnTo: location.pathname + location.search,
+          returnState: { ...location.state, focusRespondent: id },
+        },
       });
       return;
     }
@@ -209,7 +229,8 @@ export default function App() {
     if (params.has("dossier")) {
       const next = new URLSearchParams(params);
       next.delete("dossier");
-      setParams(next, { replace: true });
+      next.delete("dossierSection");
+      setParams(next, { replace: true, state: { ...location.state, focusRespondent: dossierId } });
     }
   }
 
@@ -316,6 +337,12 @@ export default function App() {
     navigate("/");
   }
 
+  function restoreDrawerSource(reportOrigin) {
+    const source = reportOrigin?.reportSource;
+    if (source?.url === location.pathname + location.search) {
+      navigate(source.url, { replace: true, state: reportOrigin, preventScrollReset: true });
+    }
+  }
   async function openResult(id, reportOrigin) {
     try {
       const result = await testingApi.getResult(id);
@@ -329,15 +356,56 @@ export default function App() {
             returnState: reportOrigin || location.state,
           },
         });
-      } else setDrawer({ type: "testResult", id });
+      } else setDrawer({ type: "testResult", id, reportOrigin });
     } catch (e) {
       window.alert(e.message);
     }
   }
+  function openSelection(respondentId, section) {
+    const origin = new URLSearchParams(location.search);
+    if (dossierId === respondentId) {
+      origin.set("dossier", respondentId);
+      if (section) origin.set("dossierSection", section);
+      setDossierId(null);
+    }
+    navigate("/selection?respondent=" + respondentId, {
+      state: {
+        selectionPerson: respondentId,
+        returnTo: location.pathname + (origin.size ? "?" + origin : ""),
+        returnState: { ...location.state, focusSelectionFor: respondentId },
+      },
+    });
+  }
+  const documentDrawer = {
+    caseContext: drawer?.caseContext && {
+      ...drawer.caseContext,
+      onSaved: (result) => {
+        drawer.caseContext.onSaved(result);
+        reloadTesting();
+        setDrawer(null);
+      },
+    },
+    currentUser,
+    onClose: () => {
+      restoreDrawerSource(drawer?.reportOrigin);
+      setDrawer(null);
+      drawer?.caseContext?.onCancel();
+    },
+    onSaved: reloadTesting,
+    onDeleted: reloadTesting,
+  };
+  const showDocumentDrawer = !drawer?.caseContext || location.pathname === "/selection/" + drawer.caseContext.case.id;
   const dossierActions = {
+    onOpenSelection: openSelection,
+    onCreateCaseMaterial: (caseContext) => setDrawer({
+      type: caseContext.kind,
+      respondentId: caseContext.case.respondent_id,
+      caseContext,
+    }),
     calendarRevision,
     onPlanEvent: (person) => setDrawer({
       type: "event",
+      openSavedCareEvent: true,
       initialPerson: {
         id: person.id,
         label: fullName(person) || person.username,
@@ -525,8 +593,9 @@ export default function App() {
                   >
                     <Reports
                       sourceRevision={reportRevision}
-                      onOpenRecord={(type, id, returnState) =>
-                        type === "testResult" ? openResult(id, returnState) : setDrawer({ type, id })
+                      onOpenRecord={(type, id, reportOrigin, groupMethod) =>
+                        type === "testResult" ? openResult(id, reportOrigin)
+                          : setDrawer({ type, id, reportOrigin, groupMethod })
                       }
                     />
                   </ProtectedLayout>
@@ -601,7 +670,7 @@ export default function App() {
               ) : (
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
                   <CareVisitPage
-                    key={location.pathname}
+                    key={location.pathname + location.search}
                     currentUser={currentUser}
                     onOpenEvent={(id) => setDrawer({ type: "event", id })}
                   />
@@ -802,6 +871,7 @@ export default function App() {
           <RespondentDossier
             key={dossierId}
             respondentId={dossierId}
+            activeTab={params.get("dossierSection") || undefined}
             currentUser={currentUser}
             onClose={closeDossier}
             {...dossierActions}
@@ -822,6 +892,16 @@ export default function App() {
             initialActivityType={drawer.initialActivityType}
             initialTestPerson={drawer.testPerson}
             focusResults={drawer.focusResults}
+            focusAttempt={drawer.focusAttempt}
+            focusResult={drawer.focusResult}
+            groupMethod={drawer.groupMethod}
+            fromReport={!!drawer.reportOrigin}
+            taskOrigin={drawer.returnTask ? {
+              id: drawer.returnTask,
+              backTask: drawer.returnTaskParent,
+              focusEvent: drawer.id,
+            } : null}
+            onNavigateAway={() => setDrawer(null)}
             initialUnit={drawer.initialUnit}
             onScreeningResult={(event, respondentId, resultId) => setDrawer({
               type: "testResult",
@@ -832,14 +912,15 @@ export default function App() {
             })}
             initialPerson={drawer.initialPerson}
             initialPlan={drawer.initialPlan}
-            onClose={() =>
+            onClose={() => {
+              restoreDrawerSource(drawer.reportOrigin);
               setDrawer((current) => {
                 if (current !== drawer) return current;
                 return drawer.returnTask
                   ? { type: "task", id: drawer.returnTask, backTask: drawer.returnTaskParent, focusEvent: drawer.id }
                   : null;
-              })
-            }
+              });
+            }}
             onSaved={(event) => {
               setDrawer(
                 drawer.returnTask
@@ -849,7 +930,9 @@ export default function App() {
                       backTask: drawer.returnTaskParent,
                       focusEvent: event?.id,
                     }
-                  : null,
+                  : drawer.openSavedCareEvent && event?.activity_type === "aid" && event.id
+                    ? { type: "event", id: event.id }
+                    : null,
               );
               setCalendarRevision((n) => n + 1);
               setReportRevision((n) => n + 1);
@@ -880,49 +963,46 @@ export default function App() {
               drawer.type === "testResult" ? drawer.methodicId : undefined
             }
             currentUser={currentUser}
-            onClose={(reason) => setDrawer(
-              drawer.returnDrawer && reason !== "navigate"
-                ? { ...drawer.returnDrawer, focusResults: reason === "saved" || !!drawer.id }
-                : null,
-            )}
+            onClose={(reason, saved) => {
+              if (reason !== "navigate") restoreDrawerSource(drawer.reportOrigin);
+              setDrawer(drawer.returnDrawer && reason !== "navigate"
+                ? {
+                    ...drawer.returnDrawer,
+                    focusResults: reason === "saved" || !!drawer.id,
+                    focusAttempt: saved?.attempt ? saved.id : null,
+                    focusResult: saved?.attempt ? null : saved?.id || drawer.id,
+                  }
+                : null);
+            }}
             onSaved={reloadTesting}
             onDeleted={reloadTesting}
           />
         )}
 
         {/* Interview protocol form drawer */}
-        {drawer?.type === "interview" && (
+        {showDocumentDrawer && drawer?.type === "interview" && (
           <InterviewProtocolForm
             interviewId={drawer.id}
             initialRespondentId={drawer.respondentId}
-            currentUser={currentUser}
-            onClose={() => setDrawer(null)}
-            onSaved={reloadTesting}
-            onDeleted={reloadTesting}
+            {...documentDrawer}
           />
         )}
 
         {/* PPV certificate form drawer */}
-        {drawer?.type === "certificate" && (
+        {showDocumentDrawer && drawer?.type === "certificate" && (
           <PpvCertificateForm
             certificateId={drawer.id}
             initialRespondentId={drawer.respondentId}
-            currentUser={currentUser}
-            onClose={() => setDrawer(null)}
-            onSaved={reloadTesting}
-            onDeleted={reloadTesting}
+            {...documentDrawer}
           />
         )}
 
         {/* Протокол ППВ */}
-        {drawer?.type === "protocol" && (
+        {showDocumentDrawer && drawer?.type === "protocol" && (
           <PpvProtocolForm
             protocolId={drawer.id}
             initialRespondentId={drawer.respondentId}
-            currentUser={currentUser}
-            onClose={() => setDrawer(null)}
-            onSaved={reloadTesting}
-            onDeleted={reloadTesting}
+            {...documentDrawer}
           />
         )}
 

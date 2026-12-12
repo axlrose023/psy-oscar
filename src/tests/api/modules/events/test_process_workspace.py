@@ -112,7 +112,12 @@ async def test_leader_registers_only_basis_without_disclosing_notes(
     r = await client.post(
         f"/care/people/{respondent_user.id}/visits",
         headers=headers,
-        json={"date": str(kyiv_day()), "request_id": str(uuid4())},
+        json={
+            "date": str(kyiv_day()),
+            "start_time": "09:00",
+            "end_time": "09:30",
+            "request_id": str(uuid4()),
+        },
     )
     assert r.is_success, r.text
     path = "/care/visits/" + r.json()["event_id"]
@@ -134,9 +139,29 @@ async def test_leader_registers_only_basis_without_disclosing_notes(
     queue = (
         await client.get("/workspace/day?view=basis", headers=assignment_head)
     ).json()
+    assert visit["event_id"] not in [row["id"] for row in queue["items"]]
+    planned = await client.get(path + "/basis", headers=assignment_head)
+    assert planned.is_success and planned.json()["status"] == "planned"
+    completed = await client.put(
+        path,
+        headers=headers,
+        json={
+            "notes": {**r.json()["notes"], "conclusion": "Навчальний приклад"},
+            "revision": r.json()["revision"],
+            "complete": True,
+        },
+    )
+    assert completed.is_success, completed.text
+    queue = (
+        await client.get("/workspace/day?view=basis", headers=assignment_head)
+    ).json()
     assert visit["event_id"] in [row["id"] for row in queue["items"]]
     limited = await client.get(path + "/basis", headers=assignment_head)
     assert limited.is_success and "observation" not in limited.text
+    assert limited.json()["start_time"] == "09:00:00"
+    assert limited.json()["end_time"] == "09:30:00"
+    assert limited.json()["psychologist"] == psychologist_user.username
+    assert limited.json()["status"] == "completed"
     values = {
         "revision": limited.json()["revision"],
         "basis": "self",

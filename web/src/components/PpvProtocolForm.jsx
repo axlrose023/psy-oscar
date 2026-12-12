@@ -1,5 +1,5 @@
 import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
-import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
+import RespondentDocumentDraft, { CaseDocumentHeading, CaseMaterialSelect } from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi } from "../api/index.js";
@@ -9,6 +9,8 @@ import ConfirmDialog from "./ConfirmDialog.jsx";
 import HistoryLog from "./HistoryLog.jsx";
 import RespondentPicker from "./RespondentPicker.jsx";
 import DateField from "./DateField.jsx";
+
+const singleLink = (items) => items?.length === 1 ? items[0].id : "";
 
 function todayIso() {
   const d = new Date();
@@ -22,6 +24,7 @@ function todayIso() {
  * назву файлу та обліковий номер комп'ютера.
  */
 function PpvProtocolFormFields({
+  caseContext,
   changeRespondent,
   focusRespondent,
   protocolId,
@@ -49,7 +52,7 @@ function PpvProtocolFormFields({
   }, [error]);
 
   const [respondentId, setRespondentId] = useState(initialRespondentId || "");
-  const [certificateId, setCertificateId] = useState("");
+  const [certificateId, setCertificateId] = useState(() => singleLink(caseContext?.items("certificate")));
   const [protocolDate, setProtocolDate] = useState(todayIso());
   const [items, setItems] = useState({});
   const [mediaFileName, setMediaFileName] = useState("");
@@ -103,6 +106,17 @@ function PpvProtocolFormFields({
   const collected = PROTOCOL_ITEMS.filter((i) => items[i.key]?.present).length;
 
   async function save() {
+    if (caseContext?.retry) {
+      setSaving(true);
+      try {
+        await caseContext.save();
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
@@ -135,6 +149,10 @@ function PpvProtocolFormFields({
       additional_info: additionalInfo.trim() || null,
     };
     try {
+      if (caseContext) {
+        await caseContext.save({ respondent_id: respondentId, ...shared });
+        return;
+      }
       const saved = isNew
         ? await testingApi.createProtocol({ respondent_id: respondentId, ...shared })
         : await testingApi.updateProtocol(protocolId, shared);
@@ -164,7 +182,7 @@ function PpvProtocolFormFields({
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer">
+      <aside className={caseContext ? "drawer case-material-drawer" : "drawer"}>
         <div className="drawer-head">
           <div className="ef-head-left">
             <span className="ef-head-title">
@@ -182,6 +200,7 @@ function PpvProtocolFormFields({
         </div>
 
         <div className="drawer-body">
+          {caseContext && <CaseDocumentHeading context={caseContext} />}
           <CaseLink kind="protocol" id={protocolId} onOpen={onClose}/>
           {loading && <div className="ef-loading">Завантаження…</div>}
           {error && (
@@ -192,7 +211,7 @@ function PpvProtocolFormFields({
 
           {!loading && (
             <fieldset
-              disabled={!canEdit}
+              disabled={!canEdit || !!caseContext && (saving || caseContext.retry)}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
             >
               {!canEdit && (
@@ -222,7 +241,7 @@ function PpvProtocolFormFields({
                   onClear={() => changeRespondent(
                     certificateId || Object.keys(items).length || mediaFileName || mediaComputer || additionalInfo || protocolDate !== todayIso()
                   )}
-                  disabled={!isNew}
+                  disabled={!isNew || !!caseContext}
                 />
               </div>
 
@@ -238,11 +257,14 @@ function PpvProtocolFormFields({
                       onChange={(v) => setProtocolDate(v)}
                     />
                   </label>
-                  <LinkedRecordSelect
+                  {caseContext ? (
+                    <CaseMaterialSelect label="Довідка про результати ППВ" items={caseContext.items("certificate")}
+                      value={certificateId} onChange={setCertificateId} />
+                  ) : <LinkedRecordSelect
                     label="Довідка про результати ППВ" respondentId={respondentId}
                     list={testingApi.listCertificates} dateField="certificate_date" format={certificateLabel} stored={storedCertificate}
                     value={certificateId} onChange={setCertificateId}
-                  />
+                  />}
                 </div>
               </div>
 
@@ -374,9 +396,9 @@ function PpvProtocolFormFields({
                 <button
                   className="btn primary"
                   onClick={save}
-                  disabled={saving}
+                  disabled={saving || caseContext?.conflict}
                 >
-                  {saving ? "…" : "Зберегти"}
+                  {saving ? "…" : caseContext?.retry ? "Повторити збереження" : caseContext ? "Зберегти й долучити" : "Зберегти"}
                 </button>
               )}
             </div>

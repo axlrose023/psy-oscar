@@ -273,8 +273,9 @@ function TestResultFormFields({
       } else {
         saved = await testingApi.updateResult(resultId, shared);
       }
-      onSaved?.({ tab: "results", id: saved?.id, attempt: isNew && mode === "answers" });
-      onClose("saved");
+      const savedResult = { id: saved?.id, attempt: isNew && mode === "answers" };
+      onSaved?.({ tab: "results", ...savedResult });
+      onClose("saved", savedResult);
     } catch (err) {
       setError(err.message);
     } finally {

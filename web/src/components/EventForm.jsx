@@ -89,6 +89,12 @@ export default function EventForm({
   initialUnit,
   initialTestPerson,
   focusResults,
+  focusAttempt,
+  focusResult,
+  groupMethod,
+  fromReport,
+  taskOrigin,
+  onNavigateAway,
   onScreeningResult,
   initialActivityType,
   initialPlan,
@@ -119,10 +125,14 @@ export default function EventForm({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [eventData, setEventData] = useState(null);
   const [testPerson, setTestPerson] = useState(initialTestPerson || "");
+  const individualCare = eventData?.activity_type === "aid" && !!eventData.respondent_id;
   const multipleTestParticipants = eventData?.participants?.length > 1;
+  const selectedParticipant = eventData?.participants?.find((p) => p.user_id === testPerson);
+  const lostTestPerson = initialTestPerson && eventData && testPerson === initialTestPerson &&
+    !selectedParticipant && eventData.respondent_id !== initialTestPerson;
   const testRespondent = multipleTestParticipants
-    ? eventData.participants.find((p) => p.user_id === testPerson)?.user_id
-    : eventData?.respondent_id || eventData?.participants?.[0]?.user_id;
+    ? selectedParticipant?.user_id
+    : lostTestPerson ? null : eventData?.respondent_id || eventData?.participants?.[0]?.user_id;
   const screening = eventData?.activity_type === "screening";
   const [psychologists, setPsychologists] = useState([]);
 
@@ -160,6 +170,7 @@ export default function EventForm({
   const delegated =
     !isAdmin && psychologistIds.some((id) => id !== currentUser?.id);
   const resultHeading = useRef(null);
+  const screeningPerson = useRef(null);
   const eventDateInput = useRef(null);
   const deadlineDateInput = useRef(null);
   const moveDateInput = useRef(null);
@@ -194,11 +205,18 @@ export default function EventForm({
     };
   }, [canSchedule, currentUser?.id]);
   useEffect(() => {
-    if (focusResults && results.total) {
-      resultHeading.current?.focus({ preventScroll: true });
-      resultHeading.current?.scrollIntoView({ block: "center" });
-    }
-  }, [focusResults, results.total]);
+    if (!focusResults || !results.total || lostTestPerson) return;
+    const target = (focusAttempt && document.getElementById("event-attempt-" + focusAttempt)) ||
+      (focusResult && document.getElementById("event-result-" + focusResult)) ||
+      resultHeading.current;
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: "center" });
+  }, [focusResults, focusAttempt, focusResult, results.total, results.items, lostTestPerson]);
+  useEffect(() => {
+    if (!screening || !initialTestPerson || (focusResults && !lostTestPerson)) return;
+    const frame = requestAnimationFrame(() => screeningPerson.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [screening, initialTestPerson, focusResults, lostTestPerson]);
 
   // Раніше введені ПІБ кадровиків — підказки, щоб не набирати щоразу
   useEffect(() => {
@@ -393,6 +411,18 @@ export default function EventForm({
     if (saving) return;
     if ((isRecovery && profileDirty) || additionalDirty) setDiscard(() => action);
     else action();
+  }
+
+  function openEventTest(path, respondentId, showResults = false) {
+    const state = screening && respondentId ? {
+      returnTo: location.pathname + location.search,
+      returnState: {
+        ...location.state,
+        reopenEvent: { id: eventId, testPerson: respondentId, focusResults: showResults },
+      },
+    } : undefined;
+    (state ? onNavigateAway || onClose : onClose)();
+    navigate(path, { state });
   }
   function stopCorrection() {
     setProfileData({...profile.data, actual_count: profile.actual_count});
@@ -798,8 +828,13 @@ export default function EventForm({
           </div>
           <div className="ef-head-right">
             {!isNew && <StatusBadge status={status} />}
-            <button className="drawer-close" aria-label="Закрити панель заходу" onClick={() => leaveProfile(onClose)}>
-              ×
+            <button
+              className={fromReport ? "btn ghost small" : "drawer-close"}
+              aria-label={fromReport ? undefined : "Закрити панель заходу"}
+              data-dialog-cancel={fromReport || undefined}
+              onClick={() => leaveProfile(onClose)}
+            >
+              {fromReport ? "До звіту" : "×"}
             </button>
           </div>
         </div>
@@ -828,11 +863,13 @@ export default function EventForm({
               До етапу адаптації
             </button>
           )}
-          {eventData?.activity_type === "aid" && eventData.respondent_id && (
+          {individualCare && (
             <button
-              className="btn secondary"
-              onClick={() => {
-                onClose();
+              className={eventData.status === "planned" && !eventData.is_archived
+                ? "btn primary ef-care-visit-entry"
+                : "btn secondary"}
+              onClick={() => leaveProfile(() => {
+                (onNavigateAway || onClose)();
                 navigate(`/care/visits/${eventData.id}`, {
                   state: {
                     fromEvent: true,
@@ -840,36 +877,44 @@ export default function EventForm({
                     returnState: location.state,
                   },
                 });
-              }}
+              })}
             >
               Запис прийому
             </button>
           )}
+          {eventData && !eventData.respondent_id &&
+            (eventData.activity_type === "spd" || (!groupMethod && screening)) ? (
+              <GroupStudyProtocol key={eventData.id} event={eventData} sourceMethod={groupMethod} />
+            ) : groupMethod && (eventData || error) ? (
+              <p role="alert">Запис недоступний.</p>
+            ) : null}
+          {screening && lostTestPerson && (
+            <p role="status">Обраний учасник більше не бере участі в заході.</p>
+          )}
           {eventData &&
-            !eventData.respondent_id &&
-            ["spd", "screening"].includes(eventData.activity_type) && (
-              <GroupStudyProtocol key={eventData.id} event={eventData} />
-            )}
-          {eventData &&
+            !individualCare &&
             !eventData.is_archived &&
             eventData.status !== "cancelled" &&
             (eventData.respondent_id || eventData.participants?.length > 0) && (
               <div className={screening ? "training-event-context screening-actions" : "training-event-context"}>
-                {screening && !multipleTestParticipants && (
-                  <strong className="screening-person">
+                {screening && !multipleTestParticipants && !lostTestPerson && (
+                  <strong className="screening-person" ref={screeningPerson} tabIndex={-1}>
                     {eventData.respondent_name || pickerLabel(eventData.participants?.[0]?.user) || "Індивідуальний скринінг"}
                   </strong>
                 )}
-                {multipleTestParticipants && (
+                {(multipleTestParticipants || lostTestPerson) && (
                   <label>
                     Респондент
                     <select
                       className="select"
+                      ref={screening ? screeningPerson : undefined}
                       value={testRespondent || ""}
                       onChange={(e) => setTestPerson(e.target.value)}
                     >
                       <option value="">Оберіть учасника</option>
-                      {eventData.participants.map((p) => (
+                      {eventData.respondent_id && !eventData.participants?.some((p) => p.user_id === eventData.respondent_id) &&
+                        <option value={eventData.respondent_id}>{eventData.respondent_name}</option>}
+                      {eventData.participants?.map((p) => (
                         <option key={p.user_id} value={p.user_id}>
                           {pickerLabel(p.user)}
                         </option>
@@ -887,8 +932,7 @@ export default function EventForm({
                       respondent: testRespondent,
                       new: "1",
                     });
-                    onClose();
-                    navigate(`/questionnaires?${query}`);
+                    openEventTest(`/questionnaires?${query}`, testRespondent);
                   })}
                 >
                   Призначити тестування
@@ -907,16 +951,20 @@ export default function EventForm({
               <button
                 type="button"
                 className="btn ghost small"
-                onClick={() => {
-                  onClose();
+                onClick={() => leaveProfile(() => {
+                  (taskOrigin ? onNavigateAway : onClose)();
                   const inJournal = location.pathname === "/planning/ppsp";
                   const query = new URLSearchParams(inJournal ? location.search : "");
                   query.set("event", eventId);
                   navigate(`/planning/ppsp?${query}`, {
                     replace: inJournal,
-                    state: inJournal ? location.state : { trainingReturn: location.pathname + location.search, returnState: location.state },
+                    state: inJournal && !taskOrigin ? location.state : {
+                      trainingReturn: location.pathname + location.search,
+                      returnState: location.state,
+                      ...(taskOrigin ? { trainingTask: taskOrigin } : {}),
+                    },
                   });
-                }}
+                })}
               >
                 Участь, години та результати →
               </button>
@@ -1351,17 +1399,17 @@ export default function EventForm({
                           <span>
                             {r.attempt_id ? (
                               <button
+                                id={"event-attempt-" + r.attempt_id}
                                 type="button"
                                 className="text-btn"
-                                onClick={() => {
-                                  onClose();
-                                  navigate(`/questionnaires/${r.attempt_id}`);
-                                }}
+                                onClick={() => leaveProfile(() =>
+                                  openEventTest(`/questionnaires/${r.attempt_id}`, r.respondent?.id, true)
+                                )}
                               >
                                 {r.methodic?.short_name || r.methodic?.name}
                               </button>
                             ) : eventData.activity_type === "screening" && onScreeningResult ? (
-                              <button type="button" className="text-btn"
+                              <button id={"event-result-" + r.id} type="button" className="text-btn"
                                 onClick={() => onScreeningResult(eventData, r.respondent?.id, r.id)}>
                                 {r.methodic?.short_name || r.methodic?.name}
                               </button>
@@ -1369,7 +1417,7 @@ export default function EventForm({
                               r.methodic?.short_name || r.methodic?.name
                             )}
                             {screening && multipleTestParticipants && r.respondent && (
-                              <small className="sub">{personLabel(r.respondent)}</small>
+                              <small className="sub" style={{ display: "block" }}>{personLabel(r.respondent)}</small>
                             )}
                             {r.is_valid === false && (
                               <span style={{ color: "#C0392B" }}>
@@ -1672,13 +1720,13 @@ export default function EventForm({
                   >
                     {saving ? "…" : "Зберегти"}
                   </button>
-                  <button
+                  {!individualCare && <button
                     className="btn primary"
                     onClick={() => openAction("complete")}
                     disabled={saving || (isRecovery && (!profile || Boolean(profile.error)))}
                   >
                     ✓ Виконано
-                  </button>
+                  </button>}
                 </>
               )}
 

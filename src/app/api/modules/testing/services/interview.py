@@ -27,6 +27,13 @@ class InterviewProtocolService(TestingManager):
     async def create_interview(
         self, request: CreateInterviewProtocolRequest, current_user: User
     ) -> InterviewProtocol:
+        interview = await self.prepare_interview(request, current_user)
+        await self.uow.commit()
+        return await self.uow.interview_protocols.get_by_id(interview.id)
+
+    async def prepare_interview(
+        self, request: CreateInterviewProtocolRequest, current_user: User
+    ) -> InterviewProtocol:
         await self._ensure_respondent_exists(request.respondent_id)
         await self._ensure_event_respondent(request.event_id, request.respondent_id)
 
@@ -44,8 +51,7 @@ class InterviewProtocolService(TestingManager):
         await self._record_interview_history(
             interview.id, current_user.id, "created", "Бесіду створено"
         )
-        await self.uow.commit()
-        return await self.uow.interview_protocols.get_by_id(interview.id)
+        return interview
 
     async def get_interviews(
         self, params: InterviewProtocolsPaginationParams, current_user: User

@@ -738,13 +738,12 @@ it("stores inclusive raw-score conclusion rules with a separate scoring engine",
   );
 });
 
-it("registers a respondent without asking for credentials and does not duplicate them after a profile retry", async () => {
+it("retries a single respondent registration with the same request ID and preserved profile", async () => {
   const user = userEvent.setup(),
     open = vi.fn();
-  users.create.mockResolvedValue({ id: "created-person" });
-  users.update
-    .mockRejectedValueOnce(new Error("Контрольна помилка профілю"))
-    .mockResolvedValueOnce({});
+  users.create
+    .mockRejectedValueOnce(new Error("Контрольна помилка зв’язку"))
+    .mockResolvedValueOnce({ id: "created-person" });
   memory(<RespondentsPage onOpenDossier={open} />);
   await user.click(screen.getByRole("button", { name: "Додати респондента" }));
   expect(screen.queryByLabelText("Логін")).toBeNull();
@@ -754,14 +753,19 @@ it("registers a respondent without asking for credentials and does not duplicate
   await user.click(
     screen.getByRole("button", { name: "Створити й відкрити досьє" }),
   );
-  await screen.findByText("Контрольна помилка профілю");
+  await screen.findByText("Контрольна помилка зв’язку");
+  expect(screen.getByLabelText("Прізвище").value).toBe("ДЕМО");
   await user.click(
     screen.getByRole("button", { name: "Створити й відкрити досьє" }),
   );
   await waitFor(() => expect(open).toHaveBeenCalledWith("created-person"));
-  expect(users.create).toHaveBeenCalledTimes(1);
-  expect(users.update).toHaveBeenCalledTimes(2);
-  expect(users.create.mock.calls[0][0].role).toBe("respondent");
+  expect(users.create).toHaveBeenCalledTimes(2);
+  expect(users.update).not.toHaveBeenCalled();
+  expect(users.create.mock.calls[1][0]).toEqual(users.create.mock.calls[0][0]);
+  expect(users.create.mock.calls[0][0]).toMatchObject({
+    role: "respondent",
+    registration: { profile: { last_name: "ДЕМО", first_name: "Перевірка" } },
+  });
 });
 
 it("requires a psychologist to explicitly select the PПВ verdict", async () => {

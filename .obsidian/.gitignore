@@ -1,0 +1,6 @@
+# Общие настройки хранилища Oscar. Всё остальное — личное или файлы сеанса.
+*
+!.gitignore
+!app.json
+!core-plugins.json
+!templates.json

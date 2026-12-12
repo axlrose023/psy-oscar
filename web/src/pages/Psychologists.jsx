@@ -3,7 +3,7 @@ import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/
 import { useState, useEffect } from "react";
 import { users } from "../api/index.js";
 import { MILITARY_RANKS, ACTIVITY_TYPES } from "../data.js";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 import WorkloadView from "../components/WorkloadView.jsx";
 import DateField from "../components/DateField.jsx";
@@ -11,6 +11,8 @@ import Icon from "../components/Icon.jsx";
 import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ArchiveDialog from "../components/ArchiveDialog.jsx";
 import StaffAccessDrawer from "../components/StaffAccessDrawer.jsx";
+import AdaptiveDrawer from "../components/AdaptiveDrawer.jsx";
+import useOpenWork from "../lib/use-open-work.js";
 import { fmtKyivDateTime } from "../lib/people.js";
 
 function fullName(u) {
@@ -396,6 +398,7 @@ function PsychologistForm({ user, onClose, onSaved }) {
 
 export default function PsychologistsPage({ accountAdmin = true }) {
   const { enabled: reportsEnabled } = useClinicalWorkflow();
+  const location = useLocation();
   const [ratingFor, setRatingFor] = useState(null);
   const [rating, setRating] = useState("");
   const [ratingError, setRatingError] = useState("");
@@ -409,10 +412,14 @@ export default function PsychologistsPage({ accountAdmin = true }) {
     [accessError, setAccessError] = useState(""),
     [editUser, setEditUser] = useState(undefined),
     [workloadUser, setWorkloadUser] = useState(null),
+    [transferUser, setTransferUser] = useState(null),
     [archiveTarget, setArchiveTarget] = useState(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [pending, setLoading] = useState(true);
+  const { work: transferWork, error: transferError } = useOpenWork(transferUser?.id);
+  const transferPlans = transferWork?.items.filter((item) =>
+    item.href.startsWith("/responsibility/plans/") || item.href.startsWith("/care/plans/"));
   const queryKey = JSON.stringify([page, query, showInactive, refresh, accountAdmin]);
   const data = search === query && response?.key === queryKey ? response.data : null;
   const loading = pending || search !== query;
@@ -548,7 +555,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           </div>
         )}
         {!!data?.items.length && (
-          <div className="qt-table-wrap">
+          <div className="qt-table-wrap psychologist-directory">
             <table className="tbl psychologist-table">
               <thead>
                 <tr>
@@ -563,7 +570,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
               <tbody>
                 {data.items.map((u) => (
                   <tr key={u.id}>
-                    <td>
+                    <td data-label="Психолог">
                       <button
                         className="table-link"
                         onClick={() => setEditUser(u)}
@@ -572,13 +579,13 @@ export default function PsychologistsPage({ accountAdmin = true }) {
                       </button>
                       <small className="sub">{u.username}</small>
                     </td>
-                    <td>{u.military_rank || "—"}</td>
-                    <td>{u.position || "—"}</td>
-                    <td>
+                    <td data-label="Звання">{u.military_rank || "—"}</td>
+                    <td data-label="Посада">{u.position || "—"}</td>
+                    <td data-label="Контакти">
                       {u.phone || "—"}
                       {u.email && <small className="sub">{u.email}</small>}
                     </td>
-                    <td>
+                    <td data-label="Статус">
                       <span
                         className={`qt-status ${u.is_active && !u.is_archived ? "qt-status-scored" : ""}`}
                       >
@@ -597,7 +604,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
                         </small>
                       )}
                     </td>
-                    <td>
+                    <td data-label="Дії">
                       <div className="respondent-row-actions">
                         {accessById[u.id]?.can_view_workload &&
                           (reportsEnabled ? (
@@ -615,6 +622,11 @@ export default function PsychologistsPage({ accountAdmin = true }) {
                               Навантаження
                             </button>
                           ))}
+                        {accessById[u.id]?.can_view_workload && (
+                          <button className="btn ghost small" onClick={() => setTransferUser(u)}>
+                            Передача планів
+                          </button>
+                        )}
                         {accessById[u.id]?.can_view_workload && (
                           <button
                             className="btn ghost small"
@@ -721,6 +733,30 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             setRefresh((n) => n + 1);
           }}
         />
+      )}
+      {transferUser && (
+        <AdaptiveDrawer title="Передача планів" onClose={() => setTransferUser(null)}>
+          <div className="drawer-body care-stack">
+            <h3>{fullName(transferUser) || transferUser.username}</h3>
+            {transferError ? <p role="alert">{transferError}</p>
+              : !transferPlans ? <p role="status">Завантаження…</p>
+              : transferPlans.length ? (
+                <ul>{transferPlans.map((item) => (
+                  <li key={item.id}>
+                    <Link
+                      to={item.href}
+                      state={{
+                        returnTo: location.pathname + location.search,
+                        returnState: location.state,
+                      }}
+                    >
+                      {item.person || item.title}
+                    </Link>
+                  </li>
+                ))}</ul>
+              ) : <p>Активних планів допомоги немає.</p>}
+          </div>
+        </AdaptiveDrawer>
       )}
       {ratingFor && (
         <ConfirmDialog

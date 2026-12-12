@@ -392,6 +392,7 @@
 .care-card h2,.care-card h3,.care-stack h3 {margin:0;}
 .care-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));gap:.8rem;}
 .care-card label {display:grid;gap:.3rem;font-size:.94rem;min-width:0;}
+.care-card .care-referral-toggle {display:flex;align-items:center;gap:.5rem;}
 .care-card :is(input:not([type=checkbox],[type=radio]),select,textarea) {width:100%;min-width:0;box-sizing:border-box;font:inherit;}
 .care-card textarea {resize:vertical;min-height:4rem;}
 .care-card fieldset {border:0;padding:0;margin:0;min-width:0;}

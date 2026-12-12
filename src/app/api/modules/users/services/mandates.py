@@ -361,21 +361,59 @@ async def candidates(uow, subject, actor, preparing=False):
 
 
 async def controls(uow, subject, user):
+    if isinstance(subject, CarePlan) and not (
+        get_config().care_writes_enabled and get_config().assignment_writes_enabled
+    ):
+        return {}
     options = await candidates(uow, subject, user)
-    if not options:
+    is_plan = isinstance(subject, CarePlan)
+    if not options and not is_plan:
         return {}
     model = ProfessionalMandate
+    current = [
+        subject_column(subject) == subject.id,
+        model.revoked_at.is_(None),
+        model.end_date >= kyiv_day(),
+    ]
+    if not is_plan:
+        current.append(model.review_reason.is_(None))
     active = await uow.session.scalar(
         select(model)
-        .where(
-            subject_column(subject) == subject.id,
-            model.revoked_at.is_(None),
-            model.review_reason.is_(None),
-            model.end_date >= kyiv_day(),
-        )
+        .where(*current)
         .order_by(model.start_date.desc(), model.id.desc())
         .limit(1)
     )
+    if active and is_plan:
+        try:
+            await authorized(uow.session, user, subject, active.recipient_id)
+        except HTTPException:
+            active = None
+    if is_plan and options:
+        packet = CareChange.snapshot["prepared_contacts"]["recipient_id"].as_string()
+        # Management needs the packet's recipient and revision, never its contacts.
+        prepared = (
+            await uow.session.execute(
+                select(packet, CareChange.revision)
+                .where(
+                    CareChange.plan_id == subject.id,
+                    CareChange.author_id == subject.primary_id,
+                    packet.is_not(None),
+                )
+                .order_by(CareChange.revision.desc())
+                .limit(1)
+            )
+        ).first()
+        if prepared:
+            recipient, revision = prepared
+            options = [
+                {
+                    **option,
+                    "handover_status": (
+                        "ready" if revision == subject.revision else "stale"
+                    ) if str(option["id"]) == recipient else "none",
+                }
+                for option in options
+            ]
     return {
         "transfer_options": options,
         "mandate": receipt(active) if active else None,

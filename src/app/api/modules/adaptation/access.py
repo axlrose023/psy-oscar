@@ -6,32 +6,47 @@ from app.api.modules.adaptation.models import (
     AdaptationPeriod,
     AdaptationStage,
 )
-from app.api.modules.care.access import assigned_care_people, calendar_person_name
+from app.api.modules.care.access import (
+    assigned_care_people,
+    calendar_person_name,
+    care_leader_has_scope,
+)
 from app.api.modules.events.enums import ActivityType
 from app.api.modules.events.models import Event
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import ProfessionalMandate, User
 from app.api.modules.users.services.professional_access import valid_dates
-from app.settings import get_config
 
 
-def visible_period(user, day):
-    if user.role == UserRole.admin:
-        return literal(user.id in get_config().care_leaders)
-    grants = select(ProfessionalMandate.period_id).where(
+def period_access(user, day):
+    grants = select(ProfessionalMandate.id).where(
+        ProfessionalMandate.period_id == AdaptationPeriod.id,
         ProfessionalMandate.recipient_id == user.id,
         ProfessionalMandate.applied_at.is_not(None),
         ProfessionalMandate.revoked_at.is_(None),
         *valid_dates(ProfessionalMandate, day),
     )
-    return and_(
-        User.is_archived.is_(False),
+    mandate = and_(
+        literal(user.is_active and not user.is_archived),
         AdaptationPeriod.psychologist_id == user.id,
-        or_(
-            AdaptationPeriod.respondent_id.in_(assigned_care_people(user.id)),
-            AdaptationPeriod.id.in_(grants),
-        ),
+        User.is_archived.is_(False),
+        grants.exists(),
     )
+    ordinary = (
+        literal(care_leader_has_scope(user))
+        if user.role == UserRole.admin
+        else and_(
+            AdaptationPeriod.psychologist_id == user.id,
+            AdaptationPeriod.respondent_id.in_(assigned_care_people(user.id)),
+        )
+    )
+    return or_(mandate, and_(User.role == UserRole.respondent, ordinary))
+
+
+def visible_period(user, day):
+    if user.role == UserRole.admin:
+        return literal(care_leader_has_scope(user))
+    return period_access(user, day)
 
 
 def calendar_meeting_names(user):

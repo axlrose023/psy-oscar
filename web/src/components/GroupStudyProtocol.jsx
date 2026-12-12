@@ -4,14 +4,8 @@ import "../wellbeing.css";
 import { downloadBase64 } from "../lib/downloads.js";
 import { useEffect, useId, useRef, useState } from "react";
 import { groupStudies } from "../api/index.js";
+import { GROUP_METHODS } from "../lib/test-labels.js";
 
-const methods = {
-  climate: "Соціально-психологічний клімат",
-  sociometry: "Соціометричне дослідження",
-  morale: "Морально-психологічний стан",
-  readiness: "Готовність до виконання обов’язків",
-  leadership: "Авторитет і лідерство",
-};
 const requiredToFinalize = new Set([
   "approved_by",
   "listed",
@@ -44,7 +38,7 @@ function empty(event, method) {
   };
 }
 
-function Editor({ event, rows, onSaved, readOnly }) {
+function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
   const [method, setMethod] = useState(rows[0]?.method || "climate");
   const initial = (name) =>
     rows.find((r) => r.method === name) || empty(event, name);
@@ -201,10 +195,10 @@ function Editor({ event, rows, onSaved, readOnly }) {
         <select
           className="select"
           value={method}
-          disabled={busy || dirty}
+          disabled={busy || dirty || !!sourceMethod}
           onChange={(e) => choose(e.target.value)}
         >
-          {Object.entries(methods).map(([key, name]) => (
+          {Object.entries(GROUP_METHODS).map(([key, name]) => (
             <option key={key} value={key}>
               {name}
               {rows.some((r) => r.method === key) ? " · внесено" : ""}
@@ -393,11 +387,18 @@ function Editor({ event, rows, onSaved, readOnly }) {
   );
 }
 
-export default function GroupStudyProtocol({ event }) {
-  const [open, setOpen] = useState(false);
+export default function GroupStudyProtocol({ event, sourceMethod }) {
+  const [open, setOpen] = useState(!!sourceMethod);
   const [climateOpen, setClimateOpen] = useState(false);
   const [rows, setRows] = useState(null);
   const [error, setError] = useState("");
+  const heading = useRef(null);
+  const source = rows?.find((row) => row.method === sourceMethod && row.finalized_at);
+  useEffect(() => {
+    if (!sourceMethod || (!rows && !error) || !open) return;
+    heading.current?.scrollIntoView?.({ block: "start" });
+    heading.current?.focus({ preventScroll: true });
+  }, [sourceMethod, rows, error, open]);
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -419,12 +420,14 @@ export default function GroupStudyProtocol({ event }) {
   return (
     <details
       className="ef-block"
+      open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>Групові дослідження</summary>
-      {error && <p role="alert">{error}</p>}
+      <summary ref={heading}>Групові дослідження</summary>
+      {(error || (rows && sourceMethod && !source)) &&
+        <p role="alert">{sourceMethod ? "Запис недоступний." : error}</p>}
       {open && !rows && !error && <p role="status">Завантаження…</p>}
-      {open && (
+      {open && !sourceMethod && (
         <details
           className="ef-block"
           onToggle={(e) => setClimateOpen(e.currentTarget.open)}
@@ -433,11 +436,12 @@ export default function GroupStudyProtocol({ event }) {
           {climateOpen && <ClimateCollection id={event.id} />}
         </details>
       )}
-      {rows && (
+      {rows && (!sourceMethod || source) && (
         <Editor
           key={event.id}
           event={event}
-          rows={rows}
+          rows={sourceMethod ? [source] : rows}
+          sourceMethod={sourceMethod}
           readOnly={event.is_archived || event.status === "cancelled"}
           onSaved={(row) =>
             setRows((old) => [

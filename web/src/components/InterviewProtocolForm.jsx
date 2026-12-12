@@ -1,5 +1,5 @@
 import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
-import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
+import RespondentDocumentDraft, { CaseDocumentHeading, CaseMaterialSelect } from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { useState, useEffect, useRef } from "react";
 import { testing as testingApi, events as eventsApi } from "../api/index.js";
@@ -10,6 +10,8 @@ import HistoryLog from "./HistoryLog.jsx";
 import RespondentPicker from "./RespondentPicker.jsx";
 import DateField from "./DateField.jsx";
 
+const singleLink = (items) => items?.length === 1 ? items[0].id : "";
+
 function todayIso() {
   const d = new Date();
   d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
@@ -17,6 +19,7 @@ function todayIso() {
 }
 
 function InterviewProtocolFormFields({
+  caseContext,
   changeRespondent,
   focusRespondent,
   interviewId,
@@ -45,7 +48,7 @@ function InterviewProtocolFormFields({
   }, [error]);
 
   const [respondentId, setRespondentId] = useState(initialRespondentId || "");
-  const [eventId, setEventId] = useState(initialEventId || "");
+  const [eventId, setEventId] = useState(() => initialEventId || singleLink(caseContext?.items("event")));
   const [interviewDate, setInterviewDate] = useState(todayIso());
   const [activityType, setActivityType] = useState("ppv");
   const [questions, setQuestions] = useState("");
@@ -86,6 +89,17 @@ function InterviewProtocolFormFields({
   }, [interviewId, isNew]);
 
   async function save() {
+    if (caseContext?.retry) {
+      setSaving(true);
+      try {
+        await caseContext.save();
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
@@ -120,6 +134,10 @@ function InterviewProtocolFormFields({
       conclusion: conclusion.trim() || null,
     };
     try {
+      if (caseContext) {
+        await caseContext.save({ respondent_id: respondentId, ...shared });
+        return;
+      }
       const saved = isNew
         ? await testingApi.createInterview({ respondent_id: respondentId, ...shared })
         : await testingApi.updateInterview(interviewId, shared);
@@ -149,7 +167,7 @@ function InterviewProtocolFormFields({
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer">
+      <aside className={caseContext ? "drawer case-material-drawer" : "drawer"}>
         <div className="drawer-head">
           <div className="ef-head-left">
             <span className="ef-head-title">
@@ -169,6 +187,7 @@ function InterviewProtocolFormFields({
         </div>
 
         <div className="drawer-body">
+          {caseContext && <CaseDocumentHeading context={caseContext} />}
           <CaseLink kind="interview" id={interviewId} onOpen={onClose}/>
           {loading && <div className="ef-loading">Завантаження…</div>}
 
@@ -180,7 +199,7 @@ function InterviewProtocolFormFields({
 
           {!loading && (
             <fieldset
-              disabled={!canEdit}
+              disabled={!canEdit || !!caseContext && (saving || caseContext.retry)}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
             >
               {!canEdit && (
@@ -210,7 +229,7 @@ function InterviewProtocolFormFields({
                   onClear={() => changeRespondent(
                     eventId || questions || observations || conclusion || activityType !== "ppv" || interviewDate !== todayIso()
                   )}
-                  disabled={!isNew}
+                  disabled={!isNew || !!caseContext}
                 />
               </div>
 
@@ -232,6 +251,7 @@ function InterviewProtocolFormFields({
                     <select
                       className="select"
                       value={activityType}
+                      disabled={!!caseContext}
                       onChange={(e) => setActivityType(e.target.value)}
                     >
                       {ACTIVITY_TYPES.map((a) => (
@@ -242,7 +262,10 @@ function InterviewProtocolFormFields({
                     </select>
                   </label>
                 </div>
-                <LinkedRecordSelect
+                {caseContext ? (
+                    <CaseMaterialSelect label="Захід" items={caseContext.items("event")}
+                      value={eventId} onChange={setEventId} />
+                  ) : <LinkedRecordSelect
                     label="Захід" respondentId={respondentId}
                     list={eventsApi.list} format={eventLabel} value={eventId}
                     empty="— Без прив’язки до заходу —" hint="Дата й напрям підставляться з обраного заходу."
@@ -251,7 +274,7 @@ function InterviewProtocolFormFields({
                       if (event?.date) setInterviewDate(event.date);
                       if (event?.activity_type) setActivityType(event.activity_type);
                     }}
-                  />
+                  />}
               </div>
 
               {/* ── Протокол ── */}
@@ -327,9 +350,9 @@ function InterviewProtocolFormFields({
                 <button
                   className="btn primary"
                   onClick={save}
-                  disabled={saving}
+                  disabled={saving || caseContext?.conflict}
                 >
-                  {saving ? "…" : "Зберегти"}
+                  {saving ? "…" : caseContext?.retry ? "Повторити збереження" : caseContext ? "Зберегти й долучити" : "Зберегти"}
                 </button>
               )}
             </div>

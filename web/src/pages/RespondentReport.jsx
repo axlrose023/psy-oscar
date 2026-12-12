@@ -85,8 +85,9 @@ export function ReportRecord({
           </Link>
         ) : (
           <button
+            id={"report-source-" + record.id}
             className="text-btn qt-no-print"
-            onClick={() => onOpenResult?.(record.id)}
+            onClick={() => onOpenResult?.(record.id, returnState)}
           >
             Відкрити результат <Icon name="chevron" size={14} />
           </button>
@@ -612,7 +613,8 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
         </button>
       </div>
       <header className="respondent-report-heading">
-        <h1>Звіт за тестуванням</h1>
+        <h1 id="report-rows-heading" tabIndex={-1}>Звіт за тестуванням</h1>
+        <p id="report-source-notice" role="status" />
         {person && <h2>{personLabel(person)}</h2>}
         {generatedAt && (
           <p className="report-print-meta">

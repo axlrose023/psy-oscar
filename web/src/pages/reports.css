@@ -226,6 +226,10 @@
   grid-column: 2;
 }
 
+#report-source-notice:empty {
+  display: none;
+}
+
 .report-copy-row {
   grid-template-columns: minmax(0, 1fr) max-content;
   align-items: center;
