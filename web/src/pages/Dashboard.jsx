@@ -1,6 +1,7 @@
 import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import ProcessDay from "./ProcessDay.jsx";
+import { FeedbackDashboardInvite } from "../components/ProductFeedback.jsx";
 import {
   AdaptationQueue,
   AdaptationRegister,
@@ -272,6 +273,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
           </button>
         </div>
       </div>
+      <FeedbackDashboardInvite />
       <div className="dash">
         <div className="dash-main">
           {/* Metrics */}

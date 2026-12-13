@@ -5,6 +5,7 @@ def register_routers(router: APIRouter) -> None:
     from app.api.modules.auth.routes import router as auth_router
     from app.api.modules.events.routes import router as events_router
     from app.api.modules.notifications.routes import router as notifications_router
+    from app.api.modules.product_feedback.routes import router as feedback_router
     from app.api.modules.tasks.routes import (
         admin_router as tasks_admin_router,
     )
@@ -42,6 +43,7 @@ def register_routers(router: APIRouter) -> None:
     from app.api.modules.workspace.routes import router as workspace_router
     router.include_router(workspace_router, prefix="/workspace", tags=["Робочий стіл"])
     router.include_router(auth_router, prefix="/auth", tags=["Auth"])
+    router.include_router(feedback_router, prefix="/product-feedback", tags=["Відгук"])
     router.include_router(users_common_router, prefix="/users", tags=["Users"])
     router.include_router(users_admin_router, prefix="/users", tags=["Users - Admin"])
     router.include_router(assignments_router, prefix="/assignments", tags=["Assignments"])

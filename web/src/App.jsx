@@ -42,6 +42,7 @@ import {
   takeHandoffCalendar,
 } from "./api/index.js";
 import { TopBar, Sidebar, StatusBar } from "./components/Shell.jsx";
+import { ProductFeedback } from "./components/ProductFeedback.jsx";
 const EventForm = lazy(() => import("./components/EventForm.jsx"));
 const TaskForm = lazy(() => import("./components/TaskForm.jsx"));
 import LoginPage from "./pages/Login.jsx";
@@ -49,6 +50,7 @@ const CaseloadPage=lazy(()=>import("./pages/ProcessDay.jsx").then(m=>({default:m
 const BasisPage=lazy(()=>import("./pages/ProcessDay.jsx").then(m=>({default:m.BasisPage})));
 const AdaptationList = lazy(() => import("./components/Adaptation.jsx").then(m => ({ default: m.AdaptationList })));
 const Dashboard = lazy(() => import("./pages/Dashboard.jsx"));
+const FeedbackInbox = lazy(() => import("./pages/FeedbackInbox.jsx"));
 const PlanningPage = lazy(() => import("./pages/Planning.jsx"));
 const TasksPage = lazy(() => import("./pages/Tasks.jsx"));
 const PsychologistsPage = lazy(() => import("./pages/Psychologists.jsx"));
@@ -96,7 +98,7 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
   const location = useLocation();
   const { enabled } = useClinicalWorkflow();
   useWorkspaceScroll(mainRef, location.pathname, enabled);
-  return (
+  const layout = (
     <div className={`app ${expanded ? "navigation-expanded" : ""}`}>
       <a href="#main-content" className="skip-link">
         До основного вмісту
@@ -131,6 +133,11 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
       <StatusBar />
     </div>
   );
+  return role === "psychologist" && currentUser?.product_feedback?.can_send ? (
+    <ProductFeedback key={currentUser.id} accountId={currentUser.id} binding={currentUser.product_feedback.binding}>
+      {layout}
+    </ProductFeedback>
+  ) : layout;
 }
 
 export default function App() {
@@ -506,6 +513,16 @@ export default function App() {
             }
           />
 
+          <Route
+            path="/product-feedback/inbox"
+            element={
+              !loggedIn ? <Navigate to="/login" replace /> :
+                !currentUser.product_feedback?.can_read ? <Navigate to="/" replace /> :
+                  <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
+                    <FeedbackInbox key={currentUser.id} />
+                  </ProtectedLayout>
+            }
+          />
           <Route
             path="/planning"
             element={

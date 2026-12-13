@@ -42,15 +42,17 @@ export default function ConfirmDialog({
         {message && <p className="confirm-message">{message}</p>}
         {children && <div className="confirm-content">{children}</div>}
         <div className="confirm-actions">
-          <button
-            className="btn ghost"
-            type="button"
-            disabled={cancelDisabled}
-            data-dialog-cancel
-            onClick={onCancel}
-          >
-            {cancelText}
-          </button>
+          {cancelText !== null && (
+            <button
+              className="btn ghost"
+              type="button"
+              disabled={cancelDisabled}
+              data-dialog-cancel
+              onClick={onCancel}
+            >
+              {cancelText}
+            </button>
+          )}
           <button
             className={`btn ${danger ? "danger" : "primary"}`}
             type="button"

@@ -58,7 +58,7 @@ export default function useOverlayAccessibility() {
       }
       if (!current.contains(document.activeElement))
         (
-          current.querySelector("[autofocus]") ||
+          current.querySelector("[autofocus], [data-dialog-initial-focus]") ||
           focusable(current)[0] ||
           current
         ).focus({ preventScroll: true });

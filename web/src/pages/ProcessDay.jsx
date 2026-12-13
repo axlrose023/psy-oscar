@@ -1,4 +1,5 @@
 import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
+import { FeedbackDashboardInvite } from "../components/ProductFeedback.jsx";
 import DateField from "../components/DateField.jsx";
 import { useDebouncedSearch } from "../hooks/useListView.js";
 import { useCallback, useEffect, useState } from "react";
@@ -176,6 +177,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
           </Link>
         </div>
       </header>
+      <FeedbackDashboardInvite />
       <div className="day-layout">
         <div className="day-main">
           <section className="care-card day-agenda">

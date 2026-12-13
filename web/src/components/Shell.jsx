@@ -2,6 +2,7 @@ import {useProcessWorkspace} from "../lib/use-process-workspace.js";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import Icon, { OscarLogo } from "./Icon.jsx";
+import { FeedbackButton } from "./ProductFeedback.jsx";
 import UiPreferencesDialog from "./UiPreferencesDialog.jsx";
 import { accountKey, useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 
@@ -144,6 +145,7 @@ export function TopBar({
       >
         <OscarLogo />
       </NavLink>
+      <FeedbackButton />
       <div className="topbar-account" ref={menuRef} {...dismissal}>
         <button
           className="topbar-user"
@@ -178,6 +180,16 @@ export function TopBar({
               <Icon name="user" />
               Мій профіль
             </button>
+            {currentUser?.product_feedback?.can_read && (
+              <button
+                onClick={() => {
+                  setMenu(null);
+                  navigate("/product-feedback/inbox");
+                }}
+              >
+                Вхідні Oscar
+              </button>
+            )}
             <button onClick={onLogout}>
               <Icon name="logout" />
               Вийти з кабінету

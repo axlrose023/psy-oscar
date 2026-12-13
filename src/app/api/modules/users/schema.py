@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.api.common.schema import Pagination, PaginationParams
 from app.api.modules.events.enums import PersonnelCategory
+from app.api.modules.product_feedback.schema import FeedbackCapability
 from app.api.modules.users.enums import UserRole
 
 # --- Base Response (list/short) ---
@@ -197,6 +198,7 @@ class UserDocumentUpdate(BaseModel):
 
 
 class UserDetailResponse(UserResponse):
+    product_feedback: FeedbackCapability | None = None
     workspace_processes: bool = False
     extended_categories_enabled: bool = False
     calendar_registrar: bool = False

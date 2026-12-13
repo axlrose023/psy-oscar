@@ -29,7 +29,7 @@ function expiredSession() {
   return new Error("Сесія закінчилась. Будь ласка, увійдіть знову.");
 }
 
-async function refreshTokens() {
+async function refreshTokens(referrerPolicy) {
   const r = getRefresh();
   if (!r) throw expiredSession();
   if (_refreshing) return _refreshing;
@@ -39,6 +39,7 @@ async function refreshTokens() {
     try {
       res = await fetch(BASE + "/auth/refresh", {
         method: "POST",
+        referrerPolicy,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ refresh_token: r }),
       });
@@ -58,7 +59,29 @@ async function refreshTokens() {
   }
 }
 
-async function request(method, path, body, params, _retry = true) {
+async function waitForRefresh(options) {
+  if (!options?.signal) return refreshTokens();
+  const { signal, referrerPolicy } = options;
+  signal.throwIfAborted();
+  let onAbort;
+  const aborted = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    await Promise.race([refreshTokens(referrerPolicy), aborted]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+
+async function request(method, path, body, params, _retry = true, options) {
+  options?.signal?.throwIfAborted();
+  if (options?.feedbackSession && options.feedbackSession !== feedbackSession()) {
+    const error = new Error("Сесію змінено. Відкрийте форму знову.");
+    error.status = 409;
+    throw error;
+  }
   const url = new URL(BASE + path);
   if (params) {
     Object.entries(params).forEach(([k, v]) => {
@@ -84,11 +107,13 @@ async function request(method, path, body, params, _retry = true) {
     credentials: "include",
     headers,
     body: body ? JSON.stringify(body) : undefined,
+    signal: options?.signal,
+    referrerPolicy: options?.referrerPolicy,
   });
 
   if (res.status === 401 && path !== "/auth/login" && _retry) {
-    await refreshTokens();
-    return request(method, path, body, params, false);
+    await waitForRefresh(options);
+    return request(method, path, body, params, false, options);
   }
 
   if (res.status === 401 && path !== "/auth/login") {
@@ -119,6 +144,32 @@ const get = (path, params) => request("GET", path, null, params);
 const post = (path, body) => request("POST", path, body);
 const patch = (path, body) => request("PATCH", path, body);
 const del = (path) => request("DELETE", path);
+
+export function feedbackSession() {
+  // Read identity for continuity only. The API authenticates the actual token.
+  try {
+    const payload = getToken().split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { sub, sid } = JSON.parse(atob(payload));
+    return sub ? JSON.stringify([sub, sid]) : null;
+  } catch {
+    return null;
+  }
+}
+
+export const productFeedbackApi = {
+  submit: (body, session, signal) =>
+    request("POST", "/product-feedback", body, null, true, {
+      feedbackSession: session,
+      referrerPolicy: "no-referrer",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    }),
+  inbox: (before, signal) =>
+    request("GET", "/product-feedback/inbox", null, { before }, true, {
+      referrerPolicy: "no-referrer",
+      feedbackSession: feedbackSession(),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    }),
+};
 
 export async function login(username, password) {
   const data = await post("/auth/login", { username, password });

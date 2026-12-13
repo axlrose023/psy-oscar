@@ -91,6 +91,8 @@ class Config(BaseSettings):
     training_extras_enabled: bool = True
     selection_writes_enabled: bool = True
     workspace_processes_enabled: bool = False
+    product_feedback_writes_enabled: bool = False
+    product_feedback_recipient_id: UUID | None = None
     workspace_process_users: frozenset[UUID] = frozenset()
     workspace_process_units: frozenset[UUID] = frozenset()
     assignment_writes_enabled: bool = True

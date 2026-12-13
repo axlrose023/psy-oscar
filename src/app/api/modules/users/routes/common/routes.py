@@ -2,7 +2,7 @@ from uuid import UUID
 
 from dishka import FromDishka
 from dishka.integrations.fastapi import DishkaRoute
-from fastapi import APIRouter, Depends, HTTPException, Path
+from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from fastapi.params import Query
 
 from app.api.common.dates import kyiv_day
@@ -10,6 +10,7 @@ from app.api.modules.auth.services.auth import (
     AuthenticatePsychologist,
     AuthenticateRespondent,
 )
+from app.api.modules.product_feedback.access import feedback_capability
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.manager import UserService
 from app.api.modules.users.models import User
@@ -87,22 +88,13 @@ async def get_respondent_filters(
 @router.get("/me", response_model=UserDetailResponse)
 async def get_me(
     service: FromDishka[UserService],
+    response: Response,
     current_user: User = Depends(AuthenticateRespondent()),
 ) -> UserDetailResponse:
     profile = UserDetailResponse.model_validate(
         await service.get_user_by_id(current_user.id)
     )
-    area = await subordinate_ids(service.uow.session, current_user, kyiv_day())
-    profile.can_manage_staff = area is None or bool(area - {current_user.id})
-    owners = selection_review_owners(current_user, area)
-    profile.can_review_selection = owners is None or bool(owners)
-    profile.calendar_registrar = current_user.id in get_config().care_registrars
-    profile.extended_categories_enabled = get_config().extended_categories_enabled
-    profile.can_edit_rating = area is None
-    profile.workspace_processes = await process_workspace(
-        service.uow.session, current_user
-    )
-    return profile
+    return await _own_profile(profile, service, current_user, response)
 
 
 @router.post("/me/activity", status_code=204)
@@ -162,17 +154,32 @@ async def category_history(
 async def update_my_profile(
     request: UpdateUserProfileRequest,
     service: FromDishka[UserService],
+    response: Response,
     current_user: User = Depends(AuthenticateRespondent()),
 ) -> UserDetailResponse:
     profile = UserDetailResponse.model_validate(
         await service.update_profile(current_user.id, request, current_user)
     )
+    return await _own_profile(profile, service, current_user, response)
+
+
+async def _own_profile(
+    profile: UserDetailResponse,
+    service: UserService,
+    current_user: User,
+    response: Response,
+) -> UserDetailResponse:
+    config = get_config()
+    response.headers["Cache-Control"] = "private, no-store"
+    profile.product_feedback = await feedback_capability(
+        service.uow.session, current_user, config
+    )
     area = await subordinate_ids(service.uow.session, current_user, kyiv_day())
     profile.can_manage_staff = area is None or bool(area - {current_user.id})
     owners = selection_review_owners(current_user, area)
     profile.can_review_selection = owners is None or bool(owners)
-    profile.calendar_registrar = current_user.id in get_config().care_registrars
-    profile.extended_categories_enabled = get_config().extended_categories_enabled
+    profile.calendar_registrar = current_user.id in config.care_registrars
+    profile.extended_categories_enabled = config.extended_categories_enabled
     profile.can_edit_rating = area is None
     profile.workspace_processes = await process_workspace(
         service.uow.session, current_user
