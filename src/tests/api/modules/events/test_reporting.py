@@ -6,6 +6,7 @@ import pytest
 from app.api.modules.care.models import CareVisit
 from app.api.modules.events.models import Event, EventAssignee
 from app.api.modules.reports import routes
+from app.api.modules.reports.export import source
 from app.api.modules.testing.enums import MethodicCategory
 from app.api.modules.testing.models import (
     GroupProtocol,
@@ -14,9 +15,111 @@ from app.api.modules.testing.models import (
     QuestionnaireVersion,
     TestResult,
 )
+from app.api.modules.users.models import RespondentAssignment
 from app.settings import get_config
 from tests.api.modules.testing.test_questionnaires import headers
 from tests.api.modules.testing.test_questionnaires import version as make_version
+
+
+@pytest.mark.asyncio
+async def test_reports_use_selected_directions_in_preview_and_print(
+    client,
+    session,
+    user,
+    psychologist_user,
+    respondent_user,
+    authenticated_psychologist,
+    monkeypatch,
+):
+    actor = headers(authenticated_psychologist)
+    day = date(2026, 1, 2)
+    person = str(respondent_user.id)
+    assignment = RespondentAssignment(
+        respondent_id=respondent_user.id,
+        psychologist_id=psychologist_user.id,
+        assigned_by_id=user.id,
+        start_date=date(2025, 1, 1),
+        scopes=["ppv", "pss"],
+        is_active=True,
+    )
+    events = [
+        Event(
+            date=day,
+            status="completed",
+            activity_type=direction,
+            psychologist_id=psychologist_user.id,
+            created_by_id=psychologist_user.id,
+            respondent_id=respondent_user.id,
+        )
+        for direction in ("ppv", "aid", "screening")
+    ]
+    session.add_all([assignment, *events])
+    await session.commit()
+    base = {
+        "scope": "person",
+        "person": person,
+        "start": str(day),
+        "end": str(day),
+        "sections": ["events"],
+    }
+
+    async def preview(filters):
+        response = await client.post("/reports/preview", json=filters, headers=actor)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    filters = {**base, "directions": ["ppv", "aid"]}
+    selected = await preview(filters)
+    assert selected["counts"]["events"] == 2
+    assert {row["direction"] for row in selected["rows"]["events"]} == {"ppv", "aid"}
+    assert (
+        selected["version"]
+        == (await preview({**base, "directions": ["aid", "ppv"]}))["version"]
+    )
+    assert (await preview(base))["counts"]["events"] == 3
+    single = await preview({**base, "direction": "ppv"})
+    assert "directions" not in single["filters"]
+    assert (
+        single["version"] == (await preview({**base, "directions": ["ppv"]}))["version"]
+    )
+    denied = await client.post(
+        "/reports/preview", json={**base, "directions": ["ppv", "ppsp"]}, headers=actor
+    )
+    assert denied.status_code == 403
+    options = (
+        await client.get(f"/reports/people/{person}/options", headers=actor)
+    ).json()
+    assert {"ppv", "aid"} <= set(options["directions"])
+    assert "ppsp" not in options["directions"]
+
+    annual = await preview(
+        {
+            "scope": "psychologist",
+            "start": "2026-01-01",
+            "end": "2026-12-31",
+            "directions": ["aid", "ppv"],
+            "sections": ["visits", "documents", "training"],
+        }
+    )
+    lines = {line["label"] for line in annual["workload"]["lines"]}
+    assert {"Консультації", "ППВ · направлення на позачерговий огляд"} <= lines
+    assert "ППсП · Заняття" not in lines
+
+    def render_snapshot(data, formats):
+        assert "Напрями — Психологічна допомога, ППВ".encode() in source(data)
+        assert len(data["rows"]["events"]) == 2
+        return {formats[0]: b"document"}
+
+    monkeypatch.setattr(routes, "render", render_snapshot)
+    printed = await client.post(
+        "/reports/personal-print/pdf",
+        headers=actor,
+        json={"filters": filters, "version": selected["version"]},
+    )
+    assert printed.status_code == 200, printed.text
+    for record in [*events, assignment]:
+        await session.delete(record)
+    await session.commit()
 
 
 @pytest.mark.asyncio

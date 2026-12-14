@@ -25,10 +25,11 @@ from app.api.modules.reports.export import render
 from app.api.modules.reports.models import ReportCopy
 from app.api.modules.reports.schema import Issue, ReportFilter, SummaryPrint
 from app.api.modules.reports.service import (
-    DIRECTIONS,
     digest,
+    direction_label,
     now,
     personal_sections,
+    scope_for,
     snapshot,
 )
 from app.api.modules.reports.workload import workload_value
@@ -99,12 +100,18 @@ async def personal_options(
         raise HTTPException(404, "Картку не знайдено")
     scopes = await person_scopes(db, user, person_id)
     access = await report_access(db, user, person_id, scopes)
-    allowed = (
-        await personal_sections(db, user, person_id, leader(user), scopes)
+    head = leader(user)
+    sections = (
+        await personal_sections(db, user, person_id, head, scopes)
         if access["can_view_summary"]
         else []
     )
-    return {**access, "sections": sorted(allowed)}
+    directions = [
+        direction
+        for direction in ActivityType
+        if access["can_view_summary"] and (head or scope_for(direction) in scopes)
+    ]
+    return {**access, "sections": sorted(sections), "directions": directions}
 
 
 @router.post("/personal-print/{fmt}")
@@ -123,7 +130,7 @@ async def personal_print(
     draft = {
         **data,
         "author": label(user),
-        "direction_label": DIRECTIONS.get(body.filters.direction, ""),
+        "direction_label": direction_label(body.filters),
     }
     files = await asyncio.to_thread(render, draft, (fmt,))
     if digest(await snapshot(db, user, body.filters)) != body.version:
@@ -313,7 +320,7 @@ async def issue(
         "author": label(user),
         "reason": body.reason,
         "issued": now().date().isoformat(),
-        "direction_label": DIRECTIONS.get(filters.direction, ""),
+        "direction_label": direction_label(filters),
     }
     files = await asyncio.to_thread(render, issued)
     if digest(await snapshot(db, user, filters)) != body.version:

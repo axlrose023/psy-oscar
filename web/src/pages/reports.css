@@ -42,11 +42,15 @@
   text-decoration: underline;
 }
 
+.app .workspace-panel.report-filters {
+  padding: clamp(12px, 1.8vw, 18px);
+}
+
 .report-filter-grid {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 10px 14px;
+  gap: 10px 12px;
 }
 
 .app .report-filters .field,
@@ -63,8 +67,49 @@
   min-width: min(160px, 100%);
 }
 
+.report-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 8px;
+  flex: 0 1 324px;
+  min-width: min(272px, 100%);
+}
+
+.report-filter-grid > .report-direction {
+  display: grid;
+  gap: 5px;
+  flex: 1 1 246px;
+  min-width: min(160px, 100%);
+  max-width: 360px;
+}
+
+.app .report-direction .mantine-InputWrapper-label {
+  margin: 0;
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.report-direction .mantine-Input-input:has(.mantine-MultiSelect-pill) {
+  padding-inline: 10px 48px;
+}
+
+.report-direction-pills {
+  gap: 4px;
+  /* The input already reserves space for the clear button and chevron. */
+  padding-inline-end: 0 !important;
+}
+
+.report-direction-pills .mantine-MultiSelect-pill {
+  background: #e9ebdf;
+  color: #343c27;
+}
+
+.report-filter-grid .report-refresh {
+  min-height: 40px;
+}
+
 .report-filter-tools,
-.report-periods,
 .report-row-actions,
 .report-copy-actions {
   display: flex;
@@ -74,36 +119,79 @@
 }
 
 .report-filter-tools {
-  justify-content: space-between;
-  margin-top: 12px;
+  gap: 8px 14px;
+  margin-top: 10px;
+}
+
+.report-periods {
+  display: inline-grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  inline-size: min(324px, 100%);
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--report-border);
+  border-radius: 6px;
+  background: var(--report-soft);
+}
+
+.report-periods button,
+.report-section-toggle {
+  min-height: 32px;
+  padding: 4px 9px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--report-muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.report-periods button:hover,
+.report-section-toggle:hover {
+  color: #343c27;
+  background: var(--report-soft);
+  border-color: var(--report-border);
 }
 
 .report-periods button[aria-pressed="true"] {
-  border-color: #747b5e;
-  background: #e9ebdf;
   color: #343c27;
+  border-color: #b7bea7;
+  background: #e9ebdf;
+  font-weight: 600;
 }
 
-.report-section-picker {
-  border-top: 1px solid var(--report-border);
-  margin-top: 12px;
-  padding-top: 10px;
+.report-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #4a503d;
+  font-weight: 600;
 }
 
-.report-section-picker summary,
+.report-section-toggle svg {
+  transform: rotate(90deg);
+}
+
+.report-section-toggle[aria-expanded="true"] svg {
+  transform: rotate(-90deg);
+}
+
+.report-section-count {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #eceee4;
+  color: var(--report-muted);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
 .report-extra summary {
   width: fit-content;
   max-width: 100%;
   color: #4a503d;
   font-weight: 600;
   cursor: pointer;
-}
-
-.report-section-picker summary span {
-  margin-inline-start: 4px;
-  color: var(--report-muted);
-  font-weight: 400;
-  font-size: 13px;
 }
 
 .report-sections,
@@ -114,7 +202,14 @@
 }
 
 .report-sections {
-  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(204px, 100%), 1fr));
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--report-border);
+}
+
+.report-sections[hidden] {
+  display: none;
 }
 
 .report-sections label {
@@ -122,6 +217,14 @@
   gap: 8px;
   align-items: center;
   min-height: 36px;
+  min-width: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+
+.report-sections label:hover {
+  background: var(--report-soft);
 }
 
 .report-sections input {
@@ -318,9 +421,14 @@
 
 @media (max-width: 640px) {
   .report-filter-grid > .field,
-  .report-filter-grid > .filter-date-range,
+  .report-filter-grid > .report-dates,
   .report-unit {
     flex-basis: 100%;
+  }
+
+  .report-filter-grid > .report-direction {
+    flex: 1 1 160px;
+    max-width: none;
   }
 
   .report-metrics,
@@ -342,15 +450,23 @@
 }
 @media (max-width: 480px) {
   .report-periods {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
+    inline-size: 100%;
   }
+  .report-section-toggle {
+    padding-inline: 5px;
+  }
+
   .report-metric {
     display: grid;
     align-content: space-between;
     justify-content: stretch;
     gap: 4px;
+  }
+}
+
+@media (max-width: 360px) {
+  .report-sections {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

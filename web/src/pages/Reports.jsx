@@ -13,6 +13,7 @@ import { GROUP_METHODS } from "../lib/test-labels.js";
 import { ACTIVITY_TYPES } from "../data.js";
 import Icon from "../components/Icon.jsx";
 import DateField from "../components/DateField.jsx";
+import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import useReportSource from "../hooks/useReportSource.js";
 import "./reports.css";
 
@@ -715,6 +716,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
   const [failure, setFailure] = useState(null);
   const [optionRetry, retryOptions] = useState(0);
   const [retry, again] = useState(0);
+  const [sectionsOpen, setSectionsOpen] = useState(false);
   const options = optionState?.id === id ? optionState?.value : null;
   const [defaultStart, defaultEnd] = range("year");
   const scope = id
@@ -735,7 +737,17 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     (key) => !requestedSections || requestedSections.includes(key),
   );
   const selected = selection.length ? selection : available;
-  const dir = params.get("direction") || null;
+  const requestedDirections = params.get("direction")?.split(",") || [];
+  const allowedDirections = options?.personal?.directions;
+  const directions = ACTIVITY_TYPES.filter(({ value }) => requestedDirections.includes(value))
+    .map(({ value }) => value);
+  const directionOptions = ACTIVITY_TYPES.filter(({ value }) =>
+    !allowedDirections || allowedDirections.includes(value) || directions.includes(value),
+  ).map(({ value, label }) => ({
+    value,
+    label,
+    disabled: Boolean(allowedDirections && !allowedDirections.includes(value)),
+  }));
   const filters = {
     scope,
     start,
@@ -744,7 +756,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     psychologist,
     unit: scope === "unit" && !unknown ? unit || null : null,
     unknown_unit: scope === "unit" && unknown,
-    direction: dir,
+    ...(directions.length > 1 ? { directions } : { direction: directions[0] ?? null }),
     sections: selected,
   };
   const serialized = JSON.stringify(filters);
@@ -920,7 +932,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
                 </label>
               </div>
             )}
-            <div className="report-dates filter-date-range">
+            <div className="report-dates" role="group" aria-label="Період звіту">
               <div className="field">
                 <label className="field-label" htmlFor="summary-report-from">Від</label>
                 <DateField
@@ -938,22 +950,24 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
                 />
               </div>
             </div>
-            <label className="field">
-              <span className="field-label">Напрям роботи</span>
-              <select
-                className="select"
-                aria-label="Напрям роботи"
-                value={dir || ""}
-                onChange={(e) => patch({ direction: e.target.value })}
-              >
-                <option value="">Усі напрями</option>
-                {ACTIVITY_TYPES.map((a) => (
-                  <option key={a.value} value={a.value}>
-                    {a.label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <FilterMultiSelect
+              className="report-direction"
+              label="Напрями роботи"
+              placeholder={directions.length ? undefined : "Усі напрями"}
+              data={directionOptions}
+              classNames={{ pillsList: "report-direction-pills" }}
+              value={directions}
+              onChange={(values) => patch({ direction: values.join(",") || null })}
+              clearLabel="Очистити напрями роботи"
+            />
+            <button
+              type="button"
+              className="btn ghost small report-refresh"
+              disabled={!valid || refreshing}
+              onClick={refresh}
+            >
+              Оновити звіт
+            </button>
           </div>
           <div className="report-filter-tools">
             <div
@@ -967,7 +981,6 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
                   <button
                     key={key}
                     type="button"
-                    className="btn ghost small"
                     aria-pressed={start === from && end === to}
                     onClick={() => patch({ from, to })}
                   >
@@ -978,41 +991,44 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
             </div>
             <button
               type="button"
-              className="btn ghost small"
-              disabled={!valid || refreshing}
-              onClick={refresh}
+              className="report-section-toggle"
+              aria-expanded={sectionsOpen}
+              aria-controls="report-section-picker"
+              onClick={() => setSectionsOpen((open) => !open)}
             >
-              Оновити звіт
-            </button>
-          </div>
-          <details className="report-section-picker">
-            <summary>
-              Розділи звіту{" "}
-              <span>
+              <span>Розділи звіту</span>
+              <span className="report-section-count">
                 {selected.length} з {available.length}
               </span>
-            </summary>
-            <div className="report-sections">
-              {available.map((k) => (
-                <label key={k}>
-                  <input
-                    type="checkbox"
-                    checked={selected.includes(k)}
-                    disabled={selected.length === 1 && selected.includes(k)}
-                    onChange={(e) =>
-                      patch({
-                        sections: (e.target.checked
-                          ? [...selected, k]
-                          : selected.filter((s) => s !== k)
-                        ).join(","),
-                      })
-                    }
-                  />{" "}
-                  {sections[k]}
-                </label>
-              ))}
-            </div>
-          </details>
+              <Icon name="chevron" size={14} />
+            </button>
+          </div>
+          <div
+            id="report-section-picker"
+            className="report-sections"
+            role="group"
+            aria-label="Розділи звіту"
+            hidden={!sectionsOpen}
+          >
+            {available.map((k) => (
+              <label key={k}>
+                <input
+                  type="checkbox"
+                  checked={selected.includes(k)}
+                  disabled={selected.length === 1 && selected.includes(k)}
+                  onChange={(e) =>
+                    patch({
+                      sections: (e.target.checked
+                        ? [...selected, k]
+                        : selected.filter((s) => s !== k)
+                      ).join(","),
+                    })
+                  }
+                />
+                <span>{sections[k]}</span>
+              </label>
+            ))}
+          </div>
         </section>
       )}
       {error ? (

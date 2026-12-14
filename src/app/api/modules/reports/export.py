@@ -97,8 +97,9 @@ def source(data):
         )
     if data.get("named_screening"):
         part.append(paragraph(f"Іменний скринінг · кількість осіб — {data['named_screening']}"))
-    if data["filters"]["direction"]:
-        part.append(paragraph("Напрям — " + data["direction_label"]))
+    if data["direction_label"]:
+        heading = "Напрями" if data["filters"].get("directions") else "Напрям"
+        part.append(paragraph(f"{heading} — {data['direction_label']}"))
     if data.get("reason"):
         part.append(paragraph("Підстава нової редакції — " + data["reason"]))
 

@@ -40,6 +40,11 @@ class ReportFilter(Input):
     unit: Short | None = None
     unknown_unit: bool = False
     direction: ActivityType | None = None
+    directions: list[ActivityType] | None = Field(
+        default=None,
+        max_length=len(ActivityType),
+        exclude_if=lambda value: value is None,
+    )
     sections: list[Section] = Field(default_factory=lambda: list(LABELS), min_length=1)
 
     @model_validator(mode="after")
@@ -54,7 +59,28 @@ class ReportFilter(Input):
             self.unit and self.unknown_unit
         ):
             raise ValueError("Оберіть підрозділ або записи без підрозділу")
+        if self.directions:
+            if self.direction:
+                raise ValueError("Укажіть один спосіб вибору напрямів")
+            directions = sorted(set(self.directions))
+            if len(directions) == 1:
+                self.direction = directions[0]
+                self.directions = None
+            else:
+                self.directions = directions
+        else:
+            self.directions = None
         return self
+
+    @property
+    def selected_directions(self) -> tuple[ActivityType, ...]:
+        if self.directions:
+            return tuple(self.directions)
+        return (self.direction,) if self.direction else ()
+
+    def includes_direction(self, *directions: str) -> bool:
+        selected = self.selected_directions
+        return not selected or any(direction in selected for direction in directions)
 
 
 class SummaryPrint(Input):

@@ -55,7 +55,7 @@ async def annual_workload(db, worker, f, rows):
     def item(label, amount, unit):
         output.append({"label": label, "amount": amount, "unit": unit})
 
-    ppv = "documents" in rows and f.direction in (None, "ppv")
+    ppv = "documents" in rows and f.includes_direction("ppv")
     if ppv:
         cert = PpvCertificate
         category = (
@@ -126,7 +126,7 @@ async def annual_workload(db, worker, f, rows):
             )
         )
         item("ППВ · направлення на позачерговий огляд", len(issued), "направлень")
-    if "visits" in rows and f.direction in (None, "aid"):
+    if "visits" in rows and f.includes_direction("aid"):
         for code, label in (
             ("consultation", "Консультації"),
             ("express", "Експрес-діагностика"),
@@ -151,18 +151,18 @@ async def annual_workload(db, worker, f, rows):
         item(
             "ПсС · направлення до лікаря-психіатра", len(to_psychiatrist), "направлень"
         )
-    if "adaptation" in rows and f.direction in (None, "adaptation"):
+    if "adaptation" in rows and f.includes_direction("adaptation"):
         item("Адаптація · завершені етапи", len(rows["adaptation"]), "етапів")
-    if "screening" in rows and f.direction in (None, "spd", "screening"):
+    if "screening" in rows and f.includes_direction("spd", "screening"):
         item(
             "Групові дослідження",
             len({r["id"].split("/")[0] for r in rows["screening"]}),
             "заходів",
         )
-    if "recovery" in rows and f.direction in (None, "recovery"):
+    if "recovery" in rows and f.includes_direction("recovery"):
         meetings = [row for row in rows["recovery"] if row.get("decompression")]
         item("Декомпресія", len(meetings), "заходів")
-    if "training" in rows and f.direction in (None, "ppsp"):
+    if "training" in rows and f.includes_direction("ppsp"):
         lessons = rows["training"]
         for kind, label in (
             ("training", "Тренінги"),

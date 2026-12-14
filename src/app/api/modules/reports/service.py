@@ -95,6 +95,10 @@ def scope_for(direction):
     return direction if direction in ("ppv", "ppsp") else "pss"
 
 
+def direction_label(filters):
+    return ", ".join(DIRECTIONS[direction] for direction in filters.selected_directions)
+
+
 async def authorize(db, user, f):
     head = leader(user)
     staff_report = (
@@ -129,7 +133,10 @@ async def authorize(db, user, f):
     if f.person:
         if not head and (
             f.person not in rights
-            or (f.direction and scope_for(f.direction) not in rights[f.person])
+            or any(
+                scope_for(direction) not in rights[f.person]
+                for direction in f.selected_directions
+            )
         ):
             raise HTTPException(403, "Потрібне чинне закріплення за напрямом")
         person = await db.get(User, f.person)
@@ -173,6 +180,7 @@ async def snapshot(db, user, f):
     rows = {k: [] for k in LABELS if k in sections}
     people = set()
     named_screening = set()
+    directions = set(f.selected_directions)
 
     def allows(pid, activity):
         return head or scope_for(activity) in rights.get(pid, set())
@@ -193,7 +201,7 @@ async def snapshot(db, user, f):
         if (
             section not in sections
             or not f.start <= day <= f.end
-            or (f.direction and direction != f.direction)
+            or (directions and direction not in directions)
         ):
             return
         if personal and (pid != f.person or not allows(pid, direction)):
