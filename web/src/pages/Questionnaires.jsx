@@ -1,3 +1,8 @@
+import { goals } from "../help/guidance.js";
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import { editionLabel } from "../lib/test-labels.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
@@ -58,6 +63,7 @@ const Status = ({ value }) => (
 );
 
 export function AttemptList({ respondentId, refresh = 0, onOpen }) {
+  const guidance = useGuidance();
   const navigate = useNavigate();
   const { pathname, search: queryString, state } = useLocation();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
@@ -120,6 +126,11 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
   }
   return (
     <div className="qt-list">
+      <GuideSlot goals="test" number={2} enabled={guidance?.run?.goal.reviewExisting === true}
+        target={status !== "scored" ? "attempt.status" : "attempt.search"}
+        action={status !== "scored" ? "У полі «Статус» виберіть «Завершено»."
+          : data?.total === 0 ? "За цим пошуком завершених тестів немає. Перевірте ім’я або назву методики."
+            : "Знайдіть людину або методику в полі «Пошук» і відкрийте потрібний результат."} />
       <div
         className={
           features.tables ? "qt-toolbar ready-filterbar" : "qt-toolbar"
@@ -129,6 +140,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           <span className="field-label">Пошук</span>
           <input
             className="input"
+            data-guide="attempt.search"
             placeholder="Респондент або методика"
             maxLength={200}
             value={search}
@@ -139,6 +151,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           <span className="field-label">Статус</span>
           <select
             className="select"
+            data-guide="attempt.status"
             value={status}
             onChange={(e) => {
               setView({ status: e.target.value, page: 1 });
@@ -321,6 +334,7 @@ export default function QuestionnairesPage({
   initialTab,
   autoNew,
 }) {
+  const guidance = useGuidance();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -451,9 +465,11 @@ export default function QuestionnairesPage({
       key: crypto.randomUUID(), choices, direction, normVersion: versionId, normGroup: group,
     });
   }
+  const guidanceAction = useGuidanceAction();
   async function assign(e) {
     e.preventDefault();
     if (busy) return;
+    const confirm = guidanceAction("attempt.assign");
     setBusy(true);
     setError("");
     try {
@@ -464,6 +480,7 @@ export default function QuestionnairesPage({
         request_id: requestId,
         norm_group: group || null,
       });
+      confirm({ attempt: a.id, person, ...(eventDirection === "aid" ? { visit: eventId } : { event: eventId }) });
       if (workspaceEnabled && selected) markRecent(selected.methodic_id);
       navigate(`/questionnaires/${a.id}`, { replace: !!(autoNew && origin), state: origin ? originState : undefined });
     } catch (e) {
@@ -594,6 +611,8 @@ export default function QuestionnairesPage({
           <Icon name="arrow" size={16} /> До заходу
         </button>
       )}
+      <GuideSlot goals="test" number={1} enabled={tab === "attempts" && !assigning && !guidance?.run?.goal.reviewExisting}
+        action="Натисніть «Призначити тестування» або відкрийте потрібний запис у списку." target="test.new" />
       <div className="qt-page-heading">
         <div>
           <h1 className="page-title">
@@ -613,6 +632,7 @@ export default function QuestionnairesPage({
         </div>
         {tab === "attempts" ? (
           <button
+            data-guide="test.new"
             className="btn primary"
             onClick={() => {
               setAssigning(true);
@@ -931,11 +951,20 @@ export default function QuestionnairesPage({
       )}
       {assigning && (
         <AdaptiveDrawer
-          title="Призначити тестування"
+          title="Призначити тестування" guideTopic="assign" guideCapabilities={{ testAssign: true, bundleAssign: workspaceEnabled }}
           busy={busy}
           onClose={closeAssignment}
         >
           <form className="drawer-body" onSubmit={assign}>
+            <GuideSlot goals="visit screen test" number={2} person={respondentId} enabled={!!eventId || !eventDirection}
+              visit={eventDirection === "aid" ? eventId : undefined} event={eventDirection === "screening" ? eventId : undefined}
+              target={!person ? undefined : !versionId ? "assign.version" : Object.keys(selected?.norm_groups || {}).length && !group ? "assign.norm" : "assign.confirm"}
+              action={error ? "Перевірте повідомлення у формі й повторіть ту саму дію."
+                : !person ? "Знайдіть і виберіть респондента."
+                : !versionId ? "Оберіть «Методика та редакція». Для кількох методик натисніть «Обрати набір методик», якщо кнопка доступна."
+                : Object.keys(selected?.norm_groups || {}).length && !group ? "Виберіть таблицю норм за даними респондента."
+                : "Натисніть «Призначити та відкрити»."}
+              expected={!error && versionId && group ? "Відкриється призначене тестування." : undefined} />
             {error && (
               <p role="alert" className="ef-error">
                 {error}
@@ -963,7 +992,7 @@ export default function QuestionnairesPage({
             />
             <label className="field">
               <span className="field-label">Методика та редакція</span>
-              <select
+              <select data-guide="assign.version"
                 className="select"
                 required
                 value={versionId}
@@ -994,7 +1023,7 @@ export default function QuestionnairesPage({
             {Object.keys(selected?.norm_groups || {}).length > 0 && (
               <label className="field">
                 <span className="field-label">Таблиця норм за методикою</span>
-                <select
+                <select data-guide="assign.norm"
                   className="select"
                   required
                   value={group}
@@ -1051,6 +1080,7 @@ export default function QuestionnairesPage({
                 </button>
                 <button
                   className="btn primary"
+                  data-guide="assign.confirm"
                   disabled={busy || !person || !versionId}
                 >
                   {busy ? "Збереження…" : "Призначити та відкрити"}
@@ -1227,6 +1257,8 @@ function AnswerTable({ data }) {
   );
 }
 export function AttemptResultPage({ currentUser, onOpenEvent }) {
+  const guidance = useGuidance();
+  const guidanceAction = useGuidanceAction();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const location = useLocation();
   const { id } = useParams(),
@@ -1319,6 +1351,8 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
     return () => window.removeEventListener("beforeunload", prevent);
   }, [dirty]);
   async function action(cancel = false) {
+    const confirm = guidanceAction("attempt.review");
+    const screeningConfirmed = guidanceAction("screen.result");
     setBusy(true);
     setError("");
     setSaved(false);
@@ -1330,6 +1364,8 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
             conclusion,
             observations: observations || null,
           });
+      if (!cancel && d.reviewed_at) confirm({ attempt: id, person: d.respondent_id, visit: d.care_visit_id });
+      if (!cancel && d.reviewed_at && d.screening_source?.event_id) screeningConfirmed({ event: d.screening_source.event_id, result: id });
       setData(d);
       setConclusion(d.conclusion || "");
       setObservations(d.observations || "");
@@ -1415,6 +1451,10 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
   const fromScreening = !!location.state?.returnState?.reopenEvent?.testPerson;
   const toScreening = fromScreening || (!origin && !!data?.screening_source);
   function back(record = data) {
+    if (record?.reviewed_at && record.care_visit_id)
+      guidanceAction("attempt.review")({ visit: record.care_visit_id, attempt: id });
+    if (record?.reviewed_at && record.screening_source?.event_id)
+      guidanceAction("screen.result")({ event: record.screening_source.event_id, result: id });
     if (fromScreening || (!origin && record?.screening_source)) {
       navigate(origin || "/planning?activity=screening", {
         state: screeningReturn(
@@ -1430,10 +1470,26 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
   }
   return (
     <div
+      id="questionnaire-result"
       className={`page qt-page qt-result-page ${workspaceEnabled ? "workspace-result" : ""}`}
     >
       <UnsavedNavigationGuard when={dirty} />
-      <button
+      {data?.calculation && !guidance?.run && guidance && (
+        <button type="button" className="btn ghost small" onClick={() => guidance.start(
+          data.care_visit_id
+            ? { ...goals.find((goal) => goal.id === "visit"), title: "Звірити оцінений тест у прийомі", testOnly: true }
+            : goals.find((goal) => goal.id === (data.screening_source?.event_id ? "screen" : "test")),
+          { visit: data.care_visit_id, event: data.screening_source?.event_id, person: data.respondent_id, attempt: id, result: id },
+          data.reviewed_at ? { [data.screening_source?.event_id ? "screen.result" : "attempt.review"]: true } : {},
+        )}>{data.reviewed_at ? "Продовжити настанову з повернення" : "Продовжити настанову з оцінки"}</button>
+      )}
+      <GuideSlot goals="paper" number={4} enabled={data?.source_mode === "paper" && !!data.calculation}
+        record="result" recordId={id} person={data?.respondent_id} target="attempt.back"
+        action="Звірте людину й показники з бланком. Кнопка повернення відкриє попередній екран." />
+      <GuideSlot goals="visit screen" number={8} enabled={!!(data?.care_visit_id || data?.screening_source?.event_id) && !!data?.reviewed_at && !dirty}
+        visit={data?.care_visit_id} event={data?.screening_source?.event_id} record="attempt" recordId={id} target="attempt.back"
+        action="Натисніть кнопку повернення над результатом." expected={data?.care_visit_id ? "Відкриється вихідний прийом." : "Відкриється вихідний захід."} />
+      <button data-guide="attempt.back"
         className="btn ghost qt-no-print"
         style={{ alignSelf: "flex-start" }}
         onClick={() => back()}
@@ -1466,6 +1522,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                   : "Призначене тестування"}
               </h1>
               <p>{data.title}</p>
+              <GuideTrigger topic={data.calculation ? "results" : "handoff"} capabilities={{ assessmentWrite: Boolean(data.calculation) }} />
             </div>
             {data.calculation && (
               <div className="qr-actions">
@@ -1629,6 +1686,10 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     action();
                   }}
                 >
+                  <GuideSlot goals="visit screen test" number={4} enabled={!data.reviewed_at || dirty}
+                    visit={data.care_visit_id} event={data.screening_source?.event_id} record="attempt" recordId={id} bindRecord
+                    target={dirty && conclusion.trim() ? "review.save" : "review.text"}
+                    action={dirty && conclusion.trim() ? "Натисніть «Зберегти оцінку»." : "Внесіть власний висновок у поле «Висновок психолога»."} />
                   <h2>Оцінка психолога</h2>
                   <p className="hint">
                     Окремий висновок з урахуванням шкал, умов обстеження та
@@ -1651,7 +1712,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                   </label>
                   <label className="field">
                     <span className="field-label">Висновок психолога</span>
-                    <textarea
+                    <textarea data-guide="review.text"
                       className="textarea"
                       rows={5}
                       maxLength={5000}
@@ -1674,11 +1735,15 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     </p>
                     <button
                       className="btn primary"
+                      data-guide="review.save"
                       disabled={busy || !conclusion.trim() || !dirty}
                     >
                       {busy ? "Збереження…" : "Зберегти оцінку"}
                     </button>
                   </div>
+                  <GuideSlot goals="test" number={4} enabled={!!data.reviewed_at && !dirty}
+                    record="attempt" recordId={id} target="attempt.back" targetScope="questionnaire-result"
+                    action="Оцінку збережено. Поверніться до списку або картки, з якої відкрили тест." />
                   {saved && (
                     <p className="qt-success" role="status">
                       Спостереження та висновок збережено.
@@ -1756,6 +1821,9 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
           {["assigned", "in_progress"].includes(data.status) && (
             <>
               <section className="qt-launch-panel">
+                <GuideSlot goals="visit screen test" number={3} enabled={!launchConfirm}
+                  visit={data.care_visit_id} record="attempt" recordId={id} bindRecord target="attempt.handoff"
+                  action="Звірте людину й редакцію. Натисніть «Передати екран респонденту»." />
                 <div className="qt-launch-mark" aria-hidden="true">
                   <Icon name="play" size={32} />
                 </div>
@@ -1776,6 +1844,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                   <button
                     className="btn primary"
                     disabled={busy}
+                    data-guide="attempt.handoff"
                     onClick={() => setLaunchConfirm(true)}
                   >
                     <Icon name="play" size={17} />

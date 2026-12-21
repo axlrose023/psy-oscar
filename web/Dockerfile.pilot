@@ -1,0 +1,16 @@
+FROM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS builder
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY index.html vite.config.js ./
+COPY public/ ./public/
+COPY src/ ./src/
+RUN npm run build
+
+FROM nginx:1.29.8-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+COPY --from=builder /build/dist /usr/share/nginx/html
+COPY nginx.pilot.conf.template /etc/nginx/pilot.conf.template
+COPY --chmod=755 pilot-entrypoint.sh /usr/local/bin/pilot-entrypoint
+USER nginx
+ENTRYPOINT ["/usr/local/bin/pilot-entrypoint"]
+STOPSIGNAL SIGQUIT

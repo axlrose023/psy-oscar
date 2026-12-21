@@ -1,3 +1,5 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { countedNoun, scaleResultLabel } from "../lib/test-labels.js";
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -83,6 +85,7 @@ export default function TestingPage({
   const navigate = useNavigate();
   const location = useLocation();
   const [savedRecord, setSavedRecord] = useState(null);
+  const guidance = useGuidance();
   const listRequest = useRef(0);
   const [loadError, setLoadError] = useState("");
   const requestedTab = initialTab || view.tab;
@@ -302,6 +305,8 @@ export default function TestingPage({
           )}
         </div>
         <div className="page-actions">
+          <GuideSlot goals="paper" enabled={tab === "results"} target="paper.new"
+            action="Натисніть «Внести результат вручну» або відкрийте наявний результат у списку." />
           {tab === "results" && (
             <button
               className="btn primary"
@@ -321,7 +326,7 @@ export default function TestingPage({
           {tab === "results" && (
             <button
               className="btn ghost"
-              onClick={() => onNewResult(respondentFilter || undefined)}
+              data-guide="paper.new" onClick={() => onNewResult(respondentFilter || undefined)}
             >
               Внести результат вручну
             </button>
@@ -455,10 +460,15 @@ export default function TestingPage({
         </div>
       )}
 
+      {tab === "results" && savedRecord?.id === guidance?.run?.records.result && !!savedRecord &&
+        savedRecord.search === location.search && guidance?.run?.confirmed["paper.save"] && (
+          <GuideSlot goals="paper" number={3} priority={25} record="result" recordId={savedRecord.id}
+            target="paper.open" action="Результат збережено. Натисніть «Відкрити запис», щоб його перевірити." />
+      )}
       {savedRecord && savedRecord.search === location.search && (
         <div className="planning-notice" role="status">
           Запис збережено.
-          <button type="button" className="text-btn" onClick={() => {
+          <button data-guide="paper.open" type="button" className="text-btn" onClick={() => {
             if (savedRecord.attempt) {
               navigate("/questionnaires/" + savedRecord.id, { state: { returnTo: location.pathname + location.search } });
             } else {

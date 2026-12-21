@@ -1,3 +1,4 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import { useEffect, useState } from "react";
 import { users } from "../api/index.js";
 import { fmtKyivDateTime, personLabel } from "../lib/people.js";
@@ -46,7 +47,10 @@ export default function StaffAccessDrawer({
     }
   }
   return (
-    <AdaptiveDrawer title="Доступ до Oscar" busy={restoring} onClose={onClose}>
+    <AdaptiveDrawer title="Доступ до Oscar" guideTopic="staff" busy={restoring} onClose={onClose}>
+      <GuideSlot goals="staff" number={2}
+        action="Звірте стан доступу обраного працівника. Скористайтеся доступними діями форми." />
+
       <div className="drawer-body">
         <h3>{personLabel(user)}</h3>
         {!user.is_active && <OpenWork work={work} error={workError} onNavigate={onClose} />}

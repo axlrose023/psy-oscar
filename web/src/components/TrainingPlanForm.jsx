@@ -1,3 +1,4 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import { useState } from "react";
 import { training } from "../api/index.js";
 import AdaptiveDrawer from "./AdaptiveDrawer.jsx";
@@ -48,6 +49,7 @@ export default function TrainingPlanForm({ unitListId, year, initial, onClose, o
   }
   return (
     <AdaptiveDrawer
+      guideTopic="training" guideCapabilities={{ trainingPlan: true }}
       title={initial ? "Змінити річний план" : "Додати тему до річного плану"}
       onClose={close}
       busy={busy}
@@ -59,6 +61,7 @@ export default function TrainingPlanForm({ unitListId, year, initial, onClose, o
             {error}
           </p>
         )}
+        <GuideSlot goals="training" number={2} action="Вкажіть рік, підрозділ, тему й навчальні години. Збережіть тему плану." />
         <p className="hint">
           Внесіть підрозділ, тему та обсяг із програми підготовки.
         </p>

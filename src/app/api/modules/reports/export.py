@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import BoundedSemaphore
 from xml.sax.saxutils import escape
 
 from fastapi import HTTPException
@@ -149,7 +150,19 @@ def source(data):
     ).encode()
 
 
+_conversion_slots = BoundedSemaphore(2)
+
+
 def render(data, formats=("docx", "pdf", "doc")):
+    if not _conversion_slots.acquire(blocking=False):
+        raise HTTPException(503, "Конвертація зайнята. Спробуйте ще раз за хвилину.")
+    try:
+        return _render(data, formats)
+    finally:
+        _conversion_slots.release()
+
+
+def _render(data, formats):
     binary = get_config().report_converter or shutil.which("soffice")
     if not binary:
         binary = next(

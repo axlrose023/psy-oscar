@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { dossierTopics } from "../help/guide-topics.js";
+import { GuideTrigger } from "../help/Guide.jsx";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import SelectionJournalButton from "./SelectionJournalButton.jsx";
 import PersonProcess from "./PersonProcess.jsx";
@@ -113,6 +117,7 @@ function LegacyDossier({
     };
   }, [load]);
   const p = person || data?.respondent;
+  const guidance = useGuidance();
   function assign() {
     if (!data?.can_assign_questionnaires) {
       setTab("access");
@@ -151,6 +156,8 @@ function LegacyDossier({
         <div className="drawer-head">
           {onReturnToWork ? <button className="text-btn" onClick={onReturnToWork}><Icon name="arrow" size={15}/> До роботи з людиною</button>
             : <span className="drawer-title">Досьє респондента</span>}
+          <GuideTrigger topic={dossierTopics[tab] || "people"} capabilities={{ testAssign: data?.can_assign_questionnaires,
+            testingReport: data?.can_view_testing_report, summaryReport: data?.can_view_summary }} />
           {workspaceEnabled && !fullPage && (
             <button
               className="text-btn"
@@ -163,6 +170,7 @@ function LegacyDossier({
             </button>
           )}
           <button
+            data-guide="person.back"
             className="drawer-close"
             aria-label={fullPage ? "Повернутися до списку" : "Закрити досьє"}
             onClick={onClose}
@@ -170,6 +178,12 @@ function LegacyDossier({
             {fullPage ? <Icon name="arrow" size={18} /> : "×"}
           </button>
         </div>
+          <GuideSlot goals="person-new people" number={5} priority={25} enabled={!!data &&
+            !!guidance?.run?.confirmed["person.create"] && guidance.run.records.person === respondentId}
+            person={respondentId} action="Картку створено. Звірте прізвище й ім’я у відкритій картці." />
+          <GuideSlot goals="people" number={4} person={respondentId} enabled={!!data}
+            record="person" recordId={respondentId} bindRecord target="person.back"
+            action="Звірте картку та натисніть кнопку повернення вгорі." expected="Залишиться попередній список." />
         {error && (
           <div className="ef-error" role="alert">
             {error}
@@ -182,6 +196,9 @@ function LegacyDossier({
               <PersonPortrait person={p} />
               <h2>{fullName(p) || p?.username}</h2>
               <p>{p?.military_rank || "Звання не вказано"}</p>
+              {workspaceEnabled && <GuideSlot goals="person-report" number={4} person={respondentId} bindRecord record="person" recordId={respondentId}
+                action={data.can_view_summary || data.can_view_testing_report ? "Виберіть доступний звіт у картці."
+                  : "У цій картці звіт недоступний. Перевірте закріплення й доступ."} />}
               {workspaceEnabled && [ ["can_view_summary", "/report/summary", "Зведений звіт респондента"], ["can_view_testing_report","/report","Звіт за тестуванням"] ].filter(([key])=>data[key]).map(([key,path,label]) => (
                 <button
                   key={key}
@@ -247,10 +264,15 @@ function LegacyDossier({
               </dl>
             </aside>
             <div className="dossier-workspace">
+              <GuideSlot goals="visit plan" number={3} person={respondentId} enabled={tab !== "care"}
+                target="dossier.care" action="Відкрийте «Супровід» у досьє." />
+              <GuideSlot goals="adapt" number={2} person={respondentId} enabled={tab !== "adaptation"}
+                target="dossier.adaptation" action="Відкрийте «Адаптація» у досьє." />
               <div className="tabbar">
                 {tabs.map(([id, title]) => (
                   <button
                     className={`tab ${tab === id ? "active" : ""}`}
+                    data-guide={"dossier." + id}
                     key={id}
                     onClick={() => setTab(id)}
                   >
@@ -278,8 +300,11 @@ function LegacyDossier({
                             ? "Для перегляду потрібен підтверджений клінічний доступ керівника."
                             : "Для перегляду потрібне чинне закріплення за напрямом ПсС. Якщо чинних закріплень ще немає, зверніться до керівника Центру."}
                         </p>
+                        <GuideSlot goals="visit adapt plan" person={respondentId} priority={18} target="person.access"
+                          action="Натисніть «Переглянути закріплення» і звірте напрям ПсС та строк." />
                         <button
                           type="button"
+                          data-guide="person.access"
                           className="btn small"
                           onClick={() => setTab("access")}
                         >

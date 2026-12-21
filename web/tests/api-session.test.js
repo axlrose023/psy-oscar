@@ -31,6 +31,47 @@ beforeEach(() => {
 afterEach(() => {
   window.removeEventListener("psy:unauthorized", unauthorized);
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+it.each([
+  [true, "", "/api"],
+  [true, "https://other.invalid", "/api"],
+  [false, "/api/", "/api"],
+  [false, "http://localhost:9090/", "http://localhost:9090"],
+  [false, "", "http://localhost:8000"],
+])("resolves the API base (production=%s, override=%s)", async (prod, override, base) => {
+  vi.stubEnv("PROD", prod);
+  vi.stubEnv("VITE_API_URL", override);
+  vi.resetModules();
+  const { groupWellbeing, supervised, users: client } = await import("../src/api/index.js");
+  fetch.mockResolvedValueOnce(reply(401)).mockResolvedValueOnce(reply(200, renewed));
+  fetch.mockResolvedValue(reply(200, profile));
+  await client.list({ role: ["psychologist", "respondent"] });
+  await groupWellbeing.form("synthetic");
+  await supervised.current();
+  const expected = new URL(base, window.location.origin).href.replace(/\/$/, "");
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    expected + "/users?role=psychologist&role=respondent",
+    expected + "/auth/refresh",
+    expected + "/users?role=psychologist&role=respondent",
+    expected + "/group-wellbeing/form",
+    expected + "/testing/handoff/current",
+  ]);
+  expect(fetch.mock.calls[3][1].credentials).toBe("omit");
+  expect(fetch.mock.calls[4][1].credentials).toBe("include");
+});
+
+it("reports an oversized upload even when the proxy returns HTML", async () => {
+  fetch.mockResolvedValueOnce({
+    status: 413,
+    ok: false,
+    json: async () => { throw new SyntaxError("HTML"); },
+  });
+  await expect(users.me()).rejects.toMatchObject({
+    message: "Запит завеликий. Перевірте розмір вкладень.",
+    status: 413,
+  });
 });
 
 it.each(["offline", 503])("retains the session after %s and retries successfully", async (failure) => {

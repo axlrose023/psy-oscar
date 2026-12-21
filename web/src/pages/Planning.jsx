@@ -1,3 +1,5 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
 import RespondentPicker from "../components/RespondentPicker.jsx";
 import { additionalLabel } from "../lib/additional-work.js";
 import PlanningFilters, { PlanningEmpty, PlanningStatuses } from "../components/PlanningFilters.jsx";
@@ -71,6 +73,7 @@ export default function PlanningPage({ onNewEvent, ...props }) {
   );
   const [revision, setRevision] = useState(0);
   const [notice, setNotice] = useState(null);
+  const guidance = useGuidance();
   useEffect(() => {
     window.__planningReload = (event) => {
       setRevision((value) => value + 1);
@@ -324,13 +327,21 @@ export default function PlanningPage({ onNewEvent, ...props }) {
         </div>
       )}
       {notice && (
-        <div className="planning-notice" role="status">
-          <span>
+        <div className="planning-notice">
+          {(guidance?.run?.confirmed["event.plan"] || guidance?.run?.confirmed["event.complete"] || guidance?.run?.confirmed["event.change"] || guidance?.run?.confirmed["recovery.save"] || guidance?.run?.confirmed["other.save"]) && (
+            <GuideSlot goals="event event-update screen recovery other training" number={3} record="event" recordId={notice.id}
+              priority={25} enabled={["planned", "completed", "postponed", "cancelled"].includes(notice.status)} target="planning.saved"
+              action={guidance?.run?.confirmed["recovery.save"] || guidance?.run?.confirmed["other.save"] ? "Уточнення збережено. Звірте запис заходу."
+                : notice.status === "completed" ? "Виконання збережено. Звірте запис заходу."
+                : notice.status === "postponed" || notice.status === "cancelled" ? "Зміну збережено. Звірте дату й поточний статус."
+                : "Захід заплановано. Якщо його не видно у відборі, звірте дату й статус або відкрийте запис нижче."} />
+          )}
+          <span role="status">
             {notice.is_archived ? "Перенесено до архіву" : "Захід збережено"} ·{" "}
             {formatPlanningDate(notice.date)} ·{" "}
             {EVENT_STATUSES.find((s) => s.value === notice.status)?.label}
           </span>
-          <button className="text-btn" onClick={() => openEvent(notice.id)}>
+          <button data-guide="planning.saved" className="text-btn" onClick={() => openEvent(notice.id)}>
             Відкрити захід
           </button>
         </div>
@@ -556,7 +567,11 @@ function LegacyPlanningPage({
             />{" "}
             Архів
           </label>
-          <button
+<GuideSlot goals="event-update" action="Знайдіть захід за датою або назвою та відкрийте його." />
+          <GuideSlot goals="work" number={3} action="Перевірте період у полях «Від» і «До». Відкрийте рядок потрібного заходу." />
+          <GuideSlot goals="event screen recovery other" target="planning.new"
+      action="Натисніть «Новий захід»." expected="Відкриється форма заходу." />
+                    <button data-guide="planning.new"
             className="btn primary"
             onClick={() =>
               onNewEvent(validRange ? dateInPeriod(cursor, period) : cursor)

@@ -1,3 +1,5 @@
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
 import { useEffect, useState } from "react";
 import { training } from "../api/index.js";
 import { SessionExtras, Materials } from "./TrainingExtras.jsx";
@@ -96,13 +98,16 @@ export default function TrainingSessionForm({
     setRetry(n => n + 1);
     setBusy(true);
   }
+  const guidanceAction = useGuidanceAction();
   async function save(e) {
+    const confirm = guidanceAction("training.save");
     e.preventDefault();
     if (locked || previousPlan) return;
     setBusy(true);
     setError("");
     try {
       const d = await training.save(eventId, payload(data));
+      confirm({ event: eventId });
       setData(d);
       setInitial(JSON.stringify(payload(d)));
       setSaved(true);
@@ -115,9 +120,13 @@ export default function TrainingSessionForm({
     }
   }
   return (
-    <AdaptiveDrawer title="Облік заняття ППсП" onClose={close} busy={busy}>
+    <AdaptiveDrawer title="Облік заняття ППсП" guideTopic="training" guideCapabilities={{ trainingWrite: Boolean(data && !readOnly && data.event_status !== "completed") }} onClose={close} busy={busy}>
       <UnsavedNavigationGuard when={dirty && !leaving} />
       <form className="drawer-body training-session-form" onSubmit={save}>
+        <GuideSlot goals="training" number={3} record="event" recordId={eventId} bindRecord enabled={!!data}
+          action={data?.event_status === "completed" || readOnly ? "Перегляньте раніше внесений облік."
+            : data?.recorded && !dirty && !data.needs_update ? "Облік збережено. Якщо заняття проведено, виберіть «До завершення заняття»."
+              : "Заповніть «Метод проведення», «Місце проведення» й «План заняття», відмітьте участь. Натисніть «Зберегти облік»."} />
         {error && (
           <p role="alert" className="ef-error">
             {error}{" "}

@@ -1,3 +1,5 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
 import useTrainingUnits from "../hooks/useTrainingUnits.js";
 import { useCallback, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -43,6 +45,7 @@ function weekAt(day, offset = 0) {
   };
 }
 export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEventId }) {
+  const guidance = useGuidance();
   const navigate = useNavigate(),
     [params, setParams] = useSearchParams(),
     [view, setView] = useListView("ppsp", {
@@ -170,6 +173,11 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           <p>Заняття, участь і виконання річного плану</p>
         </div>
         <div className="catalog-actions">
+          <GuideSlot goals="training" target="training.add"
+            action={guidance?.run?.confirmed["event.complete"] ? "Заняття завершено. Звірте статус у журналі й підсумок у «Звіт»."
+              : guidance?.run?.confirmed["event.plan"] ? "Заняття заплановано. Коли його проведено, відкрийте «Внести облік» у журналі."
+              : view.tab === "plans" ? "Звірте рік. Заплануйте заняття з рядка теми або натисніть «Додати тему»."
+              : "Перевірте «Журнал занять» або натисніть «Запланувати заняття»."} />
           <button
             className="btn ghost"
             onClick={openSchedule}
@@ -178,6 +186,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           </button>
           <button
             className="btn primary"
+            data-guide="training.add"
             onClick={() => view.tab === "plans" ? setEditingPlan({}) : onNewEvent(undefined, view.from || (view.year === Number(today.slice(0, 4)) ? today : from), view.tab === "journal" ? view.unit : "")}
           >
             <Icon name="plus" size={17} />

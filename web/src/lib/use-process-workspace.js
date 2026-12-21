@@ -28,7 +28,7 @@ function processesEnabled(profile, ignorePreference) {
   catch { return false; }
 }
 
-export function useProcessCapability(currentUser, key, { ignorePreference = false, retainNavigation = false } = {}) {
+export function useProcessCapability(currentUser, key, { ignorePreference = false, retainNavigation = false, withVerification = false } = {}) {
   const { enabled } = useClinicalWorkflow();
   const [verified, setVerified] = useState(null);
   const id = currentUser?.id;
@@ -52,6 +52,11 @@ export function useProcessCapability(currentUser, key, { ignorePreference = fals
     window.addEventListener("oscar:process-preference", check);
     return () => { active = false; window.removeEventListener("focus", check); window.removeEventListener("oscar:process-preference", check); };
   }, [enabled, id, key, ignorePreference]);
+  if (withVerification) {
+    if (!enabled || !id) return { navigation: false, confirmed: false };
+    const confirmed = verified?.id === id ? verified.allowed : null;
+    return { navigation: confirmed ?? processesEnabled(currentUser, ignorePreference), confirmed };
+  }
   if (!enabled || !id) return false;
   if (verified?.id === id && (verified.key === key || retainNavigation)) return verified.allowed;
   if (retainNavigation) return processesEnabled(currentUser, ignorePreference);

@@ -12,6 +12,7 @@ setup_logging(config.env)
 
 redis_async_result: RedisAsyncResultBackend = RedisAsyncResultBackend(
     redis_url=config.redis_url,
+    result_ex_time=300,
 )
 
 broker = ListQueueBroker(url=config.redis_url)

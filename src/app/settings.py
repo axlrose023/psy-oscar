@@ -20,6 +20,7 @@ class RedisConfig(BaseModel):
     host: str
     port: int = 6379
     db: int = 0
+    password: str | None = None
 
 
 class JwtConfig(BaseModel):
@@ -73,9 +74,12 @@ class Config(BaseSettings):
         env_prefix="APP__",
         env_nested_delimiter="__",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
     env: Literal["local", "dev", "prod"] = "local"
+    pilot_deployment: bool = False
+    pilot_origin: str | None = None
 
     api: APIConfig
     jwt: JwtConfig
@@ -110,27 +114,70 @@ class Config(BaseSettings):
 
     paths: PathsConfig = PathsConfig()
 
+    @model_validator(mode="after")
+    def validate_pilot(self) -> "Config":
+        if not self.pilot_deployment:
+            return self
+        origin = URL(self.pilot_origin or "")
+        if (
+            self.env != "prod"
+            or not origin.host
+            or origin.user is not None
+            or origin.path != "/"
+            or origin.query_string
+            or origin.fragment
+            or (
+                origin.scheme != "https"
+                and not (
+                    origin.scheme == "http"
+                    and origin.host in {"localhost", "127.0.0.1"}
+                )
+            )
+        ):
+            raise ValueError(
+                "Pilot requires prod and a single HTTPS origin or loopback HTTP"
+            )
+        key = self.jwt.secret_key
+        if len(key.encode()) < 32 or self.jwt.algorithm != "HS256":
+            raise ValueError(
+                "Pilot requires a dedicated HS256 key of at least 32 bytes"
+            )
+        if (
+            not self.postgres.password
+            or not self.redis.password
+            or self.api.allowed_hosts
+        ):
+            raise ValueError(
+                "Pilot requires database/cache passwords and same-origin API access"
+            )
+        return self
+
     @property
     def database_url(self) -> str:
         host = "localhost" if self.env == "local" else self.postgres.host
-        return URL.build(
-            scheme="postgresql+asyncpg",
-            user=self.postgres.user,
-            password=self.postgres.password,
-            host=host,
-            port=self.postgres.port,
-            path=f"/{self.postgres.db}",
-        ).human_repr()
+        return str(
+            URL.build(
+                scheme="postgresql+asyncpg",
+                user=self.postgres.user,
+                password=self.postgres.password,
+                host=host,
+                port=self.postgres.port,
+                path=f"/{self.postgres.db}",
+            )
+        )
 
     @property
     def redis_url(self) -> str:
         host = "localhost" if self.env == "local" else self.redis.host
-        return URL.build(
-            scheme="redis",
-            host=host,
-            port=self.redis.port,
-            path=f"/{self.redis.db}",
-        ).human_repr()
+        return str(
+            URL.build(
+                scheme="redis",
+                password=self.redis.password,
+                host=host,
+                port=self.redis.port,
+                path=f"/{self.redis.db}",
+            )
+        )
 
 
 @lru_cache

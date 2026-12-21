@@ -1,3 +1,4 @@
+import { GuideTrigger } from "../help/Guide.jsx";
 import { useState } from "react";
 import { testing as testingApi } from "../api/index.js";
 import { METHODIC_CATEGORIES } from "../data.js";
@@ -51,6 +52,7 @@ export default function MethodicForm({ methodic, onClose, onSaved }) {
       <aside className="drawer" style={{ maxWidth: 520 }}>
         <div className="drawer-head">
           <span className="drawer-title">{isNew ? "Нова методика" : "Методика"}</span>
+          <GuideTrigger topic="catalog" capabilities={{ manualCatalog: true }} />
           <button className="drawer-close" onClick={onClose}>×</button>
         </div>
 

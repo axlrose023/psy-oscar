@@ -1,3 +1,4 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import { countedNoun, editionLabel } from "../lib/test-labels.js";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -565,6 +566,11 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       ref={printPage}
       data-printable="false"
     >
+      <GuideSlot goals="person-report" number={5} person={id} enabled={!!person}
+        action={printError ? "Перевірте повідомлення, перш ніж повторити підготовку до друку."
+          : choosing ? "Позначте потрібні результати й натисніть кнопку друку."
+          : "Звірте період та результати. Скористайтеся кнопкою друку або поверніться до картки."}
+        target="report.print" />
       <div className="respondent-report-toolbar qt-no-print">
         <Link
           className="btn ghost"
@@ -601,7 +607,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
               ? !ready || !selected.length || checkingPrint
               : !available.length || invalidPeriod
           }
-          ref={printAction}
+          data-guide="report.print" ref={printAction}
           onClick={choosing ? print : chooseForPrint}
         >
           <Icon name="print" size={16} />

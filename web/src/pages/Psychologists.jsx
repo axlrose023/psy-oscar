@@ -1,3 +1,4 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import { passwordHint, validNewPassword } from "../lib/passwords.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import { useState, useEffect } from "react";
@@ -485,6 +486,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
   return (
     <div className="list-page">
       <div className="list-toolbar">
+        <GuideSlot goals="staff" action="Знайдіть працівника й відкрийте «Доступ» у його рядку." />
         <div className="list-title-row">
           <h1 className="list-h1">Психологи</h1>
           <span className="list-counter">

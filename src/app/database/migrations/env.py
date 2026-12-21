@@ -72,7 +72,7 @@ async def run_async_migrations() -> None:
 
     connectable = create_async_engine(
         app_config.database_url,
-        echo=True,
+        hide_parameters=True,
         future=True,
         poolclass=pool.NullPool,
     )

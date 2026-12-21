@@ -1,3 +1,5 @@
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
 import { editionLabel } from "../lib/test-labels.js";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -57,7 +59,9 @@ export default function AssessmentAssign({
       }),
     );
   }
+  const guidanceAction = useGuidanceAction();
   async function assign(e) {
+    const confirm = guidanceAction("assessment.assign");
     e.preventDefault();
     if (busy) return;
     setBusy(true);
@@ -74,6 +78,7 @@ export default function AssessmentAssign({
           norm_group: i.norm_group || null,
         })),
       });
+      if (result.id) confirm({ assessment: result.id, person, event: eventId });
       items.forEach((i) => markRecent(i.version.methodic_id));
       if (saveTemplate) onTemplateSaved?.();
       setDestination(result.id);
@@ -85,11 +90,13 @@ export default function AssessmentAssign({
   }
   return (
     <AdaptiveDrawer
-      title="Призначити набір методик"
+      title="Призначити набір методик" guideTopic="assign" guideCapabilities={{ bundleAssign: true }}
       onClose={onClose}
       busy={busy}
     >
       <form className="drawer-body assessment-assign" onSubmit={assign}>
+        <GuideSlot goals="test" number={3} person={respondentId}
+          action={!person ? "Виберіть респондента." : "Звірте назву, порядок і норми методик. Натисніть «Призначити обстеження»."} />
         <UnsavedNavigationGuard when={!destination && busy} />
         <p className="hint">
           Респондент проходитиме методики послідовно. Перед кожною відкриється

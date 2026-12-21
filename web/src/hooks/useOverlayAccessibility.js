@@ -1,8 +1,10 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 // Existing module forms share modal focus handling, including stacked dossier/forms.
-export default function useOverlayAccessibility() {
+export default function useOverlayAccessibility({ trackLayer = false } = {}) {
+  const [activeLayer, setActiveLayer] = useState(null);
   useEffect(() => {
+    let lastLayer = null;
     let top = null;
     const previous = new WeakMap();
     let nextId = 0;
@@ -11,7 +13,7 @@ export default function useOverlayAccessibility() {
     const focusable = (dialog) =>
       [
         ...dialog.querySelectorAll(
-          'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]',
+          'button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex="0"]',
         ),
       ].filter((el) => el.getClientRects().length && !el.closest("[hidden]"));
     const update = () => {
@@ -19,8 +21,16 @@ export default function useOverlayAccessibility() {
         (el) => el.getClientRects().length,
       );
       const current = dialogs.at(-1) || null;
+      const drawerOpen = [...document.querySelectorAll(".oscar-ready-drawer")].findLast(
+        (drawer) => drawer.getClientRects().length,
+      );
+      const active = current?.matches(".confirm-dialog, .confirm-card, .test-modal")
+        ? current : drawerOpen || current;
+      if (trackLayer && active !== lastLayer) {
+        lastLayer = active;
+        setActiveLayer(active);
+      }
       if (current === top) return;
-      const drawerOpen = document.querySelector(".oscar-ready-drawer");
       dialogs.forEach((dialog, index) => {
         // Confirmations are portalled to body, above the Mantine drawer (z-index 500).
         const base = drawerOpen && dialog.matches(".confirm-dialog") ? 510 : 100;
@@ -116,5 +126,6 @@ export default function useOverlayAccessibility() {
       observer.disconnect();
       document.removeEventListener("keydown", keydown, true);
     };
-  }, []);
+  }, [trackLayer]);
+  return activeLayer;
 }

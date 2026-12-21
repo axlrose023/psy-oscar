@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import { encodeScan } from "../lib/scans.js";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +11,8 @@ import { downloadBase64 } from "../lib/downloads.js";
 import { certificateTime, fmtDate, todayLocal } from "../lib/people.js";
 
 export default function CareCertificates({ visit, onIssued, disabled, registryReturn }) {
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
   const [registrar, setRegistrar] = useState(""),
     [sent, setSent] = useState(null);
   const dispatch =
@@ -26,6 +32,7 @@ export default function CareCertificates({ visit, onIssued, disabled, registryRe
   const [requestId, newRequest] = useState(() => crypto.randomUUID());
   async function register(e) {
     e.preventDefault();
+    const confirm = guidanceAction("registry.commit");
     setBusy(true);
     setErr("");
     try {
@@ -38,6 +45,7 @@ export default function CareCertificates({ visit, onIssued, disabled, registryRe
         registered_on: date,
         scan,
       });
+      if (r.number || r.id) confirm({ visit: visit.event_id });
       onIssued(r);
       if (dispatch)
         setSent({
@@ -79,7 +87,15 @@ export default function CareCertificates({ visit, onIssued, disabled, registryRe
     return null;
   return (
     <section className="care-card">
-      <h2>Реєстрація довідок</h2>
+      <div className="care-actions">
+        <h2>Реєстрація довідок</h2>
+        <GuideTrigger topic="registry" capabilities={{ registryGuidance: canRegister && !registryStale, careSend: !dispatch && visit.registrars?.length > 0, careRegister: canRegister && !registryStale }} />
+      </div>
+      <GuideSlot goals="registry" record="visit" recordId={visit.event_id} bindRecord
+        enabled={canRegister && !registryStale || !!guidance?.run?.confirmed["registry.commit"]}
+        action={guidance?.run?.confirmed["registry.commit"] ? "Примірник зареєстровано. Звірте його номер нижче."
+          : opened ? "Долучіть підписаний скан, внесіть реквізити й підтвердьте реєстрацію."
+          : "Натисніть «Зареєструвати підписану довідку»."} />
       {visit.registration_unavailable ? (
         <p role="status">Статус реєстрації не вдалося оновити. Оновіть сторінку.</p>
       ) : !dispatch && visit.occurred && !visit.archived && !visit.certificate_excluded && (

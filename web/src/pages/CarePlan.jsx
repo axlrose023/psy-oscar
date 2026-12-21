@@ -1,3 +1,6 @@
+import { GuideTrigger } from "../help/Guide.jsx";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { useGuidanceAction } from "../help/guidance-context.js";
 import { DraftStatus } from "../components/ProfessionalDraft.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import { useEffect, useRef, useState } from "react";
@@ -25,6 +28,7 @@ export default function CarePlanPage() {
   const returningContact = useRef(null);
   const focusVisit = location.state?.focusVisit;
   const loadedPlanId = row?.id;
+  const guidanceAction = useGuidanceAction();
   useEffect(() => {
     let active = true;
     care
@@ -90,6 +94,7 @@ export default function CarePlanPage() {
   }
   async function save(e) {
     e.preventDefault();
+    const confirm = guidanceAction("plan.save");
     setBusy(true);
     setError("");
     try {
@@ -107,6 +112,7 @@ export default function CarePlanPage() {
         notes,
       });
       await reload();
+      confirm({ plan: id, person: row.respondent_id });
       setEditing(false);
       setNotice("План збережено");
     } catch (e) {
@@ -145,6 +151,7 @@ export default function CarePlanPage() {
       </button>
       <header>
         <h1>План психологічної допомоги</h1>
+        <GuideTrigger topic="plan" capabilities={{ nextVisit: row?.can_write && active }} />
         {row && (
           <p>
             {row.person} ·{" "}
@@ -167,6 +174,10 @@ export default function CarePlanPage() {
         <>
           {!editing && (
             <div className="care-card care-stack care-plan-summary">
+              <GuideSlot goals="plan" number={3} record="plan" recordId={id} person={row.respondent_id} bindRecord
+                enabled={!scheduling} target={row.can_write ? "plan.appointment" : undefined}
+                action={row.can_write ? (active ? "Звірте чинний план. Для нової зустрічі натисніть «Запланувати прийом»." : "Якщо потрібна контрольна зустріч, натисніть «Контрольний прийом».")
+                  : "Звірте стан плану й графік допомоги."} />
               <div>
                 <h2>Запит</h2>
                 <p>{row.notes.request}</p>
@@ -205,6 +216,7 @@ export default function CarePlanPage() {
                   {!scheduling && (
                     <button
                       className="btn primary small"
+                      data-guide="plan.appointment"
                       onClick={() => setScheduling(true)}
                     >
                       {active ? "Запланувати прийом" : "Контрольний прийом"}
@@ -216,6 +228,9 @@ export default function CarePlanPage() {
           )}
           {editing && (
             <form className="care-card care-stack" onSubmit={save}>
+              <GuideSlot goals="plan" number={3} record="plan" recordId={id} person={row.respondent_id}
+                target={busy ? undefined : "plan.save"}
+                action="Перевірте «Запит», рішення щодо участі та цілі. Натисніть «Зберегти план»." />
               <DraftStatus
                 draft={personalDraft}
                 restore={(fields) => setDraft({ ...row.notes, ...fields })}
@@ -237,7 +252,7 @@ export default function CarePlanPage() {
                 >
                   Скасувати
                 </button>
-                <button className="btn primary" disabled={busy}>
+                <button className="btn primary" data-guide="plan.save" disabled={busy}>
                   Зберегти план
                 </button>
               </div>

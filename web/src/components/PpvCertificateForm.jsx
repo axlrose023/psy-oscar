@@ -1,3 +1,4 @@
+import { GuideTrigger } from "../help/Guide.jsx";
 import { scaleResultLabel } from "../lib/test-labels.js";
 import useRecordPage from "../hooks/useRecordPage.js";
 import RecordPager from "./RecordPager.jsx";
@@ -229,6 +230,7 @@ function PpvCertificateFormFields({
             )}
           </div>
           <div className="ef-head-right">
+            <GuideTrigger topic="selection-materials" capabilities={{ materialWrite: canEdit }} />
             <button className="drawer-close" onClick={onClose}>
               ×
             </button>

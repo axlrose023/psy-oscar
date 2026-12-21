@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "../components/DateField.jsx";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -199,6 +203,7 @@ function repeatStatus({ phase, has_basis_document, redecision }) {
 }
 
 function CaseRegistrations() {
+  const guidanceAction = useGuidanceAction();
   const [items, load] = useState([]),
     [chosen, choose] = useState(null),
     [key, newKey] = useState(""),
@@ -223,6 +228,10 @@ function CaseRegistrations() {
   return (
     <section className="care-card care-stack">
       <h2>Довідки до реєстрації</h2>
+      <GuideTrigger topic="registry" capabilities={{ selectionRegister: !!chosen?.can_write, registryGuidance: !!chosen?.can_write }} />
+      <GuideSlot goals="registry" record="certificate" recordId={chosen?.id}
+        action={registeredNumber ? "Довідку зареєстровано. Звірте номер."
+          : "Звірте скан. Вкажіть номер і дату та натисніть «Зареєструвати довідку»."} />
       {registeredNumber && (
         <p role="status">Довідку зареєстровано за № {registeredNumber}.</p>
       )}
@@ -252,10 +261,12 @@ function CaseRegistrations() {
             working(true);
             error("");
             try {
+              const confirm = guidanceAction("registry.commit");
               await selection.register(chosen.id, {
                 ...fields,
                 request_id: key,
               });
+              confirm({ certificate: chosen.id });
               load((old) => old.filter((r) => r.id !== chosen.id));
               choose(null);
               setRegisteredNumber(fields.number.trim());
@@ -370,6 +381,7 @@ function RelatedCases({ person, current, transfer = false }) {
 }
 
 export function CaseJournal() {
+  const guidanceAction = useGuidanceAction();
   const [params, setParams] = useSearchParams(),
     navigate = useNavigate(),
     location = useLocation();
@@ -473,6 +485,7 @@ export function CaseJournal() {
     e.preventDefault();
     if (submitting.current) return;
     submitting.current = true;
+    const confirm = guidanceAction("case.create");
     const form = e.currentTarget;
     const body = pendingCreate || {
       respondent_id: owner,
@@ -483,6 +496,7 @@ export function CaseJournal() {
     setRequestError("");
     try {
       const c = await selection.create(id, body);
+      confirm({ case: c.id });
       mark(false);
       show(false);
       navigate("/selection/" + c.id, {
@@ -531,8 +545,15 @@ export function CaseJournal() {
         </Link>
       )}
       <Header title="Справи ППВ">
+        <GuideSlot goals="case review" enabled={!create}
+          target={!review && list?.can_create ? "case.create" : undefined}
+          action={review ? (!list ? "Дочекайтеся завантаження журналу справ."
+            : list.items.length ? "Відкрийте потрібну справу у списку." : "За цим відбором справ немає. Перевірте фільтр «Повторне ППВ».")
+            : list?.can_create ? "Натисніть «Зареєструвати справу» або відкрийте наявну зі списку."
+            : "Перевірте справи у списку. Якщо реєстрація недоступна, звірте закріплення ППВ та права."} />
+        <GuideTrigger topic={review ? "selection-review" : "selection"} capabilities={{ selectionCreate: list?.can_create && latestList?.writes_enabled !== false }} />
         {list?.can_create && !create && (
-          <button className="btn primary" ref={registerButton} onClick={begin}>
+          <button data-guide="case.create" className="btn primary" ref={registerButton} onClick={begin}>
             Зареєструвати справу
           </button>
         )}
@@ -562,9 +583,13 @@ export function CaseJournal() {
             {owner && <RelatedCases key={owner} person={owner} />}
             <p className="hint">Перевірка чинних висновків діє і без вибору попередньої справи.</p>
           </fieldset>
+          <GuideSlot goals="case" number={2} priority={25} target={owner ? "case.save" : undefined}
+            action={pendingCreate ? "Натисніть «Повторити збереження», щоб підтвердити ту саму реєстрацію."
+              : owner ? "Звірте реквізити направлення та натисніть «Зберегти справу»." : "Знайдіть і виберіть респондента у формі."}
+            expected="Після підтвердження відкриється зареєстрована справа." />
           {requestError && <p role="alert">{requestError}</p>}
           <div className="care-actions">
-            <button className="btn primary" disabled={!owner || busy}>
+            <button data-guide="case.save" className="btn primary" disabled={!owner || busy}>
               {pendingCreate ? "Повторити збереження" : "Зберегти справу"}
             </button>
             <button type="button" className="btn ghost" disabled={busy}
@@ -789,6 +814,8 @@ function SourceField({ id, kind, choose }) {
 }
 
 export function CaseDetail({ actions: openMaterial }) {
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
   const { id } = useParams(),
     location = useLocation(),
     navigate = useNavigate();
@@ -937,6 +964,7 @@ export function CaseDetail({ actions: openMaterial }) {
   async function submit(e) {
     e.preventDefault();
     if (!editable || busy || conflict || (mode === "action" && !allowed.includes(act))) return;
+    const confirm = guidanceAction("case.change");
     const f = e.currentTarget,
       d = getValues(f),
       cmd = { revision: data.revision, request_id: key };
@@ -1014,6 +1042,7 @@ export function CaseDetail({ actions: openMaterial }) {
         if (reviewActions.includes(act)) setPendingAction(body);
         updated = await selection.action(id, body);
       }
+      if (updated?.revision !== data.revision) confirm({ case: id });
       load(updated);
       edit("");
       notify("Запис збережено");
@@ -1146,9 +1175,16 @@ export function CaseDetail({ actions: openMaterial }) {
     protocol: openMaterial?.onOpenProtocol,
     event: openMaterial?.onOpenEvent,
   };
+  const reviewFinished = annual?.phase === "cleared" || annual?.phase === "stopped";
+  const reviewWaiting = annual?.phase === "awaiting_basis" && !annual.has_basis_document;
+  const canAttachReviewProtocol = reviewWaiting && nextStep?.file === "protocol";
   return (
     <div className="page selection-page selection-detail">
+      <GuideSlot goals="review" number={5} record="case" recordId={id}
+        enabled={reviewFinished && !mode} priority={25} target="review.back"
+        action={`${annual?.phase === "cleared" ? "Підставу зафіксовано." : "Рішення збережено."} Натисніть «${backLabel()}».`} />
       <Link
+        data-guide="review.back"
         className="selection-back"
         to={origin || book}
         state={origin ? location.state?.returnState : {
@@ -1160,6 +1196,16 @@ export function CaseDetail({ actions: openMaterial }) {
         {backLabel()}
       </Link>
       <Header title={"Справа " + number(data)}>
+        <GuideSlot goals="case review" record="case" recordId={id} bindRecord number={3}
+          enabled={!mode && (!editable || !nextStep || (guidance?.run?.goal.id === "review" && reviewWaiting && !canAttachReviewProtocol))}
+          action={guidance?.run?.goal.id === "review" && reviewWaiting
+            ? "Очікуйте підписаний протокол від відповідального психолога. Після його долучення зможете зафіксувати підставу."
+            : "Звірте поточний етап і повідомлення про доступ у справі."} />
+        <GuideTrigger topic={data.review_only ? "selection-review" : "selection"} capabilities={{
+          selectionWrite: editable && !data.review_only && !annual?.blocked,
+          selectionReviewWrite: editable && data.can_review && allowed.includes("repeat_basis"),
+          selectionSend: editable && !data.review_only && Boolean(data.registrars?.length),
+        }} />
         <Link
           className="btn ghost case-person-link"
           to={"/respondents/" + data.respondent_id + "?section=certificates"}
@@ -1235,9 +1281,18 @@ export function CaseDetail({ actions: openMaterial }) {
         )}
         {editable && !mode && (allowed.length > 0 || nextStep || !data.review_only) && (
           <div className="care-actions">
+            <GuideSlot goals={reviewActions.includes(nextStep?.action) || canAttachReviewProtocol ? "case review" : "case"} number={3} record="case" recordId={id} bindRecord
+              enabled={!!nextStep} target="case.next"
+              action={nextStep?.action === "annual_review" ? "Натисніть «Перевірити попередній висновок», щоб відкрити форму рішення."
+                : nextStep?.action === "repeat_basis" ? "Відкрийте «Зафіксувати підставу повтору» і звірте підписаний документ."
+                : canAttachReviewProtocol ? "Натисніть «Долучити підписаний протокол», якщо маєте підписаний документ."
+                : guidance?.run?.confirmed["case.change"] ? "Запис збережено. Звірте поточний етап у справі."
+                : guidance?.run?.confirmed["case.create"] ? "Справу зареєстровано. Звірте етап і за потреби відкрийте наступну дію."
+                : "Звірте поточний етап. Скористайтеся виділеною дією для продовження."} />
             {nextStep && (
               <button
                 id="case-primary-action"
+                data-guide="case.next"
                 className="btn primary"
                 onClick={() => edit(nextStep.action ? "action" : nextStep.file ? "file" : "referral", {
                   ...nextStep, trigger: "primary-action",
@@ -1698,9 +1753,12 @@ export function CaseDetail({ actions: openMaterial }) {
               </button>
             </section>
           )}
+          <GuideSlot goals="case review" number={4} record="case" recordId={id} priority={25} target={!conflict && !busy ? "case.commit" : undefined}
+            action={conflict ? "Запис змінився. Перегляньте повідомлення й завантажте актуальні дані."
+              : "Заповніть реквізити обраної дії та натисніть «Зберегти запис»."} />
           {err && <p role="alert">{err}</p>}
           <div className="care-actions">
-            <button className="btn primary" disabled={busy || !!conflict || (mode === "action" && !!act && !allowed.includes(act))}>
+            <button className="btn primary" data-guide="case.commit" disabled={busy || !!conflict || (mode === "action" && !!act && !allowed.includes(act))}>
               {pendingAction && !busy ? "Повторити збереження" : "Зберегти запис"}
             </button>
             <button

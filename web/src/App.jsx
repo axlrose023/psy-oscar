@@ -6,6 +6,8 @@ import {
   lazy,
   Suspense,
 } from "react";
+import { GuidanceFallback } from "./help/Guidance.jsx";
+import { useGuide } from "./help/guide-context.js";
 import useOverlayAccessibility from "./hooks/useOverlayAccessibility.js";
 import useWorkspaceScroll from "./hooks/useWorkspaceScroll.js";
 import {
@@ -42,6 +44,7 @@ import {
   takeHandoffCalendar,
 } from "./api/index.js";
 import { TopBar, Sidebar, StatusBar } from "./components/Shell.jsx";
+import { WorkspaceGuide } from "./help/Guide.jsx";
 import { ProductFeedback } from "./components/ProductFeedback.jsx";
 const EventForm = lazy(() => import("./components/EventForm.jsx"));
 const TaskForm = lazy(() => import("./components/TaskForm.jsx"));
@@ -76,6 +79,7 @@ const PpvProtocolForm = lazy(() => import("./components/PpvProtocolForm.jsx"));
 
 function ProtectedLayout({ currentUser, onLogout, children }) {
   const role = currentUser?.role || "psychologist";
+  const guide = useGuide();
   const [mobile, setMobile] = useState(() => !!window.matchMedia?.("(max-width: 800px)").matches);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(() => {
@@ -126,6 +130,7 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
         onDismiss={mobile && mobileOpen ? closeMenu : undefined}
       />
       <main ref={mainRef} id="main-content" className="content" tabIndex={-1} inert={mobile && mobileOpen}>
+        {(!mobile || !mobileOpen) && <GuidanceFallback mode={guide?.environment.mode} navigationOpen={expanded} />}
         <Suspense fallback={<div className="app-loading" role="status">Завантаження сторінки…</div>}>
           {children}
         </Suspense>
@@ -141,7 +146,7 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
 }
 
 export default function App() {
-  useOverlayAccessibility();
+  const overlay = useOverlayAccessibility({ trackLayer: true });
   const navigate = useNavigate();
   const location = useLocation();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
@@ -475,7 +480,7 @@ export default function App() {
       </main>
     );
 
-  return (
+  const workspace = (
     <>
       <Suspense
         fallback={
@@ -1057,4 +1062,10 @@ export default function App() {
       </Suspense>
     </>
   );
+  const publicPage = ["/login", "/group-wellbeing", "/test-session"].includes(
+    location.pathname.replace(/\/$/, ""),
+  );
+  return loggedIn && currentUser.id && ["admin", "psychologist"].includes(role) && !publicPage
+    ? <WorkspaceGuide key={currentUser.id} user={currentUser} overlay={overlay}>{workspace}</WorkspaceGuide>
+    : workspace;
 }

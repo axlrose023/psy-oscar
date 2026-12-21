@@ -4,11 +4,13 @@ from pathlib import Path
 from typing import Annotated
 
 import anyio
-import bcrypt
 import typer
 from alembic import command
 from alembic.config import Config
+from fastapi import HTTPException
+from sqlalchemy.exc import IntegrityError
 
+from app.api.modules.auth.services.passwords import hash_new_password
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
 from app.database.uow import UnitOfWork
@@ -97,21 +99,31 @@ def create_user(
 ) -> None:
     """Create a new user."""
 
+    try:
+        hashed_password = hash_new_password(password)
+    except HTTPException as error:
+        raise typer.BadParameter(error.detail, param_hint="--password") from None
+
     async def _create_user():
         container = get_async_container()
         async with container() as request_container:
             uow = await request_container.get(UnitOfWork)
-            hashed_password = bcrypt.hashpw(
-                password.encode("utf-8"), bcrypt.gensalt(rounds=12)
-            ).decode("utf-8")
             user = User(
                 username=username,
                 password=hashed_password,
                 role=role,
                 is_active=True,
             )
-            await uow.users.create(user)
-            await uow.commit()
+            try:
+                await uow.users.create(user)
+                await uow.commit()
+            except IntegrityError:
+                await uow.rollback()
+                typer.echo(
+                    "Не вдалося створити користувача. Перевірте, чи логін вільний.",
+                    err=True,
+                )
+                raise typer.Exit(1) from None
             typer.echo(f"User '{username}' created successfully.")
 
     anyio.run(_create_user)

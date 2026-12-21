@@ -1,3 +1,6 @@
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import { useEffect, useState } from "react";
 import { care } from "../api/index.js";
@@ -14,9 +17,12 @@ export function AppointmentForm({
   const [key] = useState(() => crypto.randomUUID()),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
+  const guidanceAction = useGuidanceAction();
   async function submit(e) {
     e.preventDefault();
     if (busy || (control && !controlReason.trim())) return;
+    const confirm = guidanceAction("visit.create");
+    const confirmContact = guidanceAction("plan.contact");
     setError("");
     setBusy(true);
     try {
@@ -29,6 +35,8 @@ export function AppointmentForm({
         ...(planId ? { plan_id: planId } : {}),
         ...(control ? { control_reason: controlReason.trim() } : {}),
       });
+      confirm({ person: respondentId, visit: v.event_id });
+      confirmContact({ person: respondentId, plan: planId, visit: previous, nextVisit: v.event_id });
       onOpen(v.event_id);
     } catch (err) {
       setError(err.message);
@@ -38,6 +46,8 @@ export function AppointmentForm({
   }
   return (
     <form className="care-card" onSubmit={submit}>
+      <GuideSlot goals="visit plan" person={respondentId} number={4} priority={30} target="visit.when"
+        action="Звірте дату й час. Натисніть «Створити прийом»." expected="Після збереження відкриється цей прийом." />
       <h3>{title || (control ? "Контрольний прийом" : previous ? "Наступний контакт" : "Новий прийом")}</h3>
       {control && (
         <label className="field">
@@ -54,11 +64,11 @@ export function AppointmentForm({
       <div className="care-fields">
         <label>
           Дата
-          <DateField aria-label="Дата"
+          <div data-guide="visit.when" tabIndex={-1}><DateField aria-label="Дата"
             required
             value={date}
             onChange={(iso) => setDate(iso)}
-          />
+          /></div>
         </label>
         <label>
           Початок
@@ -129,9 +139,14 @@ export function CareHistory({ respondentId, onOpen }) {
     <section className="care-stack">
       <div className="dossier-section-heading">
         <h2>Супровід</h2>
+        <GuideSlot goals="visit plan" number={3} person={respondentId} enabled={!creating}
+          record="person" recordId={respondentId} bindRecord target={page.can_write ? "visit.new" : undefined}
+          action={page.can_write ? "Відкрийте наявний прийом або натисніть «Додати прийом»." : "Перевірте наявні прийоми й закріплення ПсС."} />
+        <GuideTrigger topic="visit" capabilities={{ startVisit: page.can_write }} />
         {page.can_write && !creating && (
           <button
             className="btn primary small"
+            data-guide="visit.new"
             onClick={() => setCreating(true)}
           >
             Додати прийом

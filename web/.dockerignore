@@ -1,0 +1,15 @@
+**
+!Dockerfile.pilot
+!nginx.pilot.conf.template
+!pilot-entrypoint.sh
+!package.json
+!package-lock.json
+!vite.config.js
+!index.html
+!public/favicon.svg
+!public/icons.svg
+!src/**/*.js
+!src/**/*.jsx
+!src/**/*.css
+!src/config/ui-improvements.json
+!src/config/clinical-workflow.json

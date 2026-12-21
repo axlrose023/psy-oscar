@@ -1,5 +1,6 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
-import { FeedbackDashboardInvite } from "../components/ProductFeedback.jsx";
+import { GuideDashboardInvite } from "../help/Guide.jsx";
 import DateField from "../components/DateField.jsx";
 import { useDebouncedSearch } from "../hooks/useListView.js";
 import { useCallback, useEffect, useState } from "react";
@@ -172,15 +173,21 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
         </div>
         <div className="quick-actions">
           <SelectionReviewLink user={currentUser} />
-          <Link className="btn primary" to="/respondents" state={{ returnTo }}>
+          <GuideSlot goals="people visit plan" step="home.people" target="home.people" />
+          <Link data-guide="home.people" className="btn primary" to="/respondents" state={{ returnTo }}>
             Знайти респондента
           </Link>
         </div>
       </header>
-      <FeedbackDashboardInvite />
+      <GuideDashboardInvite />
       <div className="day-layout">
         <div className="day-main">
           <section className="care-card day-agenda">
+            <GuideSlot goals="work" number={2} target="day.period" action={state.error
+              ? "Перевірте повідомлення та повторіть завантаження."
+              : state.data?.items.length ? "Звірте дату або виберіть «Тиждень». Відкрийте потрібний рядок."
+              : state.data ? "У цій черзі немає записів. Виберіть іншу дату або «Тиждень»."
+              : "Оберіть дату і дочекайтеся завантаження черги."} />
             <div className="workspace-section-head">
               <h2>Моя робота</h2>
               <label className="field">
@@ -192,7 +199,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                 />
               </label>
             </div>
-            <div className="workspace-segments" aria-label="Робочі черги">
+            <div className="workspace-segments" aria-label="Робочі черги" data-guide="day.period" tabIndex={-1}>
               {Object.entries(queues)
                 .filter(
                   ([k]) =>

@@ -1,3 +1,4 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import { PlanningEmpty, PlanningStatuses } from "../components/PlanningFilters.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
@@ -178,10 +179,15 @@ export default function CalendarPlanning({
           </p>
         </div>
         <div className="toolbar-actions">
-          <button className="btn ghost" onClick={onUseLegacy}>
+          <button data-guide="day.calendar" className="btn ghost" onClick={onUseLegacy}>
             Перелік за період
           </button>
-          <button className="btn primary" onClick={() => onNewEvent(cursor)}>
+          <GuideSlot goals="event-update" action="Знайдіть захід за датою або назвою та відкрийте його." />
+          <GuideSlot goals="work" number={3} target="day.calendar"
+            action={filtered.length ? "Звірте показаний період або відкрийте рядок події." : "Змініть період або перевірте фільтри календаря."} />
+          <GuideSlot goals="event screen recovery other" target="planning.new"
+      action="Натисніть «Новий захід»." expected="Відкриється форма заходу." />
+          <button data-guide="planning.new" className="btn primary" onClick={() => onNewEvent(cursor)}>
             ＋ Новий захід
           </button>
         </div>

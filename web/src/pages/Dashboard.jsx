@@ -1,7 +1,8 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import ProcessDay from "./ProcessDay.jsx";
-import { FeedbackDashboardInvite } from "../components/ProductFeedback.jsx";
+import { GuideDashboardInvite } from "../help/Guide.jsx";
 import {
   AdaptationQueue,
   AdaptationRegister,
@@ -265,7 +266,9 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
           >
             Призначити тестування
           </button>
+          <GuideSlot goals="people visit plan" target="home.people" action="Натисніть «Особовий склад»." expected="Відкриється список людей." />
           <button
+            data-guide="home.people"
             className="btn primary"
             onClick={() => navigate("/respondents")}
           >
@@ -273,7 +276,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
           </button>
         </div>
       </div>
-      <FeedbackDashboardInvite />
+      <GuideDashboardInvite />
       <div className="dash">
         <div className="dash-main">
           {/* Metrics */}
@@ -324,6 +327,9 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
             </>
           )}
           {/* Заходи сьогодні */}
+          <GuideSlot goals="work" number={2} target="day.planning"
+            action={todayEvents?.length ? "У «Сьогодні» відкрийте потрібний рядок. Для іншої дати натисніть «Календар»."
+              : "На сьогодні немає видимих заходів. Натисніть «Календар» і виберіть іншу дату."} />
           <div className="section-head" style={{ marginTop: 20 }}>
             <h2>Сьогодні · {formatShortDate(calendar.todayIso)}</h2>
             <span className="counter">
@@ -333,7 +339,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
             <div className="actions">
               <button
                 type="button"
-                className="section-action-link"
+                data-guide="day.planning" className="section-action-link"
                 onClick={() => navigate("/planning")}
               >
                 Календар →

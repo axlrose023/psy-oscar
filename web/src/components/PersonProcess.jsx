@@ -1,3 +1,6 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { testing, users } from "../api/index.js";
@@ -98,6 +101,7 @@ export default function PersonProcess({
   const full = presentation === "page";
   const [localSection, setLocalSection] = useState("work"),
     section = sections[activeTab] ? activeTab : localSection;
+  const guidance = useGuidance();
   const [person, setPerson] = useState(null),
     [personError, setPersonError] = useState("");
   const [adding, setAdding] = useState(false),
@@ -313,6 +317,13 @@ export default function PersonProcess({
           full ? "page person-process" : "drawer dossier-drawer person-process"
         }
       >
+        <GuideSlot goals="person-new people" number={5} priority={25} enabled={!!person &&
+          !!guidance?.run?.confirmed["person.create"] && guidance.run.records.person === respondentId}
+          person={respondentId} action="Картку створено. Звірте прізвище й ім’я у відкритій картці." />
+        <GuideSlot goals="people" number={4} person={respondentId} enabled={!!person}
+          record="person" recordId={respondentId} bindRecord target="person.back"
+          action={full ? "Звірте картку й натисніть «До списку»." : "Звірте картку й натисніть «Закрити»."}
+          expected="Ви повернетеся до попереднього списку." />
         <header className="person-process-heading">
           <div className="person-heading-identity">
             {person && <PersonPortrait person={person} />}
@@ -328,15 +339,26 @@ export default function PersonProcess({
             </div>}
             </div>
           </div>
-          <button className="btn ghost small" onClick={onClose}>
-            {full ? "До списку" : "Закрити"}
-          </button>
+          <div className="care-actions">
+            {!full && <GuideTrigger topic={section === "work" ? "visit" : "people"} capabilities={{ startVisit: data?.can_start_visit }} />}
+            <button data-guide="person.back" className="btn ghost small" onClick={onClose}>
+              {full ? "До списку" : "Закрити"}
+            </button>
+          </div>
         </header>
+        {!!person && data && !data.can_view_summary && !data.can_view_testing_report && (
+          <GuideSlot goals="person-report" number={4} person={respondentId} bindRecord record="person" recordId={respondentId}
+            action="У цій картці звіт недоступний. Перевірте закріплення й доступ до даних людини." />
+        )}
         {(data?.can_view_summary || data?.can_view_testing_report) && (
           <nav className="care-actions" aria-label="Звіти про людину">
+            <GuideSlot goals="person-report" number={4} person={respondentId} bindRecord record="person" recordId={respondentId}
+              target={data.can_view_testing_report ? "report.testing" : "report.summary"}
+              action={data.can_view_testing_report && data.can_view_summary ? "Оберіть «Звіт за тестуванням» або «Зведений звіт респондента»."
+                : data.can_view_testing_report ? "Натисніть «Звіт за тестуванням»." : "Натисніть «Зведений звіт респондента»."} />
             {data.can_view_summary && (
               <button
-                className="text-btn"
+                data-guide="report.summary" className="text-btn"
                 onClick={() =>
                   go("/respondents/" + respondentId + "/report/summary")
                 }
@@ -346,7 +368,7 @@ export default function PersonProcess({
             )}
             {data.can_view_testing_report && (
               <button
-                className="text-btn"
+                data-guide="report.testing" className="text-btn"
                 onClick={() => go("/respondents/" + respondentId + "/report")}
               >
                 Звіт за тестуванням
@@ -512,11 +534,18 @@ export default function PersonProcess({
                 {person?.is_active && !person.is_archived && (
                   <div className="person-work-actions">
                     <div className="care-actions">
+                      {full && <GuideTrigger topic="visit" capabilities={{ startVisit: data.can_start_visit }} />}
+                      <GuideSlot goals="visit plan" number={3} person={respondentId} enabled={!adding}
+                        record="person" recordId={respondentId} bindRecord target={data.can_start_visit ? "visit.new" : !data.can_view_care ? "person.access" : undefined}
+                        action={data.can_start_visit ? "Відкрийте прийом на потрібний час або натисніть «Новий прийом»."
+                          : data.can_view_care ? "Відкрийте наявний прийом у картці." : "Виберіть «Переглянути закріплення» і звірте напрям ПсС та строк."} />
                       {data.can_start_visit && !adding && (
-                        <button className="btn primary" onClick={() => setAdding(true)}>Новий прийом</button>
+                        <button data-guide="visit.new" className="btn primary" onClick={() => setAdding(true)}>Новий прийом</button>
                       )}
+                      <GuideSlot goals="test" person={respondentId} enabled={data.can_assign_questionnaires}
+                        target="person.test" action="Натисніть «Призначити тестування» для цієї людини." />
                       {data.can_assign_questionnaires && (
-                        <button className={data.can_start_visit ? "btn" : "btn primary"} onClick={() => go(`/questionnaires?respondent=${respondentId}&new=1`)}>Призначити тестування</button>
+                        <button data-guide="person.test" className={data.can_start_visit ? "btn" : "btn primary"} onClick={() => go(`/questionnaires?respondent=${respondentId}&new=1`)}>Призначити тестування</button>
                       )}
                       {onPlanEvent && <button className="btn" onClick={() => onPlanEvent(person)}>Запланувати захід</button>}
                     </div>
@@ -526,7 +555,7 @@ export default function PersonProcess({
                           ? "Для нового прийому потрібне закріплення за напрямом ПсС."
                           : "Для тестування потрібне чинне закріплення, для прийому — закріплення за напрямом ПсС."}
                         {" "}Його оформлює уповноважений керівник. Якщо чинних закріплень ще немає, зверніться до керівника Центру.{" "}
-                        <button className="text-btn" onClick={() => select("access")}>Переглянути закріплення</button>
+                        <button data-guide="person.access" className="text-btn" onClick={() => select("access")}>Переглянути закріплення</button>
                       </p>
                     )}
                     {data.can_view_care && !data.can_start_visit && <p className="hint">Створення нових прийомів вимкнено в налаштуваннях системи.</p>}
@@ -568,8 +597,11 @@ export default function PersonProcess({
           </>
         )}
         {section !== "access" && data && (
+          <div>
+          <GuideSlot goals="adapt" person={respondentId} enabled={data.can_view_care} target="person.other"
+            action="Розкрийте «Документи та інші дії» й виберіть «Адаптація»." />
           <details className="person-other">
-            <summary>Документи та інші дії</summary>
+            <summary data-guide="person.other">Документи та інші дії</summary>
             <div>
               {Object.entries(tools)
                 .filter(
@@ -587,6 +619,7 @@ export default function PersonProcess({
                 ))}
             </div>
           </details>
+          </div>
         )}
       </section>
     </>

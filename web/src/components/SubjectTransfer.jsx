@@ -1,3 +1,6 @@
+import { useGuidance, useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import { useState, useEffect } from "react";
 import { useLocation, useParams, Link } from "react-router-dom";
@@ -56,6 +59,7 @@ export function ResponsibilityPage() {
       <Link className="text-btn" to={origin || "/psychologists"} state={location.state?.returnState}>
         {origin ? "Повернутися" : "До психологів"}
       </Link>
+      <GuideTrigger topic="transfer" capabilities={{ transferWrite: !!(record?.transfer_options?.length || record?.handover_options?.length) }} />
       <h1>
         {kind === "plans"
           ? "Відповідальний за план допомоги"
@@ -82,6 +86,8 @@ export function ResponsibilityPage() {
 }
 
 export default function SubjectTransfer({ kind, subject, onChange }) {
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
   const [recipient, setRecipient] = useState(""),
     [selected, select] = useState({}),
     [start, setStart] = useState(() => kyivDate(1)),
@@ -102,12 +108,14 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
   const handoverStatus = options.find((option) => option.id === recipient)?.handover_status;
   const prepareLabel = isPlan ? "Підготувати відомості" : "Підготувати матеріали";
   const transferLabel = isPlan ? "Оформити передачу" : "Підтвердити передачу";
-  async function run(action, message) {
+  async function run(action, message, transfer = false) {
+    const confirm = guidanceAction("transfer.confirm");
     working(true);
     fail(null);
     inform("");
     try {
       await action();
+      if (transfer) confirm({ transfer: subject.id });
       newRequest(crypto.randomUUID());
       select({});
       setRecipient("");
@@ -162,13 +170,18 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
           end_date: end,
           basis,
         }),
-      "Доручення збережено.",
+      "Доручення збережено.", true,
     );
   }
   return (
     <details className="care-card">
       <summary>{isPlan ? "Передача плану" : "Передача відповідальності"}</summary>
       <div className="care-stack">
+        <GuideSlot goals="transfer" record="transfer" recordId={subject.id} bindRecord
+          enabled={!preparing && (options.length > 0 || !!guidance?.run?.confirmed["transfer.confirm"])}
+          action={guidance?.run?.confirmed["transfer.confirm"]
+            ? "Доручення збережено. Звірте відповідального й дату."
+            : "Оберіть психолога. Заповніть «Початок», «Закінчення» і «Підстава передачі», потім підтвердьте."} />
         {mandate && (
           <div className="care-actions">
             <span>
@@ -211,6 +224,7 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
         )}
         {candidates.length > 0 && (!mandate || mandate.applied_at || mandate.review_reason || preparing) && (
           <form className="care-stack" onSubmit={submit}>
+            <GuideTrigger topic="transfer" capabilities={{ transferGuidance: options.length > 0 && !preparing, transferWrite: true }} />
             <fieldset disabled={busy} className="care-stack">
               <label className="field">
                 Психолог, якому передають роботу

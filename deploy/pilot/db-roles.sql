@@ -1,0 +1,14 @@
+\set ON_ERROR_STOP on
+\getenv migrator_password PILOT_DB_MIGRATOR_PASSWORD
+\getenv app_password PILOT_DB_APP_PASSWORD
+CREATE ROLE oscar_migrator LOGIN PASSWORD :'migrator_password';
+CREATE ROLE oscar_app LOGIN PASSWORD :'app_password';
+ALTER DATABASE oscar OWNER TO oscar_migrator;
+REVOKE ALL ON DATABASE oscar FROM PUBLIC;
+GRANT CONNECT ON DATABASE oscar TO oscar_app;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO oscar_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE oscar_migrator IN SCHEMA public
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO oscar_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE oscar_migrator IN SCHEMA public
+    GRANT USAGE, SELECT ON SEQUENCES TO oscar_app;

@@ -1,3 +1,4 @@
+import { GuideTrigger } from "../help/Guide.jsx";
 import { Temporal } from "temporal-polyfill";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { assignments as assignmentsApi } from "../api/index.js";
@@ -177,6 +178,7 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
         }}
       >
         <span>Закріплений психолог</span>
+        <GuideTrigger topic="people" capabilities={{ assignmentWrite: isHead }} />
         {isHead && !open && !ending && (
           <button className="text-btn" ref={launch} onClick={startEditing}>
             {active.length ? "Змінити закріплення" : "＋ Закріпити"}

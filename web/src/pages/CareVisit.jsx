@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import { DraftStatus } from "../components/ProfessionalDraft.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import BasisFields from "../components/BasisFields.jsx";
@@ -54,6 +58,7 @@ function Note({
   onChange,
   disabled,
   required,
+  guideTarget,
   maxLength = 5000,
 }) {
   const labelId = useId();
@@ -61,6 +66,7 @@ function Note({
     <label>
       <span id={labelId}>{label}</span>
       <textarea
+        data-guide={guideTarget}
         aria-labelledby={labelId}
         className="input"
         rows="2"
@@ -318,6 +324,8 @@ export function PlanFields({ plan, disabled, change, results }) {
 }
 
 function CareEditor({ initial, user, onOpenEvent }) {
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
   const processWorkspace = useProcessWorkspace(user, { retainNavigation: true });
   const [showHistory, setShowHistory] = useState(false);
   const navigate = useNavigate(),
@@ -418,6 +426,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
   function submitVisit(e) {
     e.preventDefault();
     const complete = e.nativeEvent.submitter?.value === "complete";
+    const confirm = guidanceAction(complete ? "visit.complete" : "visit.save");
     act(async () => {
       const r = await care.save(v.event_id, {
         revision: v.revision,
@@ -425,6 +434,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
         complete,
         correction: reason,
       });
+      if (!complete || r.occurred) confirm({ visit: v.event_id, person: v.respondent_id });
       setNotes(r.notes);
       setV((old) => r.revision === old.revision ? { ...old, ...r } : {
         ...old, ...r, registration_sent: null, can_register: false, registrars: [],
@@ -445,11 +455,13 @@ function CareEditor({ initial, user, onOpenEvent }) {
   }
   function submitPlan(e) {
     e.preventDefault();
+    const confirm = guidanceAction("plan.save");
     act(async () => {
       const p = await care.plan(v.event_id, {
         revision: v.plan?.revision || 0,
         notes: plan,
       });
+      confirm({ visit: v.event_id, person: v.respondent_id, plan: p.id });
       setV((old) => ({ ...old, plan: p, plan_id: p.id }));
       setPlan(p.notes);
       setPlanChanged(false);
@@ -478,6 +490,19 @@ function CareEditor({ initial, user, onOpenEvent }) {
       <button className="btn ghost small care-back" onClick={back}>
         {backLabel()}
       </button>
+      <GuideSlot goals="visit" number={8} visit={v.event_id} person={v.respondent_id}
+        enabled={!!guidance?.run?.confirmed["attempt.review"] &&
+          v.testing?.some((item) => item.id === guidance.run.records.attempt && item.status === "scored")}
+        target={!guidance?.run?.goal.testOnly && !readOnly && !v.occurred
+          ? (notes.conclusion?.trim() ? "visit.complete" : "visit.conclusion") : "visit.tests"}
+        action={guidance?.run?.goal.testOnly || !v.occurred
+          ? "Оцінений тест є в цьому прийомі." : "Прийом завершено. Оцінений тест є в записі."}
+        expected={guidance?.run?.goal.testOnly ? "Статус прийому перевіряйте окремо."
+          : !readOnly && !v.occurred ? (notes.conclusion?.trim()
+            ? "Якщо зустріч відбулася, звірте запис і натисніть «Завершити прийом»."
+            : "Якщо зустріч відбулася, заповніть «Висновок», щоб завершити прийом.")
+          : !v.occurred ? "Завершіть прийом пізніше, коли ця дія буде доступна." : undefined} />
+      <GuideSlot goals="work" number={3} action="Ви відкрили прийом. Звірте дату, час і людину." />
       <header className="care-visit-header">
         <div className="care-heading">
           <h1>{v.person}</h1>
@@ -558,12 +583,24 @@ function CareEditor({ initial, user, onOpenEvent }) {
         </details>
       )}
       <form className="care-card" onSubmit={submitVisit}>
+        <GuideSlot goals="visit" number={5} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
+          person={v.respondent_id} enabled={!readOnly && (!v.revision || dirty) && !repair}
+          target={busy ? undefined : notes.place || notes.conclusion ? "visit.save" : "visit.service"}
+          action={notes.place || notes.conclusion ? "Звірте висновок і натисніть «Зберегти запис»."
+            : "Почніть із полів «Вид послуги» та «Місце проведення»."}
+          expected={notes.place || notes.conclusion ? "Дочекайтеся підтвердження." : "Нижче внесіть дані прийому."} />
         <DraftStatus
           draft={visitDraft}
           restore={(fields) => setNotes({ ...v.notes, ...fields })}
         />
         <div className="care-heading">
           <h2>Запис прийому</h2>
+          <GuideTrigger topic="visit" capabilities={{
+            visitWrite: !readOnly && !repair, visitComplete: !readOnly && !v.occurred,
+            visitCorrect: !closed && v.status === "completed", visitAssign: canAssign,
+            visitPlan: !closed && v.revision > 0, nextVisit: !closed && v.revision > 0,
+            registerBasis: !closed && v.can_set_basis,
+          }} />
           {!closed && v.status === "completed" && !correct && (
             <button
               type="button"
@@ -581,7 +618,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
           <div className="care-fields">
             <label>
               Вид послуги
-              <select
+              <select data-guide="visit.service"
                 className="select"
                 value={notes.service}
                 onChange={(e) => set("service", e.target.value)}
@@ -623,6 +660,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
               key={key}
               label={label}
               value={notes[key]}
+              guideTarget={key === "conclusion" ? "visit.conclusion" : undefined}
               onChange={(val) => set(key, val)}
             />
           ))}
@@ -727,12 +765,12 @@ function CareEditor({ initial, user, onOpenEvent }) {
         {!readOnly && (
           <div className="care-actions">
             {!repair && (
-              <button className={v.occurred ? "btn primary" : "btn secondary"} disabled={busy}>
+              <button data-guide="visit.save" className={v.occurred ? "btn primary" : "btn secondary"} disabled={busy}>
                 Зберегти запис
               </button>
             )}
             {!v.occurred && (
-              <button value="complete" className="btn primary" disabled={busy}>
+              <button data-guide="visit.complete" value="complete" className="btn primary" disabled={busy}>
                 Завершити прийом
               </button>
             )}
@@ -745,7 +783,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
         )}
       </form>
       {v.testing?.length > 0 && (
-        <section className="care-card care-stack">
+        <section data-guide="visit.tests" tabIndex={-1} className="care-card care-stack">
           <h2>Тестування цього прийому</h2>
           <ul className="person-records">
             {v.testing.map((item) => (
@@ -797,9 +835,15 @@ function CareEditor({ initial, user, onOpenEvent }) {
         <p className="hint">Збережіть зміни, щоб призначити тестування.</p>
       )}
       <div className="care-actions">
+        <GuideSlot goals="visit" number={6} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
+          person={v.respondent_id} enabled={!dirty && !planChanged && v.revision > 0 && !guidance?.run?.confirmed["attempt.review"]}
+          target={canAssign && !v.testing?.length ? "visit.assign" : undefined}
+          action={v.testing?.length ? "У «Тестування цього прийому» відкрийте потрібну спробу."
+            : canAssign ? "Натисніть «Призначити тестування» у цьому прийомі." : "Доступні дії залежать від стану прийому й закріплення. Перевірте запис."} />
         {canAssign && (
           <button
             className="btn ghost"
+            data-guide="visit.assign"
             disabled={dirty || planChanged}
             onClick={() =>
               navigate(
@@ -811,10 +855,19 @@ function CareEditor({ initial, user, onOpenEvent }) {
             Призначити тестування
           </button>
         )}
+        <GuideSlot goals="plan" number={5} record="nextVisit" recordId={v.event_id}
+          enabled={!!guidance?.run?.confirmed["plan.contact"] && guidance.run.records.nextVisit === v.event_id}
+          action="Наступний контакт заплановано. Звірте дату й час у заголовку прийому." />
+        <GuideSlot goals="plan" number={2} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
+          enabled={v.revision > 0 && !follow && (!planOpen || !!v.plan)}
+          target={!closed && !planOpen && !v.available_plan && !v.plan ? "plan.open" : (v.next_id || (!closed && !dirty && !planChanged) ? "visit.next" : undefined)}
+          action={guidance?.run?.confirmed["plan.save"] ? "План збережено. За потреби заплануйте наступний контакт."
+            : !v.plan && !closed && !planOpen && !v.available_plan ? "Натисніть «Створити план допомоги» у цьому прийомі."
+            : "Звірте чинний план. Відкрийте наступний контакт або заплануйте його."} />
         {v.next_id ? (
           <button
             className="btn ghost"
-            onClick={() => openCareSubject(v.next_id)}
+            data-guide="visit.next" onClick={() => openCareSubject(v.next_id)}
           >
             Відкрити наступний контакт
           </button>
@@ -825,7 +878,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
             <button
               className="btn ghost"
               disabled={dirty || planChanged}
-              onClick={() => setFollow(true)}
+              data-guide="visit.next" onClick={() => setFollow(true)}
             >
               {planEnded ? "Новий прийом поза планом" : "Запланувати наступний контакт"}
             </button>
@@ -835,7 +888,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
           <button
             className="btn ghost"
             disabled={dirty}
-            onClick={() => setPlanOpen(true)}
+            data-guide="plan.open" onClick={() => setPlanOpen(true)}
           >
             Створити план допомоги
           </button>
@@ -853,6 +906,8 @@ function CareEditor({ initial, user, onOpenEvent }) {
       )}
       {planOpen && (
         <form className="care-card" onSubmit={submitPlan}>
+          <GuideSlot goals="plan" number={3} priority={25} visit={v.event_id} enabled={!planLocked && (!guidance?.run?.confirmed["plan.save"] || planChanged)}
+            target="plan.save" action="Внесіть запит, дату й зафіксоване рішення людини. Натисніть «Зберегти план»." />
           <h2>План допомоги</h2>
           <DraftStatus
             draft={planDraft}
@@ -890,7 +945,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
             }}
           />
           {!planLocked && (
-            <button className="btn primary care-inline-action" disabled={busy}>
+            <button data-guide="plan.save" className="btn primary care-inline-action" disabled={busy}>
               Зберегти план
             </button>
           )}

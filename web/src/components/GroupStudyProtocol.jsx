@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import ClimateCollection from "./ClimateCollection.jsx";
 import "../wellbeing.css";
@@ -72,10 +76,13 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
     setError("");
     setMissing(null);
   }
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
   async function save(e) {
     e.preventDefault();
     if (busy || closed) return;
     const finalize = e.nativeEvent.submitter?.value === "finalize";
+    const confirm = guidanceAction(finalize ? "group.finish" : "group.save");
     if (finalize) {
       const emptyField = Array.from(e.currentTarget.elements).find(
         (el) => requiredToFinalize.has(el.name) && !el.value.trim(),
@@ -118,6 +125,7 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
         excluded: Number(value.excluded),
         finalize,
       });
+      if (row.finalized_at || !finalize) confirm({ event: event.id });
       setValue(row);
       onSaved(row);
       setDirty(false);
@@ -190,6 +198,13 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
   }
   return (
     <form className="ef-block group-study" ref={formRef} onSubmit={save}>
+      <GuideSlot goals="group screen" number={3} record="event" recordId={event.id} bindRecord
+        target={!closed ? (value.revision > 0 ? "group.finish" : "group.save") : undefined}
+        action={guidance?.run?.confirmed["group.finish"] ? "Протокол зафіксовано. Якщо захід проведено й кнопка «Виконано» доступна, підтвердьте проведення окремо."
+          : closed ? "Перегляньте збережений протокол дослідження."
+          : value.revision > 0 ? "Звірте дані та скористайтеся «Завершити й зафіксувати»."
+          : "Оберіть методику й перенесіть групові показники. Натисніть «Зберегти чернетку»."} />
+      <GuideTrigger topic="group" capabilities={{ groupWrite: !closed }} />
       <label className="field">
         <span className="field-label">Методика групового дослідження</span>
         <select
@@ -355,12 +370,13 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
       )}
       {!closed && (
         <div className="ef-footer-actions">
-          <button type="submit" className="btn primary small" disabled={busy}>
+          <button data-guide="group.save" type="submit" className="btn primary small" disabled={busy}>
             Зберегти чернетку
           </button>
           {value.revision > 0 && (
             <button
               type="submit"
+              data-guide="group.finish"
               value="finalize"
               className="btn ghost small"
               disabled={busy}
@@ -418,12 +434,17 @@ export default function GroupStudyProtocol({ event, sourceMethod }) {
     };
   }, [open, event.id]);
   return (
+    <div>
+    <GuideSlot goals="group screen" priority={15} enabled={!open} record="event" recordId={event.id} target="group.open"
+      action="Відкрийте «Групові дослідження» у цьому заході." />
     <details
       className="ef-block"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary ref={heading}>Групові дослідження</summary>
+      <summary ref={heading} data-guide="group.open">Групові дослідження</summary>
+      {open && !rows && !error && <GuideSlot goals="group" record="event" recordId={event.id}
+        action="Зачекайте, поки відкриються дані групового дослідження." />}
       {(error || (rows && sourceMethod && !source)) &&
         <p role="alert">{sourceMethod ? "Запис недоступний." : error}</p>}
       {open && !rows && !error && <p role="status">Завантаження…</p>}
@@ -452,5 +473,6 @@ export default function GroupStudyProtocol({ event, sourceMethod }) {
         />
       )}
     </details>
+    </div>
   );
 }

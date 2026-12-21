@@ -1,3 +1,4 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
 import { kyivDateTime } from "../lib/dates.js";
 import {
@@ -176,6 +177,7 @@ export default function TasksPage({
           )}
         </div>
         <div className="page-actions">
+          <GuideSlot goals="task" target="task.new" action="Відкрийте рядок задачі або натисніть «Нова задача»." />
           <div className="view-tabs">
             <button
               aria-pressed={view === "kanban"}
@@ -192,7 +194,7 @@ export default function TasksPage({
               ☰ Список
             </button>
           </div>
-          <button className="btn primary" onClick={onNewTask}>
+          <button data-guide="task.new" className="btn primary" onClick={onNewTask}>
             ＋ Нова задача
           </button>
         </div>

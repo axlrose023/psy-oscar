@@ -1,3 +1,6 @@
+import { useGuidance, useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import { respondentPassword } from "../lib/passwords.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
@@ -76,6 +79,7 @@ export function RespondentForm({
   onSaved,
 }) {
   const isNew = !user;
+  const guidanceAction = useGuidanceAction();
   const unitsId = useId();
   const [form, setForm] = useState(() => ({
     username:
@@ -166,12 +170,14 @@ export function RespondentForm({
         };
       }
       if (isNew) {
+        const confirm = guidanceAction("person.create");
         const saved = await users.create({
           username: form.username,
           password: form.password,
           role: "respondent",
           registration: { request_id: requestId, profile: body },
         });
+        if (saved.id) confirm({ person: saved.id });
         onSaved(saved.id);
       } else {
         await users.update(user.id, body);
@@ -189,6 +195,7 @@ export function RespondentForm({
       <div className="scrim" onClick={saving ? undefined : onClose} />
       <aside className="drawer" style={{ maxWidth: 520 }}>
         <div className="drawer-head">
+          <GuideTrigger topic="people" capabilities={{ createPerson: isNew }} />
           <span className="drawer-title">
             {isNew ? "Новий респондент" : `Редагування · ${shortName(user)}`}
           </span>
@@ -202,6 +209,11 @@ export function RespondentForm({
           </button>
         </div>
         <form className="drawer-body" onSubmit={submit}>
+          <GuideSlot goals="person-new" enabled={isNew && (!form.last_name || !form.first_name || !!error)} number={3}
+            target={!error ? "person.last-name" : undefined}
+            action={savedRespondent ? "Скористайтеся посиланням на збережену картку."
+              : error ? "Перевірте повідомлення біля форми. Виправте лише помилкові поля."
+              : "Внесіть «Прізвище» та «Ім'я». Заповніть поля зі зірочкою, якщо вони з’явилися."} />
           {error && !taxConflict && (
             <div
               role="alert"
@@ -254,7 +266,7 @@ export function RespondentForm({
             </label>
             <label className="field">
               <span className="field-label">Прізвище</span>
-              <input
+              <input data-guide="person.last-name"
                 className="input"
                 required
                 maxLength={30}
@@ -442,6 +454,8 @@ export function RespondentForm({
           <div className="drawer-footer">
             <div />
             <div className="actions">
+              <GuideSlot goals="person-new" enabled={isNew && !!form.last_name && !!form.first_name && !error && !saving} number={4}
+                target="person.create" action="Звірте введені дані. Натисніть «Створити й відкрити досьє»." />
               <button
                 type="button"
                 className="btn ghost"
@@ -450,7 +464,7 @@ export function RespondentForm({
               >
                 Скасувати
               </button>
-              <button type="submit" className="btn primary" disabled={saving || readingPhoto}>
+              <button data-guide="person.create" type="submit" className="btn primary" disabled={saving || readingPhoto}>
                 {saving
                   ? "Збереження…"
                   : isNew
@@ -465,7 +479,12 @@ export function RespondentForm({
   );
 }
 
-export default function RespondentsPage({ currentUser, onOpenDossier }) {
+export default function RespondentsPage({ currentUser, onOpenDossier: openDossier }) {
+  const guidance = useGuidance();
+  function onOpenDossier(id) {
+    if (["people", "visit", "plan", "adapt"].includes(guidance?.run?.goal.id)) guidance.bind("person", id);
+    openDossier(id);
+  }
   const { features } = useUiFeatures();
   const location = useLocation();
   const [view, setView] = useListView("", {
@@ -603,7 +622,10 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
           </span>
         </div>
         <div className="toolbar-actions">
-          <button className="btn primary" onClick={() => setEditUser(null)}>
+          <GuideSlot goals="person-new people" enabled={!!search && !loading && !!data && !data.items.length && !actionErr}
+            priority={15} number={2} target="person.new"
+            action="Звірте фільтри й архів. Якщо потрібного запису немає, натисніть «Додати респондента»." />
+          <button data-guide="person.new" className="btn primary" onClick={() => setEditUser(null)}>
             <Icon name="plus" />
             Додати респондента
           </button>
@@ -612,6 +634,11 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
       <section className="directory-filters" aria-label="Фільтри особового складу">
         <div className="directory-filter-row">
           <div className="directory-search">
+            <GuideSlot goals="people person-new visit plan adapt person-report" step="people.search" target="people.search" number={2}
+              enabled={!search || loading || !!actionErr || !data?.items.length}
+              action={actionErr ? "Не вдалося завантажити список. Скористайтеся повтором або змініть пошук."
+                : !loading && search && !data?.items.length ? "Звірте прізвище, категорію та інші фільтри." : undefined}
+              expected={actionErr ? "Перевірте, чи з’явився список." : undefined} />
             <label htmlFor={searchId} className="directory-filter-label">
               Пошук
             </label>
@@ -619,6 +646,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
               <Icon name="search" size={16} className="directory-search-icon" />
               <input
                 id={searchId}
+                data-guide="people.search"
                 ref={searchField}
                 type="search"
                 className="input"
@@ -805,8 +833,15 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
             <p>Змініть пошук або додайте нову людину.</p>
           </div>
         )}
-        {!!data?.items.length &&
-          (features.tables ? (
+        {!!search && !!data?.items.length && !loading && <>
+          <GuideSlot goals="people person-new visit plan adapt person-report" number={3} target="people.list"
+            action={location.state?.focusRespondent && guidance?.run?.records.person === location.state.focusRespondent
+              ? "Ви повернулися до списку. Перевірте попередній відбір і завершіть настанову."
+              : guidance?.run?.goal.id === "person-new" ? "Звірте імена в результатах. Якщо картка вже є, відкрийте її зі списку."
+              : "Звірте ім’я та підрозділ. Натисніть прізвище або «Досьє»."} />
+        </>}
+        {!!data?.items.length && <div data-guide="people.list" tabIndex={-1}>
+          {features.tables ? (
             <DirectoryDataTable
               data={data.items}
               loading={loading}
@@ -901,7 +936,8 @@ export default function RespondentsPage({ currentUser, onOpenDossier }) {
                 </tbody>
               </table>
             </div>
-          ))}
+          )}
+        </div>}
         {data && data.total > 0 && (
           <div className="qt-pagination">
             <span>

@@ -293,17 +293,6 @@ button svg {
 .nav-flyout a.active {
   box-shadow: inset 3px 0 #e79732;
 }
-.sidebar-bottom {
-  margin-top: auto;
-  padding-top: 16px;
-}
-.sidebar-signature {
-  display: block;
-  text-align: center;
-  font-size: 10px;
-  color: #909181;
-  margin-top: 12px;
-}
 .skip-link {
   position: fixed;
   left: 90px;
@@ -3420,9 +3409,6 @@ body[data-theme="pryzma"] .table th {
   position: fixed;
   left: calc(var(--navigation-width) + 4px);
   top: 76px;
-}
-.sidebar-bottom {
-  flex-shrink: 0;
 }
 @media (max-width: 800px) {
   .app {

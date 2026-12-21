@@ -1,3 +1,7 @@
+import { goals } from "../help/guidance.js";
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
 import CaseLink from "../components/CaseLink.jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -43,6 +47,8 @@ const materialKinds = [
   ],
 ];
 export default function AssessmentPage({ actions }) {
+  const guidance = useGuidance();
+  const guidanceAction = useGuidanceAction();
   const { id } = useParams(),
     navigate = useNavigate(),
     location = useLocation();
@@ -96,6 +102,7 @@ export default function AssessmentPage({ actions }) {
     };
   }, [load]);
   async function save(e) {
+    const confirm = guidanceAction("assessment.review");
     e.preventDefault();
     setBusy(true);
     setError("");
@@ -106,6 +113,7 @@ export default function AssessmentPage({ actions }) {
         conclusion: conclusion.trim() || null,
         materials,
       });
+      if (d.conclusion) confirm({ assessment: id, person: d.respondent_id });
       setData(d);
       setConclusion(d.conclusion || "");
       setMaterials(d.materials || {});
@@ -167,6 +175,14 @@ export default function AssessmentPage({ actions }) {
       {!data && !error && <p role="status">Завантаження обстеження…</p>}
       {data && (
         <>
+          {!data.care_visit_id && !data.screening_source && completed && !guidance?.run && guidance && (
+            <button type="button" className="btn ghost small" onClick={() => guidance.start(
+              goals.find((goal) => goal.id === "test"), { assessment: id, person: data.respondent_id },
+            )}>Продовжити настанову з оцінки</button>
+          )}
+          <GuideSlot goals="test" number={4} enabled={!launch && !!data.next_attempt_id}
+            record="assessment" recordId={id} person={data.respondent_id} bindRecord target="assessment.launch"
+            action="Звірте людину й перелік тестів. Натисніть кнопку початку або продовження обстеження." />
           <div className="workspace-page-heading">
             <div>
               <span className="workspace-eyebrow">
@@ -190,7 +206,7 @@ export default function AssessmentPage({ actions }) {
               <button
                 className="btn primary"
                 disabled={busy || dirty}
-                onClick={() => setLaunch(true)}
+                data-guide="assessment.launch" onClick={() => setLaunch(true)}
               >
                 <Icon name="play" size={17} />
                 {data.status === "assigned"
@@ -339,6 +355,10 @@ export default function AssessmentPage({ actions }) {
               </p>
             </section>}
             <section className="workspace-panel">
+              <GuideSlot goals="test" number={5} enabled={completed} record="assessment" recordId={id}
+                person={data.respondent_id} bindRecord target={dirty ? "assessment.save" : undefined}
+                action={saved ? "Підсумок збережено. За потреби відкрийте результати окремих методик."
+                  : "Перевірте результати методик. Внесіть власний підсумок і натисніть «Зберегти»."} />
               <label className="field">
                 <span className="workspace-field-heading">
                   Підсумок психолога
@@ -369,7 +389,7 @@ export default function AssessmentPage({ actions }) {
                       ? "Є незбережені зміни"
                       : ""}
                 </span>
-                <button className="btn primary" disabled={!dirty || busy}>
+                <button data-guide="assessment.save" className="btn primary" disabled={!dirty || busy}>
                   {busy ? "Зберігаємо…" : "Зберегти"}
                 </button>
               </div>

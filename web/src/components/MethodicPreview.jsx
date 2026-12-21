@@ -33,7 +33,7 @@ export default function MethodicPreview({ version, onClose }) {
     };
   }, [version.id, page, retry]);
   return (
-    <AdaptiveDrawer title="Перегляд методики" onClose={onClose}>
+    <AdaptiveDrawer title="Перегляд методики" guideTopic="catalog" onClose={onClose}>
       <div ref={topRef} className="drawer-body methodic-preview">
         <span className="workspace-eyebrow">Ознайомлення психолога</span>
         <h2>{version.title}</h2>

@@ -1,4 +1,17 @@
-const BASE = import.meta.env.VITE_API_URL || "http://localhost:8000";
+const BASE = import.meta.env.PROD
+  ? "/api"
+  : (import.meta.env.VITE_API_URL?.trim() || "http://localhost:8000").replace(/\/+$/, "");
+
+function apiUrl(path) {
+  return new URL(BASE + path, window.location.origin).toString();
+}
+
+function rejectOversizedRequest(response) {
+  if (response.status !== 413) return;
+  const error = new Error("Запит завеликий. Перевірте розмір вкладень.");
+  error.status = 413;
+  throw error;
+}
 
 const STORAGE_TOKEN = "psy_token";
 const STORAGE_REFRESH = "psy_refresh";
@@ -37,7 +50,7 @@ async function refreshTokens(referrerPolicy) {
     const unavailable = "Не вдалося перевірити сесію. Спробуйте ще раз.";
     let res;
     try {
-      res = await fetch(BASE + "/auth/refresh", {
+      res = await fetch(apiUrl("/auth/refresh"), {
         method: "POST",
         referrerPolicy,
         headers: { "Content-Type": "application/json" },
@@ -82,7 +95,7 @@ async function request(method, path, body, params, _retry = true, options) {
     error.status = 409;
     throw error;
   }
-  const url = new URL(BASE + path);
+  const url = new URL(apiUrl(path));
   if (params) {
     Object.entries(params).forEach(([k, v]) => {
       if (v === undefined || v === null || v === "") return;
@@ -121,8 +134,12 @@ async function request(method, path, body, params, _retry = true, options) {
   }
 
   if (res.status === 204) return null;
+  rejectOversizedRequest(res);
 
-  const data = await res.json();
+  const data = await res.json().catch((error) => {
+    if (res.ok) throw error;
+    return null;
+  });
   if (!res.ok) {
     let msg = "Помилка сервера";
     if (data?.detail) {
@@ -257,7 +274,7 @@ export const assignments = {
 };
 
 async function wellbeingRequest(action, body) {
-  const response = await fetch(BASE + "/group-wellbeing/" + action, {
+  const response = await fetch(apiUrl("/group-wellbeing/" + action), {
     method: "POST",
     credentials: "omit",
     cache: "no-store",
@@ -265,6 +282,7 @@ async function wellbeingRequest(action, body) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
+  rejectOversizedRequest(response);
   const result = await response.json();
   if (!response.ok)
     throw new Error(
@@ -481,13 +499,14 @@ function enterHandoff() {
   window.location.replace("/test-session");
 }
 async function handoffRequest(method, path, body) {
-  const response = await fetch(BASE + "/testing/handoff/" + path, {
+  const response = await fetch(apiUrl("/testing/handoff/" + path), {
     method,
     credentials: "include",
     cache: "no-store",
     headers: { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  rejectOversizedRequest(response);
   const data = await response.json();
   if (!response.ok) {
     const error = new Error(

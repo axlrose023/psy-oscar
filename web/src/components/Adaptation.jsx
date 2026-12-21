@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import { DraftStatus } from "./ProfessionalDraft.jsx";
@@ -81,7 +85,10 @@ function Stage({
   permissions,
   onDraft,
   documentId,
+  guiding,
 }) {
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
   const [value, setValue] = useState(s.notes),
     [err, setErr] = useState(""),
     [busy, setBusy] = useState(false),
@@ -123,15 +130,16 @@ function Stage({
   async function record(e) {
     e.preventDefault();
     const finish = e.nativeEvent.submitter?.value === "finish";
-    await run(async () =>
-      onSave(
-        await adaptation.stage(p.id, s.id, {
-          notes: value,
-          revision: s.revision,
-          finish,
-        }),
-      ),
-    );
+    const confirm = guidanceAction("stage.save");
+    await run(async () => {
+      const updated = await adaptation.stage(p.id, s.id, {
+        notes: value, revision: s.revision, finish,
+      });
+      const confirmed = updated.stages?.find((stage) => stage.id === s.id);
+      if (confirmed && confirmed.revision !== s.revision && (!finish || confirmed.completed))
+        confirm({ period: p.id, stage: s.id });
+      await onSave(updated);
+    });
   }
   async function action(e) {
     e.preventDefault();
@@ -164,10 +172,22 @@ function Stage({
     <div className="care-stack">
       {applicable && (
         <div className="care-stack">
+
+          <GuideSlot goals="adapt" number={3} enabled={guiding} priority={25}
+            record="stage" recordId={s.id} bindRecord
+            target={locked || busy ? undefined : "stage.save"}
+            action={guidance?.run?.confirmed["stage.save"] && !dirty
+              ? s.completed ? "Етап завершено. Звірте дату у записі." : "Етап збережено. Звірте запис у цьому періоді."
+              : locked ? "Перегляньте дані етапу та його стан."
+              : "Внесіть дані про проведену роботу. Натисніть «Зберегти етап»."} />
           {s.completed && <CompletedStage record={s.notes} />}
-          <p>
-            Плановий період · <Window stage={s} />
-          </p>
+          <div className="care-heading">
+            <p>Плановий період · <Window stage={s} /></p>
+            <GuideTrigger topic={s.completed ? "registry" : "adaptation"} capabilities={{
+              adaptationStage: !locked,
+              adaptationSend: !!s.completed && permissions.can_write && permissions.registrars.length > 0,
+            }} />
+          </div>
           {s.reason && <p>{s.reason}</p>}
           {!!s.meetings.length && (
             <div className="care-stack">
@@ -275,7 +295,7 @@ function Stage({
             </fieldset>
             {!locked && (
               <div className="care-actions">
-                <button className="btn primary" disabled={busy}>
+                <button data-guide="stage.save" className="btn primary" disabled={busy}>
                   Зберегти етап
                 </button>
                 <button className="btn ghost" disabled={busy} value="finish">
@@ -454,7 +474,7 @@ function Stage({
     </div>
   );
 }
-function StageRow({ stage, period, expanded, documentId, ...props }) {
+function StageRow({ stage, period, expanded, documentId, guiding, onGuideStage, ...props }) {
   const [open, setOpen] = useState(!!expanded),
     [loaded, setLoaded] = useState(null),
     [err, setError] = useState("");
@@ -502,7 +522,7 @@ function StageRow({ stage, period, expanded, documentId, ...props }) {
       className="care-card adaptation-stage"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary ref={heading}>
+      <summary ref={heading} onClick={() => onGuideStage(stage.id)}>
         <strong>{title(stage.ordinal)}</strong> ·{" "}
         {applicable ? labels[stage.status] : "Не застосовується"}
         {stage.completed && " · " + fmtDate(stage.completed)}
@@ -522,6 +542,7 @@ function StageRow({ stage, period, expanded, documentId, ...props }) {
             stage={{ ...stage, notes: loaded.notes }}
             period={period}
             documentId={documentId}
+            guiding={open && guiding}
             {...props}
           />
         ) : (
@@ -531,6 +552,7 @@ function StageRow({ stage, period, expanded, documentId, ...props }) {
   );
 }
 function PeriodForm({ person, p, source, done, cancel }) {
+  const guidanceAction = useGuidanceAction();
   const [id] = useState(() => p?.id || crypto.randomUUID()),
     [enrolled, date] = useState(p?.enrolled || source?.enrolled || ""),
     [basis, setBasis] = useState(p?.basis || source?.basis || ""),
@@ -545,6 +567,7 @@ function PeriodForm({ person, p, source, done, cancel }) {
         e.preventDefault();
         setBusy(true);
         try {
+          const confirm = guidanceAction("period.create");
           await adaptation.period(person, id, {
             enrolled: enrolled || null,
             basis,
@@ -552,6 +575,7 @@ function PeriodForm({ person, p, source, done, cancel }) {
             revision: p?.revision || 0,
             closed,
           });
+          if (!p) confirm({ period: id, person });
           await done();
           cancel();
         } catch (e) {
@@ -561,6 +585,8 @@ function PeriodForm({ person, p, source, done, cancel }) {
         }
       }}
     >
+      <GuideSlot goals="adapt" number={2} priority={25} person={person} target="period.save"
+        action="Звірте дату зарахування й підставу. Натисніть «Зберегти період»." />
       <h3>{p ? "Реквізити періоду" : "Новий період адаптації"}</h3>
       <div className="care-fields">
         <label>
@@ -600,7 +626,7 @@ function PeriodForm({ person, p, source, done, cancel }) {
       )}
       {err && <p role="alert">{err}</p>}
       <div className="care-actions">
-        <button className="btn primary" disabled={busy}>
+        <button data-guide="period.save" className="btn primary" disabled={busy}>
           Зберегти період
         </button>
         <button type="button" onClick={cancel} className="btn ghost">
@@ -663,6 +689,8 @@ function Extra({ p, done, cancel }) {
   );
 }
 export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
+  const [pickedStage, setPickedStage] = useState(null);
+  const guidance = useGuidance();
   const [data, setData] = useState(null),
     [err, setErr] = useState(""),
     [retry, setRetry] = useState(0),
@@ -739,9 +767,22 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
             <p>{data.items[0].person}</p>
           </div>
         ) : <h2>Адаптація</h2>}
+        <GuideSlot goals="adapt" number={2} person={respondentId} enabled={!editing} priority={15}
+          record="period" recordId={periodId} bindRecord
+          target={data.can_create && !data.items.some((p) => !p.closed) ? "period.new" : undefined}
+          action={err ? "Перевірте повідомлення та повторіть завантаження."
+            : data.items.length ? "Звірте період і розкрийте потрібний етап."
+            : data.can_create ? "Скористайтеся кнопкою відкриття періоду." : "Періоду немає. Перевірте закріплення та право на його створення."}
+          expected={guidance?.run?.confirmed["period.create"] && data.items.some((p) => p.id === guidance.run.records.period) ? "Період збережено." : undefined} />
+        <GuideTrigger topic="adaptation" capabilities={{
+          adaptationCreate: data.can_create && !data.items.some((p) => !p.closed),
+          adaptationWrite: data.can_write && data.items.some((p) => !p.closed),
+          adaptationStage: data.can_write && data.items.some((p) => !p.closed && p.stages.some((s) => !s.completed)),
+        }} />
         {data.can_create && !data.items.some((p) => !p.closed) && (
           <button
             className="btn primary small"
+            data-guide="period.new"
             onClick={() => setEditing("new")}
           >
             {data.first_contract ? "Відкрити період за першим контрактом" : "Додати період"}
@@ -813,6 +854,8 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
               onDraft={onDraft}
               permissions={data}
               expanded={selected === s.id}
+              guiding={(pickedStage || selected) === s.id}
+              onGuideStage={(stage) => { setPickedStage(stage); guidance?.selectStage(p.id, stage); }}
               documentId={selected === s.id ? selectedDocument : null}
             />
           ))}
@@ -868,12 +911,19 @@ export function AdaptationQueue({ initiallyOpen = false }) {
     };
   }, [open, view, offset]);
   return (
+    <div>
+    <GuideSlot goals="adapt" number={1} target={open ? undefined : "adapt.queue"}
+      action={!open ? "Розкрийте «Строки адаптації»."
+        : err ? "Перевірте завантаження черги."
+        : data?.items.length ? "Виберіть рядок потрібної людини й етапу."
+        : data ? "У цьому відборі немає етапів. Змініть період або відкрийте «Адаптація» в досьє."
+        : "Зачекайте, поки відкриється список."} />
     <details
       className="care-card"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>Строки адаптації</summary>
+      <summary data-guide="adapt.queue">Строки адаптації</summary>
       <label>
         Період
         <select
@@ -922,10 +972,12 @@ export function AdaptationQueue({ initiallyOpen = false }) {
         </div>
       )}
     </details>
+    </div>
   );
 }
 
 export function AdaptationRegister() {
+  const guidanceAction = useGuidanceAction();
   const [list, setList] = useState([]),
     [err, setError] = useState(""),
     [registered, setRegistered] = useState(""),
@@ -950,6 +1002,10 @@ export function AdaptationRegister() {
   return (
     <section className="care-card">
       <h3>Реєстрація довідок адаптації</h3>
+      {list.length > 0 && <GuideTrigger topic="registry" capabilities={{ adaptationRegister: !!item?.can_register, registryGuidance: !!item?.can_register }} />}
+      <GuideSlot goals="registry" record="certificate" recordId={item?.id}
+        action={registered ? "Довідку зареєстровано. Звірте номер."
+          : "Перевірте підписаний скан. Вкажіть дату й номер та підтвердьте реєстрацію."} />
       {registered && <p role="status">Довідку зареєстровано за № {registered}.</p>}
       {err && <p role="alert">{err}</p>}
       {list.map((r) => (
@@ -976,6 +1032,7 @@ export function AdaptationRegister() {
             const data = new FormData(e.currentTarget);
             saving(true);
             try {
+              const confirm = guidanceAction("registry.commit");
               await adaptation.issue(item.period_id, item.stage_id, {
                 request_id: key,
                 scan_id: item.id,
@@ -983,6 +1040,7 @@ export function AdaptationRegister() {
                 revision: item.revision,
                 ...Object.fromEntries(data),
               });
+              confirm({ certificate: item.id });
               setList((old) => old.filter((r) => r.id !== item.id));
               setRegistered(String(data.get("number")).trim());
               choose(null);

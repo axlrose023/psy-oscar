@@ -1,3 +1,4 @@
+import { GuideTrigger } from "../help/Guide.jsx";
 import ConclusionRulesEditor from "./ConclusionRulesEditor.jsx";
 import QuestionnaireSourceCheck from "./QuestionnaireSourceCheck.jsx";
 import QuestionChoices from "./QuestionChoices.jsx";
@@ -631,6 +632,7 @@ export default function QuestionnaireEditor({
                   ? "Додати електронний тест"
                   : "Створити опитувальник"}
           </span>
+          <GuideTrigger topic="catalog" />
           <button
             className="drawer-close"
             disabled={busy}

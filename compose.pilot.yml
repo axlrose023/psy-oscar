@@ -1,0 +1,189 @@
+# Use an explicit --env-file and -p as described in docs/pilot-deployment.md.
+x-logs: &logs
+  driver: local
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-backend: &backend
+  image: ${PILOT_API_IMAGE:?Set the pilot API image}
+  env_file: ${PILOT_RUNTIME_FILE:?Set the absolute runtime file path}
+  environment: &backend-env
+    APP__ENV: prod
+    APP__PILOT_DEPLOYMENT: "true"
+    APP__PILOT_ORIGIN: "${PILOT_SCHEME:-https}://${PILOT_AUTHORITY:?Set the pilot HTTP authority}"
+    APP__API__HOST: 0.0.0.0
+    APP__API__PORT: "8000"
+    APP__API__ALLOWED_HOSTS: '[]'
+    APP__POSTGRES__HOST: db
+    APP__POSTGRES__PORT: "5432"
+    APP__POSTGRES__DB: oscar
+    APP__POSTGRES__USER: oscar_app
+    APP__POSTGRES__PASSWORD: ${PILOT_DB_APP_PASSWORD:?Set a database application password}
+    APP__REDIS__HOST: cache
+    APP__REDIS__PORT: "6379"
+    APP__REDIS__DB: "0"
+    APP__REDIS__PASSWORD: ${PILOT_REDIS_PASSWORD:?Set a Redis password}
+    APP__REPORT_CONVERTER: /usr/bin/soffice
+  networks: [data]
+  read_only: true
+  tmpfs:
+    - /tmp:size=256m,mode=1777
+    - /home/oscar:size=32m,uid=1001,gid=1001,mode=0700
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  init: true
+  restart: unless-stopped
+  logging: *logs
+
+x-queue-probe: &queue-probe
+  test: [CMD, python, -m, app.pilot, queue]
+  interval: 15s
+  timeout: 4s
+  start_period: 95s
+  retries: 3
+
+services:
+  db:
+    image: postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
+    restart: unless-stopped
+    networks: [data]
+    environment:
+      POSTGRES_DB: oscar
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${PILOT_DB_ADMIN_PASSWORD:?Set a database bootstrap password}
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      PILOT_DB_MIGRATOR_PASSWORD: ${PILOT_DB_MIGRATOR_PASSWORD:?Set a migrator password}
+      PILOT_DB_APP_PASSWORD: ${PILOT_DB_APP_PASSWORD:?Set a database application password}
+    volumes:
+      - db:/var/lib/postgresql
+    configs:
+      - source: db_roles
+        target: /docker-entrypoint-initdb.d/10-pilot-roles.sql
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, oscar_app, -d, oscar]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    logging: *logs
+
+  cache:
+    image: redis:7.4-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    networks: [data]
+    user: redis
+    environment:
+      REDISCLI_AUTH: ${PILOT_REDIS_PASSWORD:?Set a Redis password}
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$REDISCLI_AUTH" in *[!a-fA-F0-9]*) exit 1 ;; esac
+        [ "$$(printf '%s' "$$REDISCLI_AUTH" | wc -c)" -ge 64 ]
+        umask 077
+        printf '%s\n' "requirepass $$REDISCLI_AUTH" 'save ""' 'appendonly no' \
+          'maxmemory 128mb' 'maxmemory-policy noeviction' > /tmp/redis.conf
+        exec redis-server /tmp/redis.conf
+    healthcheck:
+      test: [CMD-SHELL, 'redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logs
+
+  migrator:
+    <<: *backend
+    build:
+      context: .
+      dockerfile: Dockerfile.pilot
+    environment:
+      <<: *backend-env
+      APP__POSTGRES__USER: oscar_migrator
+      APP__POSTGRES__PASSWORD: ${PILOT_DB_MIGRATOR_PASSWORD:?Set a migrator password}
+    command: [sh, -ec, "cli upgrade && python -m app.pilot migrate-check"]
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    <<: *backend
+    networks: [edge, data]
+    stop_grace_period: 80s
+    depends_on:
+      migrator:
+        condition: service_completed_successfully
+      cache:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, python, -m, app.pilot, api]
+      interval: 10s
+      timeout: 4s
+      retries: 5
+
+  worker:
+    <<: *backend
+    command: [taskiq, worker, "app.tiq:broker", -w, "1", app.tasks, --log-level, WARNING]
+    stop_grace_period: 70s
+    depends_on: &background-dependencies
+      migrator:
+        condition: service_completed_successfully
+      cache:
+        condition: service_healthy
+    healthcheck: *queue-probe
+
+  scheduler:
+    <<: *backend
+    command: [taskiq, scheduler, "app.tiq:scheduler", app.tasks, --log-level, WARNING]
+    depends_on: *background-dependencies
+    healthcheck: *queue-probe
+
+  web:
+    image: ${PILOT_WEB_IMAGE:?Set the pilot web image}
+    build:
+      context: web
+      dockerfile: Dockerfile.pilot
+    environment:
+      PILOT_AUTHORITY: ${PILOT_AUTHORITY:?Set the pilot HTTP authority}
+      PILOT_SCHEME: ${PILOT_SCHEME:-https}
+    ports:
+      - "127.0.0.1:${PILOT_PORT:?Set a loopback port}:8080"
+    networks: [edge, ingress]
+    read_only: true
+    tmpfs:
+      - /tmp:size=128m,mode=1777
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: unless-stopped
+    stop_grace_period: 90s
+    depends_on:
+      app:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          page=$$(wget -qO- http://127.0.0.1:8081/index.html) &&
+          asset=$$(printf '%s' "$$page" | grep -oE '/assets/[^"]+\.js' | head -n 1) &&
+          test -n "$$asset" && wget -qO /dev/null "http://127.0.0.1:8081$$asset"
+      interval: 10s
+      timeout: 4s
+      retries: 5
+    logging: *logs
+
+configs:
+  db_roles:
+    file: deploy/pilot/db-roles.sql
+
+networks:
+  data:
+    internal: true
+  edge:
+    internal: true
+  ingress:
+
+volumes:
+  db:

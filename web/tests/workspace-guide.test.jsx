@@ -1,0 +1,266 @@
+import { fireEvent } from "@testing-library/react";
+import { act, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter, useNavigate } from "react-router-dom";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { GuideDashboardInvite, GuideTrigger, WorkspaceGuide } from "../src/help/Guide.jsx";
+import { acceptGuidance, availableGoals, goals, guidanceText } from "../src/help/guidance.js";
+import { GuideSlot } from "../src/help/Guidance.jsx";
+import { articles } from "../src/help/articles.js";
+import { guideTopicFor, searchArticles, visibleArticle } from "../src/help/guide-topics.js";
+import { workspaceNavigation } from "../src/lib/workspace-navigation.js";
+import useOverlayAccessibility from "../src/hooks/useOverlayAccessibility.js";
+import { ProductFeedback } from "../src/components/ProductFeedback.jsx";
+
+let root;
+let container;
+
+beforeEach(() => {
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const values = new Map();
+  vi.stubGlobal("localStorage", {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, String(value)),
+    get length() { return values.size; },
+  });
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{ width: 1, height: 1 }]);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  await act(() => root.unmount());
+  container.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  delete globalThis.IS_REACT_ACT_ENVIRONMENT;
+});
+
+const first = { id: "verified-a", role: "psychologist" };
+const second = { id: "verified-b", role: "psychologist" };
+
+function Surface({ user, invite = true }) {
+  useOverlayAccessibility();
+  const [value, setValue] = useState("");
+  const navigate = useNavigate();
+  return (
+    <WorkspaceGuide key={user.id} user={user}>
+      <ProductFeedback accountId={user.id} binding="synthetic">
+        <GuideTrigger topbar />
+        <button type="button" onClick={() => navigate("/")}>Робочий стіл</button>
+        {invite && <GuideDashboardInvite />}
+      </ProductFeedback>
+      <form>
+        <textarea value={value} onChange={(event) => setValue(event.target.value)} />
+        <GuideTrigger topic="tasks" capabilities={{ taskWork: true }} />
+        <button type="submit">Зберегти</button>
+      </form>
+    </WorkspaceGuide>
+  );
+}
+
+function mount(user = first, invite = true) {
+  return act(() => root.render(<MemoryRouter initialEntries={["/tasks?status=assigned"]}>
+    <Surface user={user} invite={invite} />
+  </MemoryRouter>));
+}
+
+function click(element) {
+  return act(() => element.click());
+}
+
+function button(label, scope = container) {
+  return [...scope.querySelectorAll("button")].find((item) => item.textContent.trim() === label);
+}
+
+test("complete article graph, with all pilot routes mapped to real topics", () => {
+  const ids = new Set(articles.map(({ id }) => id));
+  expect(ids.size).toBe(articles.length);
+  for (const article of articles) {
+    expect(article.steps.length).toBeGreaterThan(0);
+    expect(article.steps.every(({ action, expected }) => action && expected)).toBe(true);
+    expect(article.related.every((id) => ids.has(id))).toBe(true);
+  }
+  for (const workspace of [true, false]) {
+    const menu = workspaceNavigation({ workspace, processes: workspace, staff: true });
+    for (const item of menu.flatMap(({ to, children }) => children ?? [{ to }])) {
+      const [path, search] = item.to.split("?");
+      expect(ids.has(guideTopicFor(path, search)), item.to).toBe(true);
+    }
+  }
+  expect(guideTopicFor("/tasks", "?status=assigned")).toBe("tasks");
+  expect(guideTopicFor("/respondents/person/report/summary")).toBe("reports");
+  expect(guideTopicFor("/respondents/person", "?section=attempts")).toBe("assign");
+  expect(guideTopicFor("/respondents", "?dossier=person&dossierSection=care")).toBe("visit");
+  expect(guideTopicFor("/respondents/person", "?section=certificates")).toBe("selection-materials");
+  expect(guideTopicFor("/respondents/person", "?section=constructor")).toBe("people");
+  expect(guideTopicFor("/testing", "?tab=methodics")).toBe("catalog");
+  expect(guideTopicFor("/testing", "?tab=protocols")).toBe("selection-materials");
+  expect(guideTopicFor("/questionnaires", "?tab=catalog")).toBe("catalog");
+  expect(guideTopicFor("/care/visits/visit/basis")).toBe("transfer");
+  expect(guideTopicFor("/care/visits/visit", "?registration=2")).toBe("registry");
+  expect(guideTopicFor("/care/plans/plan")).toBe("plan");
+  expect(guideTopicFor("/responsibility/periods/period")).toBe("transfer");
+  expect(guideTopicFor("/selection", "?review=decision")).toBe("selection-review");
+  expect(guideTopicFor("/selection", "?review=invalid")).toBe("selection");
+  expect(guideTopicFor("/planning/ppsp")).toBe("training");
+  expect(guideTopicFor("/planning/unexpected")).toBeNull();
+  expect(guideTopicFor("/group-wellbeing")).toBeNull();
+  expect(guideTopicFor("/test-session")).toBeNull();
+});
+
+test("search, related links and steps honor mode and capabilities", () => {
+  const basic = { capabilities: { fallback: true, listCalendar: true }, mode: "basic" };
+  const full = { capabilities: { workspace: true, processes: true, calendar: true,
+    selectionReview: true, selectionReviewWrite: true, feedback: true }, mode: "processes" };
+  const ids = (query, env) => searchArticles(query, env).map(({ id }) => id);
+  expect(ids("КПС", basic)).toContain("people");
+  expect(ids("бланк", basic)).toContain("results");
+  expect(ids("Повторне ППВ", basic)).not.toContain("selection-review");
+  expect(ids("Повторне ППВ", full)).toContain("selection-review");
+  for (const restricted of ["reports", "training", "staff"]) expect(ids("", basic)).not.toContain(restricted);
+  expect(visibleArticle("selection", basic).related).not.toContain("selection-review");
+  expect(visibleArticle("selection", full).entry).toContain("Напрями роботи");
+  expect(visibleArticle("selection", basic).entry).toContain("Документи");
+  expect(visibleArticle("selection", { ...full, mode: "pending" }).entry).toBeUndefined();
+  expect(ids("Надіслати", basic)).not.toContain("feedback-send");
+  expect(ids("Надіслати", full)).toContain("feedback-send");
+  expect(ids("скан", basic)).toContain("results");
+  expect(ids("оцінити результат", basic)).toContain("results");
+  expect(ids("призначити", basic)).toContain("assign");
+  expect(ids("Зберегти як чернетку", basic)).toContain("calendar");
+  expect(visibleArticle("results", basic).steps.some((step) => step.conditional && step.when === "manualWrite")).toBe(true);
+  const readonly = { ...basic, context: { topic: "results", capabilities: { manualWrite: false } } };
+  expect(visibleArticle("results", readonly).steps.some((step) => step.when === "manualWrite")).toBe(false);
+  expect(ids("Видати примірник", full)).not.toContain("reports");
+  expect(ids("Видати примірник", { ...full, capabilities: { ...full.capabilities, issueReport: true } })).toContain("reports");
+});
+
+test("first steps use verified account keys and postpone the feedback invite until a new visit", async () => {
+  await mount();
+  expect(button("Написати відгук")).toBeUndefined();
+  await click(button("Показати, куди натискати"));
+  expect(container.querySelector(".guide-panel h2").textContent).toBe("Що хочете зробити?");
+  expect(container.querySelectorAll(".guidance-goals li")).toHaveLength(6);
+  expect(button("Призначити й провести тест")).toBeDefined();
+  expect(localStorage.getItem("psy_workspace:verified-a:guide-intro:v1")).toBe("1");
+  expect(localStorage.length).toBe(1);
+  await click(container.querySelector('[aria-label="Закрити інструкцію"]'));
+  expect(button("Написати відгук")).toBeUndefined();
+  await mount(first, false);
+  await mount();
+  expect(button("Написати відгук")).toBeUndefined();
+  await click(button("Робочий стіл"));
+  expect(button("Написати відгук")).toBeDefined();
+  await mount(second);
+  expect(button("Показати, куди натискати")).toBeDefined();
+  expect(localStorage.getItem("psy_workspace:verified-b:guide-intro:v1")).toBeNull();
+});
+
+test("failed localStorage write still allows dismissing introductions for this session", async () => {
+  vi.spyOn(localStorage, "setItem").mockImplementation(() => { throw new Error("storage"); });
+  await mount();
+  await click(button("Працювати самостійно", container.querySelector(".guide-intro")));
+  await mount(first, false);
+  await mount();
+  expect(button("Показати, куди натискати")).toBeUndefined();
+  await mount(second);
+  expect(button("Показати, куди натискати")).toBeDefined();
+});
+
+test("form topic takes precedence, retains the form and resets on account change", async () => {
+  await mount();
+  const textarea = container.querySelector("textarea");
+  await act(() => fireEvent.change(textarea, { target: { value: "Синтетичний текст" } }));
+  const launch = container.querySelector(".guide-form-trigger");
+  await click(launch);
+  const panel = container.querySelector(".guide-panel");
+  expect(panel.querySelector("h2").textContent).toBe("Взяти, виконати або перевірити задачу");
+  expect(panel.textContent).toContain("Здати на перевірку");
+  await click(button("Усі теми", panel));
+  expect(panel.querySelector("h2").textContent).toBe("Усі теми");
+  await click(button("Перші кроки", panel));
+  expect(document.activeElement.textContent).toBe("Перші кроки");
+  await act(() => document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {
+    key: "Escape", bubbles: true, cancelable: true,
+  })));
+  expect(container.querySelector(".guide-panel")).toBeNull();
+  expect(container.querySelector("textarea")).toBe(textarea);
+  expect(textarea.value).toBe("Синтетичний текст");
+  await click(launch);
+  await mount(second);
+  expect(container.querySelector(".guide-panel")).toBeNull();
+});
+
+test("guidance text only resolves explicit, unique keys", () => {
+  const keys = articles.flatMap(({ steps }) => steps.map(({ guide }) => guide).filter(Boolean));
+  expect(keys.length).toBeGreaterThan(0);
+  expect(new Set(keys).size).toBe(keys.length);
+  expect(guidanceText()).toBeUndefined();
+  expect(guidanceText("unknown")).toBeUndefined();
+  expect(guidanceText("people.search")[0]).toContain("Пошук");
+  expect(availableGoals({ workspace: false }).map(({ id }) => id)).not.toContain("report");
+  expect(availableGoals({ workspace: false }).map(({ id }) => id)).toEqual(expect.arrayContaining(["test", "paper", "event-update"]));
+  expect(availableGoals({ workspace: false }).map(({ id }) => id)).not.toContain("person-report");
+  expect(availableGoals({ workspace: true }).map(({ id }) => id)).toContain("person-report");
+  expect(availableGoals({}, "registry").map(({ id }) => id)).not.toContain("registry");
+  expect(availableGoals({ registryGuidance: true }, "registry").map(({ id }) => id)).toContain("registry");
+});
+
+test("late or unrelated responses cannot confirm a step", () => {
+  const token = Symbol("active");
+  const visit = { token, goal: goals.find(({ id }) => id === "visit"), records: { visit: "morning", person: "chosen" }, confirmed: {} };
+  expect(acceptGuidance(visit, Symbol("old"), "attempt.review", { visit: "morning" })).toBe(visit);
+  expect(acceptGuidance(visit, token, "attempt.review", { visit: "afternoon" })).toBe(visit);
+  const optional = acceptGuidance(visit, token, "attempt.review", { visit: "morning", person: undefined });
+  expect(optional.records.person).toBe("chosen");
+  expect(acceptGuidance(optional, token, "attempt.review", { visit: "morning", person: "other" })).toBe(optional);
+  expect(acceptGuidance(visit, token, "event.plan", { visit: "morning" })).toBe(visit);
+  expect(acceptGuidance(visit, token, "attempt.review", { visit: "morning", attempt: "reviewed" })).toMatchObject({
+    confirmed: { "attempt.review": true }, records: { visit: "morning", attempt: "reviewed" },
+  });
+  const plan = { token, goal: goals.find(({ id }) => id === "plan"), records: { visit: "original" }, confirmed: {} };
+  expect(acceptGuidance(plan, token, "plan.contact", { visit: "different", nextVisit: "next" })).toBe(plan);
+  expect(acceptGuidance(plan, token, "plan.contact", { visit: "original", nextVisit: "next" })).toMatchObject({
+    confirmed: { "plan.contact": true }, records: { visit: "original", nextVisit: "next" },
+  });
+});
+
+function Points() {
+  const [disabled, setDisabled] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setDisabled(!disabled)}>Змінити доступність</button>
+      <section>
+        <GuideSlot goals="people" action="Відкрийте список." target="demo" />
+        <button type="button" data-guide="demo" aria-describedby="previous" disabled={disabled}>Наступний елемент</button>
+      </section>
+      <section hidden>
+        <GuideSlot goals="people" action="Прихований крок" priority={99} />
+      </section>
+    </>
+  );
+}
+
+test("a hidden slot cannot win and disabling a target removes the outline and restores ARIA", async () => {
+  await act(() => root.render(<MemoryRouter><WorkspaceGuide user={first}>
+    <GuideDashboardInvite />
+    <Points />
+  </WorkspaceGuide></MemoryRouter>));
+  await click(button("Показати, куди натискати"));
+  await click(button("Знайти людину"));
+  await click(button("Почати покроково"));
+  const hint = container.querySelector(".guidance-hint");
+  expect(hint.textContent).toContain("Відкрийте список.");
+  expect(hint.textContent).not.toContain("Прихований крок");
+  expect(hint.textContent).not.toContain("Відкриється картка вибраної людини");
+  const target = button("Наступний елемент");
+  expect(target.classList.contains("guidance-target")).toBe(true);
+  expect(target.getAttribute("aria-describedby")).toMatch(/^previous /);
+  await click(button("Змінити доступність"));
+  expect(target.classList.contains("guidance-target")).toBe(false);
+  expect(target.getAttribute("aria-describedby")).toBe("previous");
+  await click(button("Змінити доступність"));
+  expect(target.classList.contains("guidance-target")).toBe(true);
+});

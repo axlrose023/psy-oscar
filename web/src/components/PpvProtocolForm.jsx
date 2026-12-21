@@ -1,3 +1,4 @@
+import { GuideTrigger } from "../help/Guide.jsx";
 import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
 import RespondentDocumentDraft, { CaseDocumentHeading, CaseMaterialSelect } from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
@@ -193,6 +194,7 @@ function PpvProtocolFormFields({
             )}
           </div>
           <div className="ef-head-right">
+            <GuideTrigger topic="selection-materials" capabilities={{ materialWrite: canEdit }} />
             <button className="drawer-close" onClick={onClose}>
               ×
             </button>

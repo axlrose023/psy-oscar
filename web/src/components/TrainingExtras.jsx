@@ -82,7 +82,7 @@ export function Materials({ plan, onClose }) {
     }
   }
   return (
-    <AdaptiveDrawer title="Матеріали теми" onClose={onClose} busy={r.busy}>
+    <AdaptiveDrawer title="Матеріали теми" guideTopic="training" onClose={onClose} busy={r.busy}>
       <div className="drawer-body training-extras">
         <h3>{plan.topic}</h3>
         <p className="hint">

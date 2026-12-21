@@ -1,3 +1,6 @@
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
 import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
@@ -83,6 +86,7 @@ function TestResultFormFields({
   const [notes, setNotes] = useState("");
   const [owner, setOwner] = useState(null);
   const [storedMethodic, setStoredMethodic] = useState(null);
+  const [loadedResult, setLoadedResult] = useState(null);
   const [methodicChange, setMethodicChange] = useState(null);
 
   // редагувати може лише автор запису або адміністратор — решті показуємо перегляд
@@ -126,6 +130,7 @@ function TestResultFormFields({
       testingApi
         .getResult(resultId)
         .then((r) => {
+          setLoadedResult(r.id);
           setHasScan(!!r.scan_type);
           setOwner(r.psychologist || null);
           setStoredMethodic(r.methodic || null);
@@ -203,7 +208,10 @@ function TestResultFormFields({
     return freeResult.trim() ? { Результат: freeResult.trim() } : null;
   }
 
+  const guidanceAction = useGuidanceAction();
   async function save() {
+    const confirm = guidanceAction("screen.result");
+    const paperConfirmed = guidanceAction("paper.save");
     if (dateInput.current?.reportValidity() === false) return;
     if (!respondentId) {
       setError("Оберіть респондента");
@@ -274,6 +282,8 @@ function TestResultFormFields({
         saved = await testingApi.updateResult(resultId, shared);
       }
       const savedResult = { id: saved?.id, attempt: isNew && mode === "answers" };
+      if (saved?.id && sourceEvent?.id) confirm({ event: sourceEvent.id, result: saved.id, person: respondentId });
+      if (saved?.id) paperConfirmed({ result: saved.id, person: respondentId });
       onSaved?.({ tab: "results", ...savedResult });
       onClose("saved", savedResult);
     } catch (err) {
@@ -305,7 +315,7 @@ function TestResultFormFields({
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer">
+      <aside className="drawer" id="test-result-drawer">
         <div className="drawer-head">
           <div className="ef-head-left">
             <span className="ef-head-title">
@@ -316,13 +326,24 @@ function TestResultFormFields({
             )}
           </div>
           <div className="ef-head-right">
-            <button className="drawer-close" aria-label="Закрити" onClick={onClose}>
+            <GuideTrigger topic="results" capabilities={{ manualWrite: canEdit && !loading }} />
+            <button className="drawer-close" aria-label="Закрити" data-guide="paper.close" onClick={onClose}>
               ×
             </button>
           </div>
         </div>
 
         <div className="drawer-body">
+          <GuideSlot goals="paper" number={2} enabled={isNew && !loading}
+            record="result" recordId={resultId} person={respondentId}
+            action="Звірте людину й методику. Виберіть перенесення відповідей або готових показників." />
+          <GuideSlot goals="paper" number={4} enabled={!isNew && !loading && loadedResult === resultId}
+            record="result" recordId={resultId} person={respondentId}
+            target="paper.close" targetScope="test-result-drawer"
+            action="Звірте людину, дату й збережені показники. Щоб повернутися до списку, натисніть «Закрити»." />
+          <GuideSlot goals="screen" number={4} enabled={!!sourceEvent?.id && canEdit && !loading}
+            record="event" recordId={sourceEvent?.id}
+            action="Звірте людину, методику й дату. Перенесіть дані з бланка та натисніть «Зберегти»." />
           <CaseLink kind="result" id={resultId} onOpen={() => onClose("navigate")} />
           {hasScan && (
             <button className="btn ghost small" onClick={downloadScan}>

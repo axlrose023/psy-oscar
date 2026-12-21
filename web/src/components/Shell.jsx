@@ -1,61 +1,14 @@
+import { GuidanceFallback } from "../help/Guidance.jsx";
 import {useProcessWorkspace} from "../lib/use-process-workspace.js";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import Icon, { OscarLogo } from "./Icon.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
+import { useGuide } from "../help/guide-context.js";
 import { FeedbackButton } from "./ProductFeedback.jsx";
 import UiPreferencesDialog from "./UiPreferencesDialog.jsx";
+import { workspaceNavigation } from "../lib/workspace-navigation.js";
 import { accountKey, useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
-
-const links = [
-  { to: "/", label: "Робочий стіл", icon: "home" },
-  { to: "/respondents", label: "Особовий склад", icon: "people" },
-  {
-    label: "Тестування",
-    icon: "survey",
-    children: [
-      { to: "/questionnaires", label: "Призначені тестування" },
-      { to: "/testing?tab=results", label: "Результати тестування" },
-      { to: "/questionnaires?tab=catalog", label: "Каталог методик" },
-    ],
-  },
-  {
-    label: "Документи",
-    icon: "chart",
-    children: [
-      { to: "/reports", label: "Звіти", workspaceOnly: true },
-      { to: "/selection", label: "Справи ППВ" },
-      { to: "/testing?tab=interviews", label: "Психодіагностичні бесіди" },
-      { to: "/testing?tab=certificates", label: "Довідки ППВ" },
-      { to: "/testing?tab=protocols", label: "Протоколи ППВ" },
-    ],
-  },
-  {
-    label: "Планування",
-    icon: "calendar",
-    children: [
-      { to: "/planning", label: "Календар заходів" },
-      { to: "/planning/ppsp", label: "Облік ППсП", workspaceOnly: true },
-    ],
-  },
-  { to: "/tasks", label: "Задачі", icon: "task" },
-  { to: "/psychologists", label: "Психологи", icon: "people", adminOnly: true },
-];
-
-const directionLinks = [
-  { to: "/selection", label: "Справи ППВ" },
-  { to: "/planning/ppsp", label: "Облік ППсП", workspaceOnly: true },
-  { to: "/adaptation", label: "Адаптація" },
-];
-
-const processLinks = links.flatMap((item) => {
-  if (item.label === "Особовий склад")
-    return [item, { label: "Напрями роботи", icon: "book", children: directionLinks }];
-  if (item.label === "Документи")
-    return [{ ...item, label: "Документи й звіти", children: item.children.filter((c) => c.to !== "/selection") }];
-  if (item.label === "Планування")
-    return [{ to: "/planning", label: item.label, icon: item.icon }];
-  return [item];
-});
 
 function useNavigationDisclosure({ remember = false, dismissOutside = true } = {}) {
   const [open, setOpenState] = useState(() => {
@@ -127,9 +80,10 @@ export function TopBar({
       .filter(Boolean)
       .join(" ") || currentUser?.username;
   return (
-    <header className="topbar">
+    <header id="oscar-topbar" className="topbar">
       <button
         className="shell-icon-button"
+        data-guide="navigation.toggle"
         ref={navigationTrigger}
         onClick={onToggleNavigation}
         aria-expanded={expanded}
@@ -145,6 +99,7 @@ export function TopBar({
       >
         <OscarLogo />
       </NavLink>
+      <GuideTrigger topbar />
       <FeedbackButton />
       <div className="topbar-account" ref={menuRef} {...dismissal}>
         <button
@@ -242,9 +197,18 @@ function matches(to, location) {
     ? tab === new URLSearchParams(query).get("tab")
     : path !== "/questionnaires" || tab !== "catalog";
 }
-export function Sidebar({ role, expanded, mobile = false, onNavigate, onDismiss, canManageStaff,currentUser }) {
+export function Sidebar(props) {
+  const guide = useGuide();
+  return guide ? <SidebarNavigation {...props} pilot={guide.processes} /> : <StandaloneSidebar {...props} />;
+}
+
+function StandaloneSidebar(props) {
+  const pilot = useProcessWorkspace(props.currentUser, { retainNavigation: true });
+  return <SidebarNavigation {...props} pilot={pilot} />;
+}
+
+function SidebarNavigation({ pilot, role, expanded, mobile = false, onNavigate, onDismiss, canManageStaff }) {
   const { enabled } = useClinicalWorkflow();
-  const pilot = useProcessWorkspace(currentUser, { retainNavigation: true });
   const location = useLocation();
   const { open, setOpen, ref, id, dismissal } = useNavigationDisclosure({
     remember: true,
@@ -261,15 +225,11 @@ export function Sidebar({ role, expanded, mobile = false, onNavigate, onDismiss,
   return (
     <aside className={`sidebar ${expanded ? "is-expanded" : ""}`} ref={ref}>
       <nav id="main-navigation" aria-label="Основна навігація">
-        {(pilot ? processLinks : links)
-          .filter((x) => !x.adminOnly || role === "admin" || (x.to === "/psychologists" && canManageStaff))
-          .map((x) => ({
-            ...x,
-            children: x.children?.filter(
-              (child) => !child.workspaceOnly || enabled,
-            ),
-          }))
-          .map((item) => {
+        {mobile && expanded && <GuidanceFallback inMenu openGroup={open} navigationOpen
+          mode={pilot ? "processes" : enabled ? "workspace" : "basic"} />}
+        {workspaceNavigation({
+          processes: pilot, workspace: enabled, staff: role === "admin" || canManageStaff,
+        }).map((item) => {
             const active = item.children
               ? item.children.some((x) => matches(x.to, location))
               : matches(item.to, location);
@@ -286,6 +246,7 @@ export function Sidebar({ role, expanded, mobile = false, onNavigate, onDismiss,
                     <button
                       className={`nav-item ${active ? "active" : ""}`}
                       aria-label={item.label}
+                      data-guide={item.label}
                       title={item.label}
                       aria-expanded={isOpen}
                       aria-controls={isOpen ? flyoutId : undefined}
@@ -305,6 +266,7 @@ export function Sidebar({ role, expanded, mobile = false, onNavigate, onDismiss,
                         {item.children.map((child) => (
                           <Link
                             key={child.to}
+                            data-guide={child.to}
                             to={child.to}
                             className={
                               matches(child.to, location) ? "active" : ""
@@ -325,6 +287,7 @@ export function Sidebar({ role, expanded, mobile = false, onNavigate, onDismiss,
                   </>
                 ) : (
                   <NavLink
+                    data-guide={item.to}
                     to={item.to}
                     end
                     className={`nav-item ${active ? "active" : ""}`}
@@ -344,9 +307,6 @@ export function Sidebar({ role, expanded, mobile = false, onNavigate, onDismiss,
             );
           })}
       </nav>
-      <div className="sidebar-bottom">
-        <span className="sidebar-signature">Oscar</span>
-      </div>
     </aside>
   );
 }

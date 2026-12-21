@@ -1,3 +1,4 @@
+import { GuideSlot } from "../help/Guidance.jsx";
 import { useId, useState } from "react";
 import Icon from "./Icon.jsx";
 import { EVENT_STATUSES } from "../lib/planning-calendar.js";
@@ -46,7 +47,10 @@ export default function PlanningFilters({ activeCount, groupStudy, onToggleGroup
   return (
     <div className="planning-extra-filters">
       <div className="planning-filter-tools">
-        <button type="button" className="planning-filter-tool" aria-pressed={groupStudy} onClick={onToggleGroupStudy}>
+        <GuideSlot goals="group" target="planning.group"
+          action={groupStudy ? "Виберіть захід СПД або груповий скринінг за потрібну дату."
+            : "Натисніть «Дослідження підрозділів» і знайдіть потрібний захід."} />
+        <button type="button" className="planning-filter-tool" data-guide="planning.group" aria-pressed={groupStudy} onClick={onToggleGroupStudy}>
           <Icon name={groupStudy ? "check" : "people"} size={16} /> Дослідження підрозділів
         </button>
         <button type="button" className="planning-filter-tool" aria-expanded={expanded} aria-controls={id} onClick={() => setExpanded(!expanded)}>

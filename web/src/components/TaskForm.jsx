@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import KyivDeadlineField from "./KyivDeadlineField.jsx";
 import { loadCalendarEvents, formatPlanningDate } from "../lib/planning-calendar.js";
 import { kyivDateTime, kyivDeadline } from "../lib/dates.js";
@@ -287,7 +291,10 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
     loadTaskHistory(true);
   }
 
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
   async function handleCreate() {
+    const confirm = guidanceAction("task.create");
     if (deadlineDate.current?.reportValidity() === false) return;
     if (!title.trim()) { setError("Назва обов'язкова"); return; }
     setSaving(true); setError(null);
@@ -298,6 +305,7 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
         assigned_to_ids: selectedIds.length ? selectedIds : null,
         parent_task_id: parentId || null,
       });
+      if (saved?.id) confirm({ task: saved.id });
       onSaved?.(saved);
     } catch (e) { setError(e.message); }
     finally { setSaving(false); }
@@ -322,6 +330,8 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
   }
 
   async function handleAction(action, userId) {
+    const key = action === "complete_subtask" ? "complete" : action;
+    const confirm = guidanceAction("task." + key);
     setSaving(true); setError(null);
     try {
       let updated;
@@ -343,6 +353,8 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
         onSaved?.(); return;
       }
       if (updated) {
+        const expectedStatus = { start: "in_progress", submit: "under_review", complete_subtask: "completed", approve: "completed" }[action];
+        if (expectedStatus && updated.status === expectedStatus) confirm({ task: taskId });
         if (action === "assign" || action === "unassign") {
           try {
             setTask(await tasksApi.get(taskId));
@@ -414,12 +426,29 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
             {!isNew && task && <div className="drawer-id" style={{ fontSize:11, color:"var(--text-faint)", marginTop:2 }}>#{task.id?.slice(0,8)}</div>}
           </div>
           <div style={{ display:"flex", alignItems:"center", gap:10 }}>
+            <GuideTrigger topic="tasks" capabilities={{
+              taskCreate: isNew && readReady,
+              taskAssign: isNew ? isAdmin || !!currentUser?.can_manage_staff : task?.can_review && !isReadOnly,
+              taskReview: task?.can_review && status === "under_review",
+              taskWork: isAssignee && ["assigned", "revision_requested", "in_progress"].includes(status),
+              taskLinks: canCompleteSubtask || (!!task && !isCompleted && !isReadOnly),
+            }} />
             {task && <TaskStatusBadge status={task.status} />}
             <button className="drawer-close" aria-label="Закрити панель задачі" onClick={() => leave(onClose)}>✕</button>
           </div>
         </div>
 
         <div className="drawer-body">
+          <GuideSlot goals="work" number={3} enabled={!!task && !loading}
+            action="Ви відкрили задачу. Звірте строк і поточний статус." />
+          <GuideSlot goals="task" number={2} record="task" recordId={taskId} bindRecord
+            enabled={readReady && !loading}
+            action={guidance?.run?.confirmed["task.submit"] ? "Задачу передано на перевірку. Звірте статус."
+              : isNew ? "Введіть «Назва задачі», за потреби вкажіть строк. Натисніть «Створити»."
+              : isAssignee && status === "assigned" ? "Звірте строк і натисніть «Взяти в роботу»."
+              : isAssignee && status === "in_progress" && !isSubtask ? "Після виконання додайте результат і натисніть «Здати на перевірку»."
+              : task?.can_review && status === "under_review" ? "Перевірте результат і оберіть доступну дію перевірки."
+              : "Звірте статус, строк і доступні дії в задачі."} />
           {loading && <div style={{ textAlign:"center", padding:"40px 0", color:"var(--text-faint)", fontSize:13 }}>Завантаження…</div>}
           {error && <p className="ef-error" role="alert">{error} {!readReady && <button className="text-btn" onClick={() => setReload((n) => n + 1)}>Повторити</button>}</p>}
           {savedNotice && !detailsDirty && <p role="status" className="qt-notice">{savedNotice}</p>}

@@ -1,3 +1,6 @@
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import { useEffect, useRef, useState } from "react";
 import { groupStudies } from "../api/index.js";
 import ConfirmDialog from "./ConfirmDialog.jsx";
@@ -55,7 +58,9 @@ export default function ClimateCollection({ id }) {
     };
   }, [id]);
 
+  const guidanceAction = useGuidanceAction();
   async function create(event) {
+    const confirm = guidanceAction("climate.issue");
     event.preventDefault();
     if (busy) return;
     setError("");
@@ -65,6 +70,7 @@ export default function ClimateCollection({ id }) {
       pending.current ??= await makeBatch(Number(count));
       const batch = pending.current;
       const next = await groupStudies.issueClimate(id, batch.digests);
+      if (next.status === "open") confirm({ event: id });
       setState(next);
       setLinks(batch.text);
       pending.current = null;
@@ -76,11 +82,14 @@ export default function ClimateCollection({ id }) {
   }
 
   async function close() {
+    const confirm = guidanceAction("climate.close");
     setBusy(true);
     setError("");
     setMessage("");
     try {
-      setState(await groupStudies.closeClimate(id));
+      const next = await groupStudies.closeClimate(id);
+      if (next.status === "closed") confirm({ event: id });
+      setState(next);
       pending.current = null;
       setLinks("");
       setConfirm(false);
@@ -106,6 +115,11 @@ export default function ClimateCollection({ id }) {
   return (
     <section className="ef-block group-study">
       <h3>Взаємини та психологічна підтримка</h3>
+      <GuideSlot goals="group" number={3} record="event" recordId={id} priority={24} enabled={!!state}
+        action={state?.status === "closed" ? "Збір завершено. Перевірте доступний підсумок."
+          : state?.can_issue ? "Вкажіть кількість і створіть окремі посилання. Скопіюйте їх перед закриттям."
+          : state?.can_close ? "Коли збір завершено, виберіть «Завершити збір»." : "Перевірте повідомлення про стан збору."} />
+      <GuideTrigger topic="group" capabilities={{ climateIssue: state?.can_issue, climateClose: state?.can_close }} />
       <p className="hint">
         Коротке анонімне опитування за окремими запитаннями додатка А. Зведення
         доступне після завершення збору.

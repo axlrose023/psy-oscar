@@ -1,3 +1,7 @@
+import { useGuidance } from "../help/guidance-context.js";
+import { useGuidanceAction } from "../help/guidance-context.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import KyivDeadlineField from "./KyivDeadlineField.jsx";
 import useTrainingUnits from "../hooks/useTrainingUnits.js";
 import useRecordPage from "../hooks/useRecordPage.js";
@@ -464,6 +468,7 @@ export default function EventForm({
     return { ...payload, command_id: saveCommand.current.key };
   }
   async function correctAdditional() {
+    const confirm = guidanceAction("other.save");
     const problem = additionalError(workDetails, correctedCount);
     if (problem) { setError(problem); return; }
     setSaving(true);
@@ -476,6 +481,7 @@ export default function EventForm({
         specialist_recipient_id: recipientId,
         actual_count: correctedCount === "" ? null : Number(correctedCount),
       }));
+      confirm({ event: eventId });
       onSaved?.(updated);
       onClose();
     } catch (err) {
@@ -486,11 +492,13 @@ export default function EventForm({
     }
   }
   async function correctRecovery() {
+    const confirm = guidanceAction("recovery.save");
     if (!validRecoveryDuration()) return;
     setSaving(true);
     setError(null);
     try {
       const v = await recovery.save(eventId, recoveryBody);
+      confirm({ event: eventId });
       setProfile(v);
       setProfileData({ ...v.data, actual_count: v.actual_count });
       setProfileDirty(false);
@@ -503,7 +511,20 @@ export default function EventForm({
       setSaving(false);
     }
   }
+  const guidanceAction = useGuidanceAction();
+  const guidance = useGuidance();
+  const confirmedScreenResult = guidance?.run?.confirmed["screen.result"] &&
+    guidance.run.records.result;
+  const returnedScreenResult = confirmedScreenResult && results.items.find(
+    (item) => item.id === confirmedScreenResult || item.attempt_id === confirmedScreenResult,
+  );
+  const recoveryWaiting = isRecovery && (!profile || Boolean(profile.error));
+  const additionalBlocker = isAdditional && additionalError(workDetails);
+  const goalActivity = { screen: "screening", group: "spd", recovery: "recovery", other: "other", training: "ppsp" }[guidance?.run?.goal.id];
+  const chooseActivity = goalActivity && activity !== goalActivity;
+  const activityLabel = ACTIVITY_TYPES.find((type) => type.value === goalActivity)?.full;
   async function save(publishStatus) {
+    const confirm = guidanceAction("event.plan");
     if (eventDateInput.current?.reportValidity() === false || deadlineDateInput.current?.reportValidity() === false) return;
     const workError = isAdditional && !calendarEntryOnly && additionalError(workDetails);
     if (workError) { setError(workError); return; }
@@ -602,6 +623,7 @@ export default function EventForm({
       const savedEvent = isNew
         ? await eventsApi.create(command)
         : await eventsApi.update(eventId, command);
+      if (savedEvent.status === "planned") confirm({ event: savedEvent.id });
       onSaved?.(savedEvent);
       onClose();
     } catch (err) {
@@ -664,11 +686,13 @@ export default function EventForm({
     : workDetails;
   const completionError = isAdditional ? additionalError(completionWork, actualInput) : "";
   async function runAction() {
+    const confirm = guidanceAction("event.complete");
     if (moveDateInput.current?.reportValidity() === false) return;
     if (!eventId || !actionDialog) return;
     setSaving(true);
     setError(null);
     const type = actionDialog;
+    const confirmChange = guidanceAction("event.change");
     const command = {
       command_id: actionForm.key,
       expected_revision: eventData.schedule_revision,
@@ -737,6 +761,8 @@ export default function EventForm({
       } else if (type === "delete") {
         await eventsApi.delete(eventId);
       }
+      if (type === "complete" && saved?.status === "completed") confirm({ event: eventId });
+      if (saved?.id && (type === "postpone" || type === "cancel")) confirmChange({ event: saved.id });
       setActionDialog(null);
       onSaved?.(saved);
       onClose();
@@ -791,6 +817,7 @@ export default function EventForm({
         <aside className="drawer">
           <div className="drawer-head">
             <h2>Захід у календарі</h2>
+            <GuideTrigger topic="calendar" capabilities={{}} />
             <button
               className="drawer-close"
               aria-label="Закрити"
@@ -827,8 +854,23 @@ export default function EventForm({
             {!isNew && <span className="ef-head-id">{displayId}</span>}
           </div>
           <div className="ef-head-right">
+            <GuideTrigger
+              topic={activity === "screening" ? "screening" : activity === "spd" ? "group"
+                : isRecovery || isAdditional ? "recovery-work" : isTraining && workspaceEnabled ? "training" : "calendar"}
+              capabilities={{
+                eventCreate: isNew && !loading,
+                scheduleStaff: canSchedule,
+                eventMove: !!eventData && isActive && !isReadOnly,
+                eventComplete: !!eventData && isActive && !isReadOnly && !individualCare && !calendarEntryOnly,
+                screeningAssign: screening && !!testRespondent && !eventData?.is_archived && eventData?.status !== "cancelled",
+                eventCorrect: status === "completed" && !!(recoveryEditable || (isAdditional && eventData?.can_archive_professional)),
+              }}
+            />
             {!isNew && <StatusBadge status={status} />}
+            <GuideSlot goals="report" number={3} enabled={fromReport} target="event.report"
+              action="Перевірте цей захід. Натисніть «До звіту», щоб повернутися до показника." />
             <button
+              data-guide={fromReport ? "event.report" : undefined}
               className={fromReport ? "btn ghost small" : "drawer-close"}
               aria-label={fromReport ? undefined : "Закрити панель заходу"}
               data-dialog-cancel={fromReport || undefined}
@@ -841,6 +883,18 @@ export default function EventForm({
 
         {/* ── BODY ── */}
         <div className="drawer-body">
+          <GuideSlot goals="event-update event" number={2} enabled={!!eventData && !isNew} record="event" recordId={eventId}
+            action={isActive && !isReadOnly && !eventData.is_archived
+              ? "Звірте захід. Виберіть «Перенести», «Скасувати» або доступну дію завершення."
+              : "Звірте поточний статус. Дії залежать від стану заходу та ваших прав."} />
+          <GuideSlot goals="work" number={3} enabled={!!eventData && !loading}
+            action="Ви відкрили захід. Звірте дату й поточний статус." />
+          <GuideSlot goals="event screen group recovery other training" number={2} enabled={isNew && !loading && (!content.trim() || !!error || !!chooseActivity)}
+            target={!error ? chooseActivity ? "event.type." + goalActivity : "event.content" : undefined}
+            action={error ? "Виправте помилку, зазначену у формі, та повторіть ту саму дію."
+              : chooseActivity ? `Оберіть вид заходу «${activityLabel}».`
+              : "Звірте дату й учасників. Вкажіть «Зміст заходу»."}
+            expected={!error ? "Після збереження відкриється календар або список." : undefined} />
           <CaseLink kind="event" id={eventId} onOpen={onClose} />
           {eventData?.activity_type === "adaptation" && adaptationLink?.eventId === eventData.id && (
             <button
@@ -888,6 +942,12 @@ export default function EventForm({
             ) : groupMethod && (eventData || error) ? (
               <p role="alert">Запис недоступний.</p>
             ) : null}
+          <GuideSlot goals="screen" number={3} record="event" recordId={eventId} bindRecord
+            enabled={!!eventData && screening && !returnedScreenResult && !eventData.is_archived && eventData.status !== "cancelled"}
+            target={testRespondent && !guidance?.run?.confirmed["screen.result"] ? "screen.paper" : undefined}
+            action={confirmedScreenResult ? "Результат збережено. Дочекайтеся оновлення блоку «Внесено за цим заходом»."
+              : testRespondent ? "Звірте респондента. Виберіть «Внести результат із бланка» або «Призначити тестування»."
+              : "Виберіть респондента. Для безіменної групи відкрийте «Групові дослідження»."} />
           {screening && lostTestPerson && (
             <p role="status">Обраний учасник більше не бере участі в заході.</p>
           )}
@@ -939,7 +999,7 @@ export default function EventForm({
                 </button>
                 {onScreeningResult && eventData.activity_type === "screening" && (
                   <button type="button" className="btn ghost small" disabled={!testRespondent}
-                    onClick={() => onScreeningResult(eventData, testRespondent)}>
+                    data-guide="screen.paper" onClick={() => onScreeningResult(eventData, testRespondent)}>
                     Внести результат із бланка
                   </button>
                 )}
@@ -1097,6 +1157,7 @@ export default function EventForm({
                       <div
                         key={a.value}
                         role="radio"
+                        data-guide={"event.type." + a.value}
                         aria-checked={activity === a.value}
                         aria-disabled={isReadOnly || recoveryTargetLocked}
                         tabIndex={isReadOnly || recoveryTargetLocked ? -1 : 0}
@@ -1149,7 +1210,7 @@ export default function EventForm({
                 </div>}
                 <label className="field">
                   <span className="field-label">Зміст заходу</span>
-                  <textarea
+                  <textarea data-guide="event.content"
                     className="textarea"
                     rows={3}
                     value={content}
@@ -1379,6 +1440,11 @@ export default function EventForm({
               {/* ── Що внесено за цим заходом ── */}
               {!isNew && hasLinked && (
                   <div className="ef-block">
+                    <GuideSlot goals="screen" number={5} record="event" recordId={eventId}
+                      enabled={!!returnedScreenResult} target="screen.saved"
+                      action={isActive
+                        ? "Перевірте результат і внесіть дані решти учасників. Після проведення заходу натисніть «Виконано» й укажіть фактичну кількість."
+                        : "Перевірте результат у блоці «Внесено за цим заходом»."} />
                     <div ref={resultHeading} tabIndex={-1} className="ef-block-label">Внесено за цим заходом</div>
                     <ul className="event-linked-records">
                       {results.items.map((r) => (
@@ -1400,6 +1466,7 @@ export default function EventForm({
                             {r.attempt_id ? (
                               <button
                                 id={"event-attempt-" + r.attempt_id}
+                                data-guide={r === returnedScreenResult ? "screen.saved" : undefined}
                                 type="button"
                                 className="text-btn"
                                 onClick={() => leaveProfile(() =>
@@ -1410,6 +1477,7 @@ export default function EventForm({
                               </button>
                             ) : eventData.activity_type === "screening" && onScreeningResult ? (
                               <button id={"event-result-" + r.id} type="button" className="text-btn"
+                                data-guide={r === returnedScreenResult ? "screen.saved" : undefined}
                                 onClick={() => onScreeningResult(eventData, r.respondent?.id, r.id)}>
                                 {r.methodic?.short_name || r.methodic?.name}
                               </button>
@@ -1617,6 +1685,8 @@ export default function EventForm({
               {/* Нова форма */}
               {isNew && (
                 <>
+                  <GuideSlot goals="event screen group recovery other training" number={2} enabled={!!content.trim() && !error && !saving && !chooseActivity} target="event.plan"
+                    action="Звірте дату, вид заходу й учасників. Натисніть «Запланувати»." />
                   <button
                     className="btn ghost"
                     onClick={() => leaveProfile(onClose)}
@@ -1633,6 +1703,7 @@ export default function EventForm({
                   </button>
                   <button
                     className="btn primary"
+                    data-guide="event.plan"
                     onClick={() => save("planned")}
                     disabled={saving}
                   >
@@ -1720,10 +1791,18 @@ export default function EventForm({
                   >
                     {saving ? "…" : "Зберегти"}
                   </button>
-                  {!individualCare && <button
+                  <GuideSlot goals={isTraining ? "training" : isAdditional ? "other" : "recovery"} number={4}
+                    enabled={!individualCare && (isTraining || isAdditional || isRecovery) && !calendarEntryOnly}
+                    record="event" recordId={eventId} bindRecord
+                    target={recoveryWaiting || additionalBlocker || (isRecovery && invalidMinutes) || saving ? undefined : "event.complete"}
+                    action={saving ? "Зачекайте, поки збережуться зміни."
+                      : recoveryWaiting ? (profile?.error ? "Перевірте повідомлення в блоці «Професійний запис відновлення»." : "Дочекайтеся завантаження професійного запису.")
+                        : isRecovery && invalidMinutes ? "Вкажіть цілу тривалість від 1 до 1440 хвилин або залиште поле порожнім."
+                          : additionalBlocker || "Звірте дані про проведений захід і натисніть «Виконано»."} />
+                  {!individualCare && <button data-guide="event.complete"
                     className="btn primary"
                     onClick={() => openAction("complete")}
-                    disabled={saving || (isRecovery && (!profile || Boolean(profile.error)))}
+                    disabled={saving || recoveryWaiting}
                   >
                     ✓ Виконано
                   </button>}

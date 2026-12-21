@@ -1,3 +1,5 @@
+import { GuideSlot } from "../help/Guidance.jsx";
+import { GuideTrigger } from "../help/Guide.jsx";
 import { useEffect, useRef, useState } from "react";
 import {
   Link,
@@ -847,6 +849,10 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           </Link>
         )}
         <h1>{person ? "Зведений звіт респондента" : "Звіти"}</h1>
+        <GuideTrigger topic="reports" capabilities={{
+          summaryReport: Boolean(person && options?.personal?.can_view_summary),
+          issueReport: Boolean(matchingData && data?.value?.can_issue),
+        }} />
         {!person && options && !options.head && (
           <p>Підсумки вашої роботи за вибраний період</p>
         )}
@@ -856,6 +862,13 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           className="workspace-panel report-filters"
           aria-label="Параметри звіту"
         >
+          <GuideSlot goals={person ? "report person-report" : "report"} number={person ? 5 : 2}
+            person={person || undefined} target="report.refresh"
+            action={error ? "Перевірте повідомлення і повторіть оновлення звіту."
+              : matchingData && !refreshing && data.requestKey === requestKey
+              ? person ? "Зведений звіт відкрито. Звірте розділи та скористайтеся «Друк КПС» або поверніться до картки."
+                : "Звіт за вибраними параметрами відкрито. Перегляньте показник і відкрийте його джерело."
+              : "Виберіть період та доступну область. Натисніть «Оновити звіт»."} />
           <div className="report-filter-grid">
             {!person && options?.head && (
               <label className="field">
@@ -960,7 +973,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
               onChange={(values) => patch({ direction: values.join(",") || null })}
               clearLabel="Очистити напрями роботи"
             />
-            <button
+            <button data-guide="report.refresh"
               type="button"
               className="btn ghost small report-refresh"
               disabled={!valid || refreshing}
