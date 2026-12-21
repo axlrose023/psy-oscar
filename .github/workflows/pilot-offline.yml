@@ -1,0 +1,61 @@
+name: Oscar pilot offline release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and verify Linux images
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="oscar-pilot-api:${GITHUB_SHA}"
+          web="oscar-pilot-web:${GITHUB_SHA}"
+          db="oscar-pilot-postgres:${GITHUB_SHA}"
+          cache="oscar-pilot-redis:${GITHUB_SHA}"
+          db_source=$(awk '$1 == "image:" && $2 ~ /^postgres:/ {print $2}' compose.pilot.yml)
+          cache_source=$(awk '$1 == "image:" && $2 ~ /^redis:/ {print $2}' compose.pilot.yml)
+          test -n "$db_source" && test -n "$cache_source"
+          docker build --platform linux/amd64 -f Dockerfile.pilot -t "$api" .
+          docker build --platform linux/amd64 -f web/Dockerfile.pilot -t "$web" web
+          docker pull --platform linux/amd64 "$db_source"
+          docker pull --platform linux/amd64 "$cache_source"
+          docker tag "$db_source" "$db"
+          docker tag "$cache_source" "$cache"
+          for name in "$api" "$web" "$db" "$cache"; do
+            test "$(docker image inspect -f '{{.Os}}/{{.Architecture}}' "$name")" = linux/amd64
+          done
+
+          mkdir -p release
+          git archive --format=tar.gz --output=release/deployment.tar.gz HEAD compose.pilot.yml deploy/pilot
+          printf '%s\n' "$GITHUB_SHA" > release/REVISION
+          for name in "$api" "$web" "$db" "$cache"; do
+            printf '%s %s\n' "$name" "$(docker image inspect -f '{{.Id}}' "$name")" >> release/IMAGES
+          done
+          cat > release/compose.offline.yml <<EOF
+          services:
+            db:
+              image: $db
+              pull_policy: never
+            cache:
+              image: $cache
+              pull_policy: never
+          EOF
+          docker save "$api" "$web" "$db" "$cache" | gzip -1 > release/images.tar.gz
+          (cd release && sha256sum REVISION IMAGES deployment.tar.gz compose.offline.yml images.tar.gz > SHA256SUMS)
+
+      - name: Upload offline release
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscar-pilot-linux-amd64-${{ github.sha }}
+          path: release/
+          compression-level: 0
+          retention-days: 5
