@@ -470,8 +470,18 @@ class QuestionnaireService:
                 .offset((page - 1) * page_size)
             )
         ).all()
+        items = await self.summaries(rows, user)
+        if rows and user.role != UserRole.respondent:
+            from app.api.modules.testing.workflow.service import attempt_assessments
+
+            memberships = await attempt_assessments(
+                self.db, [row.id for row in rows], user
+            )
+            for item in items:
+                if membership := memberships.get(item["id"]):
+                    item["assessment"] = membership
         return {
-            "items": await self.summaries(rows, user),
+            "items": items,
             "total": count,
             "page": page,
             "page_size": page_size,

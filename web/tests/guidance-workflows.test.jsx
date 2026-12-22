@@ -4,7 +4,7 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { adaptation, assignments, care, events, questionnaires, selection, testing, users, workspace } from "../src/api/index.js";
+import { adaptation, assignments, care, events, questionnaires, selection, testing, users, workflow, workspace } from "../src/api/index.js";
 import { AdaptationSection } from "../src/components/Adaptation.jsx";
 import { ResponsibilityPage } from "../src/components/SubjectTransfer.jsx";
 import { CaseJournal } from "../src/pages/SelectionCases.jsx";
@@ -254,6 +254,7 @@ it("separates catalog loading and failure and clears the error after retry", asy
 });
 
 it("opens the handoff article in a visit and waits for the respondent screen", async () => {
+  vi.spyOn(workflow, "attemptAssessment").mockResolvedValue(null);
   vi.spyOn(questionnaires, "detail").mockResolvedValue({
     id: "attempt", status: "assigned", revision: 1, title: "Навчальна редакція",
     respondent_id: "person", respondent_name: "Демо Учасник", care_visit_id: "visit", warnings: [],

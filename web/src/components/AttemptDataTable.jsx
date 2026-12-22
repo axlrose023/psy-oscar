@@ -1,4 +1,5 @@
 import ReadyDataTable from "./ReadyDataTable.jsx";
+import { attemptActionLabel, isActiveAttempt } from "../lib/test-labels.js";
 const labels = {
   assigned: "Призначено",
   in_progress: "Проходиться",
@@ -23,6 +24,7 @@ export default function AttemptDataTable({
           <button className="table-link" onClick={() => onOpen(a)}>
             {a.title}
           </button>
+          {a.assessment && <div className="hint">У наборі · {a.assessment.name}</div>}
         </>
       ),
     },
@@ -76,16 +78,10 @@ export default function AttemptDataTable({
       enableHiding: false,
       cell: ({ row: { original: a } }) => (
         <button
-          className={`btn ${a.status === "assigned" || a.status === "in_progress" ? "primary" : "ghost"} small`}
+          className={`btn ${isActiveAttempt(a) ? "primary" : "ghost"} small`}
           onClick={() => onOpen(a)}
         >
-          {a.status === "scored"
-            ? "Результат"
-            : a.status === "cancelled"
-              ? "Переглянути"
-              : a.status === "in_progress"
-                ? "Продовжити"
-                : "Розпочати"}
+          {attemptActionLabel(a)}
         </button>
       ),
     },

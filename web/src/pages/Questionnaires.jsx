@@ -3,7 +3,7 @@ import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
-import { editionLabel } from "../lib/test-labels.js";
+import { attemptActionLabel, attemptWorkPath, editionLabel, isActiveAttempt } from "../lib/test-labels.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import AttemptDataTable from "../components/AttemptDataTable.jsx";
@@ -33,6 +33,7 @@ import {
   testing,
   supervised,
   visitCalendarOrigin,
+  workflow,
   users,
 } from "../api/index.js";
 import RespondentPicker from "../components/RespondentPicker.jsx";
@@ -118,7 +119,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
   }, [respondentId, refresh, page, status, query, retry, queryKey]);
   function open(a) {
     onOpen?.();
-    navigate(`/questionnaires/${a.id}`, {
+    navigate(attemptWorkPath(a), {
       state: {
         returnTo: pathname + queryString,
         returnState: state,
@@ -274,6 +275,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
                       <button className="table-link" onClick={() => open(a)}>
                         {a.title}
                       </button>
+                      {a.assessment && <div className="hint">У наборі · {a.assessment.name}</div>}
                     </td>
                     <td>
                       <Status value={a.status} />
@@ -286,13 +288,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
                         className={`btn ${a.status === "scored" ? "ghost" : "primary"} small`}
                         onClick={() => open(a)}
                       >
-                        {a.status === "scored"
-                          ? "Результат"
-                          : a.status === "cancelled"
-                            ? "Переглянути"
-                            : a.status === "in_progress"
-                              ? "Продовжити"
-                              : "Розпочати"}
+                        {attemptActionLabel(a)}
                       </button>
                     </td>
                   </tr>
@@ -1282,6 +1278,8 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
     [confirm, setConfirm] = useState(false),
     [launchConfirm, setLaunchConfirm] = useState(false),
     [busy, setBusy] = useState(false);
+  const [launchContext, setLaunchContext] = useState(null);
+  const [contextRetry, setContextRetry] = useState(0);
   const sectionNav = useRef(null);
   const [answerRetry, setAnswerRetry] = useState(0);
   const [answersRequested, setAnswersRequested] = useState(false);
@@ -1326,6 +1324,20 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
       active = false;
     };
   }, [id, answersRequested, answerRetry, answers, data?.calculation]);
+  const activeAttempt = !!data && data.id === id && isActiveAttempt(data);
+  useEffect(() => {
+    if (!activeAttempt) return;
+    let active = true;
+    workflow.attemptAssessment(id).then(
+      (assessment) => {
+        if (active) setLaunchContext({ assessment });
+      },
+      (e) => {
+        if (active) setLaunchContext({ error: e.message });
+      },
+    );
+    return () => { active = false; };
+  }, [activeAttempt, id, contextRetry]);
   useEffect(() => {
     if (!data?.calculation || typeof IntersectionObserver === "undefined")
       return;
@@ -1394,11 +1406,37 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
     setBusy(true);
     setError("");
     try {
-      await supervised.launch(id, visitCalendarOrigin(location.state, data?.care_visit_id));
+      await supervised.launch(
+        id,
+        visitCalendarOrigin(location.state, data.care_visit_id),
+        location.state?.returnTo === `/assessments/${launchContext.assessment?.id}`
+          ? location.state?.returnState?.returnTo
+          : location.state?.returnTo,
+      );
     } catch (e) {
-      setError(e.message);
-      setBusy(false);
       setLaunchConfirm(false);
+      setError(e.message);
+      if (e.status === 409) {
+        setLaunchContext(null);
+        try {
+          setData(await api.detail(id));
+          setContextRetry((n) => n + 1);
+        } catch (refreshError) {
+          setLaunchContext({ error: refreshError.message });
+        }
+      }
+      setBusy(false);
+    }
+  }
+  const assessment = launchContext?.assessment;
+  const canLaunch = launchContext && !launchContext.error &&
+    (!assessment || assessment.next_attempt_id === id);
+  function openAssessment() {
+    const path = `/assessments/${assessment.id}`;
+    if (location.state?.returnTo === path) {
+      navigate(path, { state: location.state.returnState });
+    } else {
+      navigate(path, { state: location.state });
     }
   }
   async function printReport() {
@@ -1827,8 +1865,30 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
               </section>
             </>
           )}
-          {["assigned", "in_progress"].includes(data.status) && (
+          {isActiveAttempt(data) && (
             <>
+              {!launchContext ? (
+                <p role="status" className="hint">Перевіряємо доступний крок тестування…</p>
+              ) : launchContext.error ? (
+                <p role="alert" className="ef-error">
+                  {launchContext.error}{" "}
+                  <button className="text-btn" onClick={() => {
+                    setLaunchContext(null);
+                    setContextRetry((n) => n + 1);
+                  }}>Повторити перевірку</button>
+                </p>
+              ) : assessment && !canLaunch ? (
+                <section className="qt-launch-panel">
+                  <div>
+                    <h2>{assessment.name}</h2>
+                    <p>Методика {assessment.items.findIndex((item) => item.id === id) + 1} із {assessment.total}</p>
+                    <p className="hint">Поточний крок і результати доступні в картці набору.</p>
+                    <button className="btn primary" onClick={openAssessment}>
+                      Відкрити набір
+                    </button>
+                  </div>
+                </section>
+              ) : (
               <section className="qt-launch-panel">
                 <GuideSlot goals="visit screen test" number={null} enabled={!launchConfirm}
                   person={data.respondent_id} event={data.screening_source?.event_id}
@@ -1850,6 +1910,9 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                   <p className="hint">
                     Віддайте пристрій після появи «Інструкція до тестування» або запитання цієї спроби.
                   </p>
+                  {assessment && (
+                    <button className="text-btn" onClick={openAssessment}>У наборі · {assessment.name}</button>
+                  )}
                   <button
                     className="btn primary"
                     disabled={busy}
@@ -1861,6 +1924,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                   </button>
                 </div>
               </section>
+              )}
               <details className="catalog-details">
                 <summary>Скасування призначення</summary>
                 <div className="catalog-details-content">

@@ -13,6 +13,21 @@ export function countedNoun(count, one, few, many) {
   return form === "one" ? one : form === "few" ? few : many;
 }
 
+export const isActiveAttempt = ({ status }) => status === "assigned" || status === "in_progress";
+
+export function attemptWorkPath(attempt) {
+  return attempt.assessment && isActiveAttempt(attempt)
+    ? `/assessments/${attempt.assessment.id}`
+    : `/questionnaires/${attempt.id}`;
+}
+
+export function attemptActionLabel(attempt) {
+  if (attempt.status === "scored") return "Результат";
+  if (attempt.status === "cancelled") return "Переглянути";
+  if (attempt.assessment) return "Відкрити набір";
+  return attempt.status === "in_progress" ? "Продовжити" : "Розпочати";
+}
+
 export function editionLabel(version) {
   const source = /^source-(\d{4})-(0[1-9]|1[0-2])-draft-(\d+)$/.exec(version);
   if (source) {

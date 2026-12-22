@@ -26,10 +26,13 @@ import {
   users,
   login,
   events,
+  workflow,
 } from "../src/api/index.js";
 
 vi.mock("../src/api/index.js", () => ({
   selection: { containing: async () => null },
+  visitCalendarOrigin: () => null,
+  workflow: { attemptAssessment: vi.fn() },
   supervised: {
     current: vi.fn(),
     start: vi.fn(),
@@ -37,6 +40,7 @@ vi.mock("../src/api/index.js", () => ({
     submit: vi.fn(),
     returnToPsychologist: vi.fn(),
     loginForPsychologist: vi.fn(),
+    launch: vi.fn(),
   },
   questionnaires: {
     detail: vi.fn(),
@@ -149,6 +153,7 @@ beforeEach(() => {
     fn.mockResolvedValue({ items: [], total: 0 });
   questionnaires.catalog.mockResolvedValue([]);
   questionnaires.list.mockResolvedValue({ items: [], total: 0, page: 1 });
+  workflow.attemptAssessment.mockResolvedValue(null);
 });
 afterEach(() => {
   cleanup();
@@ -156,6 +161,26 @@ afterEach(() => {
 });
 
 describe("Supervised respondent workflow", () => {
+  it("uses the visible Raven series position as the answer group name and keeps global progress", async () => {
+    const data = attempt(3);
+    data.content.questions[0].block = "Серія A";
+    data.content.questions[1].block = "Серія B";
+    data.content.questions[2].block = "Серія B";
+    data.answers = { 1: "true" };
+    data.answered = 1;
+    supervised.current.mockResolvedValue(data);
+    memory(<SupervisedTestPage />);
+    await screen.findByRole("group", { name: "Серія B · Запитання 1 із 2" });
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuemax")).toBe("3");
+  });
+  it("names the final action before a respondent selects an answer", async () => {
+    supervised.current.mockResolvedValue(attempt(1));
+    memory(<SupervisedTestPage />);
+    await screen.findByText("Оберіть відповідь, потім натисніть «Підтвердити й завершити». Пропускати запитання не можна.");
+    expect(screen.getByRole("button", { name: "Підтвердити й завершити" }).disabled).toBe(true);
+    expect(screen.getByRole("group", { name: "Запитання 1 із 1" })).toBeTruthy();
+  });
   it("keeps selection provisional until Next, saves before advancing, and finishes without staff results", async () => {
     const user = userEvent.setup();
     supervised.answer
@@ -524,6 +549,36 @@ const result = {
     scales: [{ id: "sum", label: "Контрольна шкала", raw: 0, t: null }],
   },
 };
+it("rechecks the active method after a handoff conflict and preserves the filtered origin", async () => {
+  const user = userEvent.setup();
+  const origin = "/questionnaires?attempt_status=assigned&attempt_q=ДЕМО";
+  questionnaires.detail.mockResolvedValue({ ...result, status: "assigned", calculation: null });
+  const assessment = {
+    id: "set", name: "Навчальний набір", total: 2,
+    items: [{ id: "first" }, { id: "attempt" }],
+  };
+  workflow.attemptAssessment
+    .mockResolvedValueOnce({ ...assessment, next_attempt_id: "attempt" })
+    .mockResolvedValueOnce({ ...assessment, next_attempt_id: "first" });
+  supervised.launch.mockRejectedValueOnce(Object.assign(new Error("Продовжіть поточну методику набору"), { status: 409 }));
+  const router = createMemoryRouter(
+    [
+      { path: "/questionnaires/:id", element: <AttemptResultPage /> },
+      { path: "/assessments/:id", element: <p>Поточна методика набору</p> },
+    ],
+    { initialEntries: [{ pathname: "/questionnaires/attempt", state: { returnTo: origin } }] },
+  );
+  render(<RouterProvider router={router} />);
+  await user.click(await screen.findByRole("button", { name: "Передати екран респонденту" }));
+  await user.click(screen.getByRole("button", { name: "Передати екран", exact: true }));
+  const open = await screen.findByRole("button", { name: "Відкрити набір", exact: true });
+  expect(screen.queryByRole("button", { name: "Передати екран респонденту" })).toBeNull();
+  expect(questionnaires.detail).toHaveBeenCalledTimes(2);
+  expect(workflow.attemptAssessment).toHaveBeenCalledTimes(2);
+  await user.click(open);
+  expect(router.state.location.pathname).toBe("/assessments/set");
+  expect(router.state.location.state.returnTo).toBe(origin);
+});
 it.each([
   ["/questionnaires?attempt_status=scored", "Повернутися"],
   [null, "До прийому"],

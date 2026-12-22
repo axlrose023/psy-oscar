@@ -77,6 +77,8 @@ export default function SupervisedTestPage() {
   const canRetry = !!pending && !busy && !accessLost && !expired;
   const canRetrySubmit = !!pendingSubmit && !busy && !accessLost && !expired;
   const questionActive = data?.status === "in_progress" && !!q;
+  const series = q?.block ? questions.filter((item) => item.block === q.block) : null;
+  const questionNumber = series ? series.indexOf(q) + 1 : index + 1;
   const lastQuestion = index === questions.length - 1;
   const confirmLabel = lastQuestion
     ? confirmed && !hasDraft
@@ -572,27 +574,8 @@ export default function SupervisedTestPage() {
             <div className="test-question-area">
               <div className="test-question-top test-question-start" ref={questionStart}>
                 <span id="test-question-position">
-                  {q.block ? (
-                    <>
-                      {q.block} · Запитання{" "}
-                      <strong>
-                        {
-                          questions
-                            .slice(0, index + 1)
-                            .filter((item) => item.block === q.block).length
-                        }
-                      </strong>{" "}
-                      із{" "}
-                      {
-                        questions.filter((item) => item.block === q.block)
-                          .length
-                      }
-                    </>
-                  ) : (
-                    <>
-                      Запитання <strong>{index + 1}</strong> із {data.total}
-                    </>
-                  )}
+                  {q.block && `${q.block} · `}Запитання{" "}
+                  <strong>{questionNumber}</strong> із {series?.length ?? data.total}
                 </span>
                 <button
                   className="test-text-button"
@@ -626,11 +609,9 @@ export default function SupervisedTestPage() {
                 <fieldset
                   key={q.id}
                   className="test-answer-options"
+                  aria-labelledby="test-question-position"
                   disabled={locked || (confirmed && !allowEdit)}
                 >
-                  <legend className="qt-sr-only">
-                    Оберіть відповідь на запитання {index + 1}
-                  </legend>
                   {q.kind && (
                     <WrittenAnswer
                       question={q}
@@ -659,7 +640,7 @@ export default function SupervisedTestPage() {
                           ? allowEdit
                             ? "✓ Відповідь підтверджено"
                             : "✓ Відповідь підтверджено. Зміна відповіді недоступна."
-                          : "Оберіть відповідь, потім натисніть «Далі». Пропускати запитання не можна."}
+                          : `Оберіть відповідь, потім натисніть «${lastQuestion ? confirmLabel : "Далі"}». Пропускати запитання не можна.`}
                 </div>
               </section>
               {actionError}

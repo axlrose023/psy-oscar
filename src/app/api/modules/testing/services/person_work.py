@@ -282,6 +282,7 @@ async def timeline(
             Assessment.activity_type,
             Assessment.name,
             case(
+                (cancelled_tests == total, "cancelled"),
                 (cancelled_tests > 0, "interrupted"),
                 ((complete == total) & (pending_tests > 0), "awaiting_review"),
                 (complete == total, "scored"),

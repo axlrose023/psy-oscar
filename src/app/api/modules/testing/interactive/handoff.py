@@ -53,6 +53,7 @@ router = APIRouter(route_class=DishkaRoute, dependencies=[Depends(no_cache)])
 class HandoffOrigin(BaseModel):
     calendar_return: str | None = Field(default=None, max_length=1000)
     planning_view: dict | None = None
+    staff_return: str | None = Field(default=None, max_length=1000)
 
 
 def calendar_origin(value):
@@ -60,6 +61,16 @@ def calendar_origin(value):
         return None
     path = urlsplit(value)
     return value if path.path == "/planning" and not path.netloc else None
+
+
+def staff_origin(value):
+    if not value or not value.startswith("/") or value.startswith("//"):
+        return None
+    return (
+        value
+        if urlsplit(value).path in ("/", "/workspace/caseload", "/questionnaires")
+        else None
+    )
 
 
 def calendar_store(config):
@@ -169,9 +180,14 @@ async def launch(
     secret = secrets.token_urlsafe(48)
     remember_origin = (
         body
-        and calendar_origin(body.calendar_return)
         and len(body.model_dump_json().encode()) <= 1800
-        and await service.care_visit_id(a, user)
+        and (
+            staff_origin(body.staff_return)
+            or (
+                calendar_origin(body.calendar_return)
+                and await service.care_visit_id(a, user)
+            )
+        )
     )
     handoff = QuestionnaireHandoff(
         attempt_id=a.id,
@@ -410,22 +426,22 @@ async def return_to_psychologist(
                     raise
             else:
                 assessment_id = member
-    visit_return = {}
+    staff_return = {}
     visit_id = await service.care_visit_id(a, owner) if allowed else None
-    if visit_id:
-        # Browser context is released only to the reauthenticated psychologist
-        # and only while the original named visit is still accessible.
-        origin = await take_calendar(config, h.id)
-        calendar = calendar_origin(origin.calendar_return) if origin else None
-        if calendar:
-            visit_return = {
-                "calendar_return": calendar,
-                "planning_view": origin.planning_view,
-                "care_visit_id": visit_id,
-            }
+    # Browser context is released only after staff reauthentication.
+    origin = await take_calendar(config, h.id) if allowed else None
+    calendar = calendar_origin(origin.calendar_return) if origin and visit_id else None
+    if calendar:
+        staff_return = {
+            "calendar_return": calendar,
+            "planning_view": origin.planning_view,
+            "care_visit_id": visit_id,
+        }
+    elif origin and (target := staff_origin(origin.staff_return)):
+        staff_return = {"staff_return": target}
     return {
         **tokens.model_dump(),
         "attempt_id": allowed,
         "assessment_id": assessment_id,
-        **visit_return,
+        **staff_return,
     }

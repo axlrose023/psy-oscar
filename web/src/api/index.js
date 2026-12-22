@@ -449,13 +449,17 @@ export function visitCalendarOrigin(state, visitId) {
     : null;
 }
 
-export function takeHandoffCalendar(path) {
+const worklistOrigin = (value) => typeof value === "string" && value.length <= 1000 &&
+  /^\/(?:questionnaires|workspace\/caseload)?(?:[?#]|$)/.test(value);
+
+export function takeHandoffOrigin(path) {
   try {
     const raw = sessionStorage.getItem(HANDOFF_CALENDAR);
     if (!raw) return null;
     sessionStorage.removeItem(HANDOFF_CALENDAR);
-    const { destination, visitId, calendar, planningView } = JSON.parse(raw);
+    const { destination, visitId, calendar, planningView, worklist } = JSON.parse(raw);
     if (path !== destination) return null;
+    if (worklistOrigin(worklist)) return { returnTo: worklist };
     return {
       returnTo: `/care/visits/${visitId}`,
       returnState: { fromEvent: true, returnTo: calendar, returnState: { planningView } },
@@ -529,9 +533,11 @@ export const supervised = {
   answer: (questionId, body) =>
     handoffRequest("PUT", `answers/${questionId}`, body),
   submit: (body) => handoffRequest("POST", "submit", body),
-  async launch(id, calendarOrigin) {
+  async launch(id, calendarOrigin, returnTo) {
     try {
-      await post(`/testing/attempts/${id}/handoff`, calendarOrigin || {});
+      await post(`/testing/attempts/${id}/handoff`,
+        calendarOrigin || (worklistOrigin(returnTo) ? { staff_return: returnTo } : {}),
+      );
     } catch (error) {
       // Recover a successful handoff when its network response was lost.
       try {
@@ -555,6 +561,10 @@ export const supervised = {
         sessionStorage.setItem(HANDOFF_CALENDAR, JSON.stringify({
           destination, visitId: data.care_visit_id, calendar: data.calendar_return,
           planningView: data.planning_view,
+        }));
+      } else if (worklistOrigin(data.staff_return)) {
+        sessionStorage.setItem(HANDOFF_CALENDAR, JSON.stringify({
+          destination, worklist: data.staff_return,
         }));
       } else {
         sessionStorage.removeItem(HANDOFF_CALENDAR);

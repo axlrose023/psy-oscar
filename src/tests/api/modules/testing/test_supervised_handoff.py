@@ -28,12 +28,18 @@ async def prepare(client, admin, respondent_user):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("activity", "cache_available"),
-    [("screening", True), ("aid", True), ("aid", False)],
+    ("activity", "cache_available", "worklist"),
+    [
+        ("screening", True, None),
+        ("aid", True, None),
+        ("aid", False, None),
+        ("screening", True, "/questionnaires?attempt_status=assigned&attempt_q=demo"),
+        ("screening", True, "//example.invalid/questionnaires"),
+    ],
 )
 async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_password(
     app, client, session, user, authenticated_user, respondent_user,
-    activity, cache_available, monkeypatch,
+    activity, cache_available, worklist, monkeypatch,
 ):
     admin = headers(authenticated_user)
     named_visit = activity == "aid"
@@ -93,10 +99,13 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
     ) as device:
         route = "/planning?activity=aid"
         planning_view = {"cursor": event.date.isoformat(), "search": "Навчальний фільтр"}
+        valid_worklist = bool(worklist and worklist.startswith("/questionnaires"))
         launched = await device.post(
             f"/testing/attempts/{aid}/handoff",
             headers=admin,
-            json={"calendar_return": route, "planning_view": planning_view},
+            json={"staff_return": worklist} if worklist else {
+                "calendar_return": route, "planning_view": planning_view,
+            },
         )
         assert launched.status_code == 200, launched.text
         cookie = launched.headers["set-cookie"]
@@ -107,8 +116,9 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
         )
         old_cookie = device.cookies.get("psy_test_session")
         assert len(launched.headers.get_list("set-cookie")) == 1
-        assert bool(stored) == (named_visit and cache_available)
+        assert bool(stored) == ((named_visit or valid_worklist) and cache_available)
         assert "calendar_return" not in launched.json()
+        assert "staff_return" not in launched.json()
         # Browser Back, other staff routes and the old refresh cannot restore the cabinet.
         assert (await device.get("/users/me", headers=admin)).status_code == 401
         assert (await device.get("/testing/attempts", headers=admin)).status_code == 401
@@ -149,6 +159,7 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
                 "calendar_return",
                 "planning_view",
                 "care_visit_id",
+                "staff_return",
             }
             & current.json().keys()
         )
@@ -179,6 +190,7 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
         )
         assert wrong.status_code == 401
         assert "calendar_return" not in wrong.json()
+        assert "staff_return" not in wrong.json()
         assert not reads
         assert (await device.get("/users/me", headers=admin)).status_code == 401
         returned = await device.post(
@@ -195,6 +207,10 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
             assert len(reads) == 1
         else:
             assert "calendar_return" not in returned.json()
+        if valid_worklist:
+            assert returned.json()["staff_return"] == worklist
+        else:
+            assert "staff_return" not in returned.json()
         fresh = headers(returned.json())
         assert (await device.get("/users/me", headers=fresh)).status_code == 200
         profile = await device.get(f"/testing/attempts/{aid}", headers=fresh)

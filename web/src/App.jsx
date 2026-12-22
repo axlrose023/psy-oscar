@@ -41,7 +41,7 @@ import {
   users as usersApi,
   testing as testingApi,
   isHandoffActive,
-  takeHandoffCalendar,
+  takeHandoffOrigin,
 } from "./api/index.js";
 import { TopBar, Sidebar, StatusBar } from "./components/Shell.jsx";
 import { WorkspaceGuide } from "./help/Guide.jsx";
@@ -183,7 +183,7 @@ export default function App() {
   const signedInId = currentUser?.id;
   useEffect(() => {
     if (!signedInId || isHandoffActive()) return;
-    const state = takeHandoffCalendar(location.pathname);
+    const state = takeHandoffOrigin(location.pathname);
     if (state) navigate(location.pathname + location.search, { replace: true, state });
   }, [location.pathname, location.search, navigate, signedInId]);
   useEffect(() => {
@@ -725,8 +725,6 @@ export default function App() {
             element={
               !loggedIn ? (
                 <Navigate to="/login" replace />
-              ) : !workspaceEnabled ? (
-                <Navigate to="/questionnaires" replace />
               ) : (
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
                   <AssessmentPage

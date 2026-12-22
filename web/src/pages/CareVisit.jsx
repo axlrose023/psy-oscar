@@ -323,6 +323,8 @@ export function PlanFields({ plan, disabled, change, results }) {
   );
 }
 
+const hasSavedResults = (item) => item.status === "scored" || item.completed > 0;
+
 function CareEditor({ initial, user, onOpenEvent }) {
   const guidanceAction = useGuidanceAction();
   const guidance = useGuidance();
@@ -356,7 +358,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
   // The visit summary reports scoring. Review is stored in the attempt or assessment.
   useEffect(() => {
     if (!visitGuidance || testOnly || !visitTests?.length) return;
-    const scored = visitTests.filter((item) => item.status === "scored");
+    const scored = visitTests.filter(hasSavedResults);
     if (!scored.length) return;
     let active = true;
     Promise.allSettled(scored.map(async (item) => {
@@ -370,8 +372,8 @@ function CareEditor({ initial, user, onOpenEvent }) {
     });
     return () => { active = false; };
   }, [visitGuidance, testOnly, visitTests]);
-  const hasScoredTest = visitTests?.some((item) => item.status === "scored");
-  const needsTesting = visitTests?.some((item) => item.status === "assigned" || item.status === "in_progress") ||
+  const hasScoredTest = visitTests?.some(hasSavedResults);
+  const needsTesting = visitTests?.some((item) => item.can_continue || item.status === "assigned" || item.status === "in_progress") ||
     (hasScoredTest && (testReview?.tests !== visitTests || !testReview.complete));
   const hasConclusion = !!notes.conclusion?.trim();
   const closeVisitHint = hasConclusion
@@ -866,7 +868,9 @@ function CareEditor({ initial, user, onOpenEvent }) {
                     <strong>{item.title}</strong>
                     <small>
                       {item.kind === "assessment"
-                        ? "Набір методик"
+                        ? item.total
+                          ? `Набір методик · Завершено ${item.completed} із ${item.total}`
+                          : "Набір методик"
                         : "Окрема методика"}
                     </small>
                   </span>
@@ -874,9 +878,11 @@ function CareEditor({ initial, user, onOpenEvent }) {
                     {
                       {
                         scored: "Результат",
+                        completed: "Результати",
                         assigned: "Призначено",
                         cancelled: "Скасовано",
                         in_progress: "Триває",
+                        interrupted: "Є скасована методика",
                       }[item.status]
                     }
                   </span>

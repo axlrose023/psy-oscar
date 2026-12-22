@@ -126,17 +126,37 @@ export default function AssessmentPage({ actions }) {
   }
   async function start() {
     setBusy(true);
+    setError("");
     try {
-      await supervised.launch(data.next_attempt_id, visitCalendarOrigin(location.state, data.care_visit_id));
+      await supervised.launch(
+        data.next_attempt_id,
+        visitCalendarOrigin(location.state, data.care_visit_id),
+        location.state?.returnTo,
+      );
     } catch (e) {
       setError(e.message);
-      setBusy(false);
       setLaunch(false);
+      if (e.status === 409) {
+        try {
+          const current = await workflow.assessment(id);
+          setData(current);
+          setConclusion(current.conclusion || "");
+          setMaterials(current.materials || {});
+          setError(current.next_attempt_id
+            ? "Стан набору оновився. Відкрийте поточну методику."
+            : "Стан набору оновився. Перегляньте методики та збережені результати.");
+        } catch (refreshError) {
+          setError(refreshError.message);
+          setData(null);
+        }
+      }
+      setBusy(false);
     }
   }
   const completed = data?.completed === data?.total;
   const origin = safeReturn(location.state?.returnTo, null);
   const returnState = location.state?.returnState;
+  const nextMethodic = data?.items.find((item) => item.id === data.next_attempt_id);
   const toScreening = !!returnState?.reopenEvent?.testPerson || (!origin && !!data?.screening_source);
   function back() {
     if (toScreening) {
@@ -228,8 +248,13 @@ export default function AssessmentPage({ actions }) {
                   ? "Методики завершено"
                   : data.status === "interrupted"
                     ? "Є скасована методика"
-                    : "Обстеження триває"}
+                    : data.status === "cancelled"
+                      ? "Обстеження скасовано"
+                      : data.status === "assigned"
+                        ? "Обстеження призначено"
+                        : "Обстеження триває"}
               </strong>
+              {nextMethodic && <span>Поточна методика · {nextMethodic.title}</span>}
               <span>
                 {data.conclusion
                   ? "Підсумок психолога збережено"

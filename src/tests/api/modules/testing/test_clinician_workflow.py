@@ -255,6 +255,22 @@ async def test_handoff_advances_once_in_order_without_exposing_staff_data(
     )
     assert result.status_code == 201, result.text
     a, b = result.json()["items"]
+    membership = {"id": result.json()["id"], "name": "Очний набір"}
+    for path in ("/testing/attempts", "/testing/workflow/queue?view=assigned"):
+        listed = await client.get(path, headers=admin)
+        assert listed.status_code == 200, listed.text
+        assert {
+            item["id"]: item.get("assessment")
+            for item in listed.json()["items"]
+            if item["id"] in (a["id"], b["id"])
+        } == {
+            a["id"]: membership,
+            b["id"]: membership,
+        }
+    link = await client.get(
+        f"/testing/workflow/attempts/{b['id']}/assessment", headers=admin
+    )
+    assert link.json()["next_attempt_id"] == a["id"]
     async with AsyncClient(
         transport=ASGITransport(app), base_url="http://test"
     ) as device:

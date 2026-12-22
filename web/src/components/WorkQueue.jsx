@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { workflow } from "../api/index.js";
 import Icon from "./Icon.jsx";
+import useListView, { useLastAvailablePage } from "../hooks/useListView.js";
+import { attemptWorkPath, isActiveAttempt } from "../lib/test-labels.js";
 
 const views = [
   ["pending", "Очікують висновку"],
@@ -11,9 +13,11 @@ const views = [
 ];
 export default function WorkQueue({ respondentId, compact = false }) {
   const navigate = useNavigate();
-  const [view, setView] = useState("pending"),
-    [page, setPage] = useState(1),
-    [data, setData] = useState(null),
+  const location = useLocation();
+  const [filters, setFilters] = useListView("queue", { view: "pending", page: 1 });
+  const { page } = filters;
+  const view = views.some(([id]) => id === filters.view) ? filters.view : "pending";
+  const [data, setData] = useState(null),
     [error, setError] = useState(""),
     [retry, setRetry] = useState(0);
   useEffect(() => {
@@ -39,6 +43,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
     };
   }, [view, page, respondentId, compact, retry]);
   const current = data?.page === page && data?.items;
+  useLastAvailablePage(page, data?.total, compact ? 5 : 10, setFilters);
   return (
     <section className="workspace-queue" aria-label="Робоча черга психолога">
       <div className="workspace-section-head">
@@ -65,9 +70,9 @@ export default function WorkQueue({ respondentId, compact = false }) {
             aria-pressed={view === id}
             className={view === id ? "active" : ""}
             onClick={() => {
-              setView(id);
-              setPage(1);
-              setData(null);
+              if (view === id && page === 1) return;
+              if (view !== id) setData(null);
+              setFilters({ view: id, page: 1 });
             }}
           >
             {label}
@@ -101,11 +106,11 @@ export default function WorkQueue({ respondentId, compact = false }) {
               className="workspace-queue-row"
               onClick={() =>
                 navigate(
-                  `/questionnaires/${a.id}${view === "pending" ? "?section=conclusion" : ""}`,
+                  attemptWorkPath(a) + (view === "pending" ? "?section=conclusion" : ""),
                   {
                     state: {
-                      returnTo:
-                        window.location.pathname + window.location.search,
+                      returnTo: location.pathname + location.search,
+                      returnState: location.state,
                     },
                   },
                 )
@@ -117,6 +122,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
               <span>
                 <strong>{a.respondent_name}</strong>
                 <small>{a.title}</small>
+                {a.assessment && <small>У наборі · {a.assessment.name}</small>}
               </span>
               <span className="workspace-row-meta">
                 <small>
@@ -129,7 +135,9 @@ export default function WorkQueue({ respondentId, compact = false }) {
                     ? "Внести висновок"
                     : view === "reviewed"
                       ? "Відкрити результат"
-                      : `${a.answered} / ${a.total}`}
+                      : a.assessment && isActiveAttempt(a)
+                        ? "Відкрити набір"
+                        : `${a.answered} / ${a.total}`}
                 </span>
               </span>
               <Icon name="chevron" size={16} />
@@ -146,7 +154,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
               disabled={page === 1}
               onClick={() => {
                 setData(null);
-                setPage((p) => p - 1);
+                setFilters({ page: page - 1 });
               }}
             >
               Попередні
@@ -156,7 +164,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
               disabled={page * (compact ? 5 : 10) >= data.total}
               onClick={() => {
                 setData(null);
-                setPage((p) => p + 1);
+                setFilters({ page: page + 1 });
               }}
             >
               Наступні

@@ -22,6 +22,41 @@ from app.api.modules.testing.workflow.models import (
 from app.api.modules.users.enums import UserRole
 
 
+def assessment_status(total, completed, cancelled, started):
+    if completed == total:
+        return "completed"
+    if cancelled == total:
+        return "cancelled"
+    if cancelled:
+        return "interrupted"
+    return "in_progress" if started or completed else "assigned"
+
+
+async def attempt_assessments(db, attempt_ids, user):
+    """Return membership only for sets whose entire contents are visible."""
+    requested = select(AssessmentItem.assessment_id).where(
+        AssessmentItem.attempt_id.in_(attempt_ids)
+    )
+    accessible = (
+        select(AssessmentItem.assessment_id)
+        .join(Attempt, Attempt.id == AssessmentItem.attempt_id)
+        .where(AssessmentItem.assessment_id.in_(requested))
+        .group_by(AssessmentItem.assessment_id)
+        .having(
+            func.sum(case((visibility(user), 1), else_=0)) == func.count(Attempt.id)
+        )
+    )
+    rows = await db.execute(
+        select(AssessmentItem.attempt_id, Assessment.id, Assessment.name)
+        .join(Assessment, Assessment.id == AssessmentItem.assessment_id)
+        .where(
+            AssessmentItem.attempt_id.in_(attempt_ids),
+            AssessmentItem.assessment_id.in_(accessible),
+        )
+    )
+    return {row.attempt_id: {"id": row.id, "name": row.name} for row in rows}
+
+
 async def visit_tests(db, event_id, respondent_id, user):
     """Only testing assigned at this visit, retaining the ID of each original assignment."""
     from app.api.modules.testing.interactive.models import QuestionnaireVersion
@@ -47,6 +82,12 @@ async def visit_tests(db, event_id, respondent_id, user):
             func.sum(case((Attempt.status == "cancelled", 1), else_=0)).label(
                 "cancelled"
             ),
+            func.sum(case((Attempt.started_at.is_not(None), 1), else_=0)).label(
+                "started"
+            ),
+            func.sum(
+                case((Attempt.status.in_(("assigned", "in_progress")), 1), else_=0)
+            ).label("active"),
         )
         .join(AssessmentItem, AssessmentItem.assessment_id == Assessment.id)
         .join(Attempt, Attempt.id == AssessmentItem.attempt_id)
@@ -64,11 +105,10 @@ async def visit_tests(db, event_id, respondent_id, user):
             "kind": "assessment",
             "id": r.id,
             "title": r.name,
-            "status": "scored"
-            if r.scored == r.total
-            else "cancelled"
-            if r.cancelled
-            else "assigned",
+            "status": assessment_status(r.total, r.scored, r.cancelled, r.started),
+            "completed": r.scored,
+            "total": r.total,
+            "can_continue": bool(r.active),
         }
         for r in await db.execute(sets)
     ]
@@ -319,7 +359,7 @@ class WorkflowService:
         limited = any(a.mandate_id and a.assigned_by_id == user.id for a in attempts)
         items = await self.q.summaries(attempts, user)
         completed = sum(a.status == "scored" for a in attempts)
-        cancelled = any(a.status == "cancelled" for a in attempts)
+        cancelled = sum(a.status == "cancelled" for a in attempts)
         screening_source = None
         if row.event_id and all(
             (a.event_id, a.respondent_id, a.activity_type)
@@ -340,13 +380,9 @@ class WorkflowService:
             "can_link_materials": not limited,
             "completed": completed,
             "total": len(items),
-            "status": "completed"
-            if completed == len(items)
-            else "interrupted"
-            if cancelled
-            else "in_progress"
-            if any(a.started_at for a in attempts)
-            else "assigned",
+            "status": assessment_status(
+                len(items), completed, cancelled, any(a.started_at for a in attempts)
+            ),
             "next_attempt_id": next(
                 (a.id for a in attempts if a.status in ("assigned", "in_progress")),
                 None,
@@ -385,13 +421,7 @@ class WorkflowService:
                 "activity_type": row.activity_type,
                 "total": count,
                 "completed": done,
-                "status": "completed"
-                if done == count
-                else "interrupted"
-                if stopped
-                else "in_progress"
-                if begun
-                else "assigned",
+                "status": assessment_status(count, done, stopped, begun),
             }
             for row, count, done, stopped, begun in rows
         ]
