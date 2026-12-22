@@ -1200,6 +1200,7 @@ export function CaseDetail({ actions: openMaterial }) {
           enabled={!mode && (!editable || !nextStep || (guidance?.run?.goal.id === "review" && reviewWaiting && !canAttachReviewProtocol))}
           action={guidance?.run?.goal.id === "review" && reviewWaiting
             ? "Очікуйте підписаний протокол від відповідального психолога. Після його долучення зможете зафіксувати підставу."
+            : annual?.phase === "awaiting_decision" && !data.can_review ? "Справа очікує рішення керівника. Поверніться до цієї справи після його рішення."
             : "Звірте поточний етап і повідомлення про доступ у справі."} />
         <GuideTrigger topic={data.review_only ? "selection-review" : "selection"} capabilities={{
           selectionWrite: editable && !data.review_only && !annual?.blocked,

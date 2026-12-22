@@ -1,3 +1,5 @@
+import { GuideSlot } from "../help/Guidance.jsx";
+import { useGuidance } from "../help/guidance-context.js";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { Temporal } from "temporal-polyfill";
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -22,10 +24,13 @@ function scopeLabels(scopes) {
  * Інструкція: відмітку робить керівництво підрозділу (рівень доступу 1),
  * із зазначенням строку та напрямів заходів. Психолог лише переглядає.
  */
-export default function AssignmentBlock({ respondentId, currentUser }) {
+export default function AssignmentBlock({ respondentId, currentUser, workTabScope, returnLabel = "Супровід", returnTarget = "person.work" }) {
+  const goal = useGuidance()?.run?.goal.id;
+  const needsCare = goal !== "test";
   const [list, setList] = useState(null);
   const [psychologists, setPsychologists] = useState([]);
   const [error, setError] = useState(null);
+  const [listError, setListError] = useState("");
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [ending, setEnding] = useState(null);
@@ -42,7 +47,11 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
 
   const pendingRequest = useRef(null);
   const [refresh, setRefresh] = useState(0);
-  const load = useCallback(() => setRefresh((n) => n + 1), []);
+  const load = useCallback(() => {
+    setList(null);
+    setListError("");
+    setRefresh((n) => n + 1);
+  }, []);
   useEffect(() => {
     let live = true;
     Promise.allSettled([
@@ -52,7 +61,7 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
       if (!live) return;
       setList(records.status === "fulfilled" ? records.value : null);
       setPsychologists(options.status === "fulfilled" ? options.value : []);
-      if (records.status === "rejected") setError(records.reason.message);
+      setListError(records.status === "rejected" ? records.reason.message : "");
     });
     return () => { live = false; };
   }, [respondentId, currentUser?.id, refresh]);
@@ -61,6 +70,20 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
   const active = (list || []).filter(a => a.is_active && a.start_date <= today && (!a.end_date || today <= a.end_date));
   const future = (list || []).filter(a => a.is_active && a.start_date > today);
   const history = (list || []).filter(a => !a.is_active || (a.end_date && a.end_date < today));
+
+  const matching = (a) => !needsCare || a.scopes.includes("pss");
+  const own = (a) => a.psychologist_id === currentUser?.id || a.psychologist?.id === currentUser?.id;
+  const current = active.some(a => own(a) && matching(a));
+  const scheduled = future.some(a => own(a) && matching(a));
+  const direction = needsCare ? "Для цієї роботи потрібне чинне закріплення за напрямом ПсС." :
+    "Для тестування потрібне чинне закріплення.";
+  const returnMessage = `Поверніться до «${returnLabel}» у цій картці, щоб перевірити доступні дії.`;
+  const accessAction = listError ? "Не вдалося перевірити закріплення. Натисніть «Спробувати ще раз»."
+    : list === null ? "Завантажуємо закріплення…"
+    : current ? returnMessage
+    : scheduled ? "Звірте дату початку в рядку «Заплановано»."
+    : isHead ? `${direction} За потреби оформіть закріплення для цієї картки.`
+    : `${direction} Уточніть строк і напрям в уповноваженого керівника. Якщо закріплень ще немає, зверніться до керівника Центру.`;
 
   function toggleScope(value) {
     setScopes((prev) =>
@@ -169,6 +192,13 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
 
   return (
     <div className="ef-block assignment-block">
+      <GuideSlot goals="visit plan adapt test" number={null} priority={20} person={respondentId}
+        record="person" recordId={respondentId} bindRecord detailsTopic="people" capabilities={{ assignmentWrite: isHead }}
+        target={listError ? "assignment.retry" : current && workTabScope ? returnTarget
+          : list && isHead && !current && !scheduled && !open && !ending ? "assignment.write" : undefined}
+        targetScope={!listError && current ? workTabScope : undefined}
+        action={open || ending ? "Заповніть поля відкритої форми закріплення." : accessAction}
+        expected={list && !current && !open && !ending ? `Після оформлення поверніться до «${returnLabel}» у цій картці. Зараз можна завершити настанову.` : undefined} />
       <div
         className="ef-block-label"
         style={{
@@ -180,7 +210,7 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
         <span>Закріплений психолог</span>
         <GuideTrigger topic="people" capabilities={{ assignmentWrite: isHead }} />
         {isHead && !open && !ending && (
-          <button className="text-btn" ref={launch} onClick={startEditing}>
+          <button className="text-btn" data-guide="assignment.write" ref={launch} onClick={startEditing}>
             {active.length ? "Змінити закріплення" : "＋ Закріпити"}
           </button>
         )}
@@ -188,7 +218,10 @@ export default function AssignmentBlock({ respondentId, currentUser }) {
 
       {notice && <div role="status" className="hint">{notice}</div>}
       {error && !open && !ending && <div role="alert" className="ef-error">{error}</div>}
-      {list === null && !error && <div className="hint">Завантаження…</div>}
+      {listError && <div role="alert" className="ef-error">
+        {listError} <button type="button" className="text-btn" data-guide="assignment.retry" onClick={load}>Спробувати ще раз</button>
+      </div>}
+      {list === null && !listError && <div className="hint">Завантаження…</div>}
 
       {list !== null && !active.length && !open && (
         <div className="hint">

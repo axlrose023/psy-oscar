@@ -6,7 +6,7 @@ import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import SelectionJournalButton from "./SelectionJournalButton.jsx";
 import PersonProcess from "./PersonProcess.jsx";
 import { recordActivation } from "../lib/record-activation.js";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { testing, users } from "../api/index.js";
 import { ACTIVITY_TYPES, PPV_VERDICTS, PERSONNEL_CATEGORIES } from "../data.js";
@@ -80,6 +80,7 @@ function LegacyDossier({
   activeTab,
   onTabChange,
 }) {
+  const tabsScope = useId();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const fullPage = presentation === "page";
   const navigate = useNavigate();
@@ -118,6 +119,8 @@ function LegacyDossier({
   }, [load]);
   const p = person || data?.respondent;
   const guidance = useGuidance();
+  const returnTab = guidance?.run?.goal.id === "adapt" ? "adaptation"
+    : guidance?.run?.goal.id === "test" ? "overview" : "care";
   function assign() {
     if (!data?.can_assign_questionnaires) {
       setTab("access");
@@ -222,16 +225,22 @@ function LegacyDossier({
                 </button>
               )}
               {!data.can_assign_questionnaires && (
-                <p className="hint">
-                  Для призначення потрібне чинне закріплення психолога або
-                  доступ адміністратора.{" "}
-                  <button
-                    className="table-link"
-                    onClick={() => setTab("access")}
-                  >
-                    Переглянути закріплення
-                  </button>
-                </p>
+                <div>
+                  <GuideSlot goals="test" person={respondentId} enabled={tab !== "access"}
+                    record="person" recordId={respondentId} bindRecord target="person.test-access" detailsTopic="people"
+                    action="Відкрийте «Переглянути закріплення» і звірте чинний строк." />
+                  <p className="hint">
+                    Для призначення потрібне чинне закріплення психолога або
+                    доступ адміністратора.{" "}
+                    <button
+                      className="table-link"
+                      data-guide="person.test-access"
+                      onClick={() => setTab("access")}
+                    >
+                      Переглянути закріплення
+                    </button>
+                  </p>
+                </div>
               )}
               <dl>
                 <div><dt>ІПН</dt><dd>{p?.tax_number || "Не вказано"}</dd></div>
@@ -268,7 +277,7 @@ function LegacyDossier({
                 target="dossier.care" action="Відкрийте «Супровід» у досьє." />
               <GuideSlot goals="adapt" number={2} person={respondentId} enabled={tab !== "adaptation"}
                 target="dossier.adaptation" action="Відкрийте «Адаптація» у досьє." />
-              <div className="tabbar">
+              <div className="tabbar" id={tabsScope}>
                 {tabs.map(([id, title]) => (
                   <button
                     className={`tab ${tab === id ? "active" : ""}`}
@@ -301,7 +310,7 @@ function LegacyDossier({
                             : "Для перегляду потрібне чинне закріплення за напрямом ПсС. Якщо чинних закріплень ще немає, зверніться до керівника Центру."}
                         </p>
                         <GuideSlot goals="visit adapt plan" person={respondentId} priority={18} target="person.access"
-                          action="Натисніть «Переглянути закріплення» і звірте напрям ПсС та строк." />
+                          step="people.access" detailsTopic="people" record="person" recordId={respondentId} bindRecord />
                         <button
                           type="button"
                           data-guide="person.access"
@@ -723,6 +732,9 @@ function LegacyDossier({
                       key={respondentId}
                       respondentId={respondentId}
                       currentUser={currentUser}
+                      workTabScope={tabsScope}
+                      returnTarget={"dossier." + returnTab}
+                      returnLabel={tabs.find(([id]) => id === returnTab)?.[1]}
                     />
                   </>
                 )}

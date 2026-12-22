@@ -486,7 +486,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
   return (
     <div className="list-page">
       <div className="list-toolbar">
-        <GuideSlot goals="staff" action="Знайдіть працівника й відкрийте «Доступ» у його рядку." />
+        <GuideSlot goals="staff" action="Знайдіть працівника й відкрийте «Доступ» у його рядку. Якщо працівника не видно, ввімкніть «Показати архівних та неактивних»." />
         <div className="list-title-row">
           <h1 className="list-h1">Психологи</h1>
           <span className="list-counter">

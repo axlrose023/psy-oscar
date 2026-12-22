@@ -885,7 +885,7 @@ export default function EventForm({
         <div className="drawer-body">
           <GuideSlot goals="event-update event" number={2} enabled={!!eventData && !isNew} record="event" recordId={eventId}
             action={isActive && !isReadOnly && !eventData.is_archived
-              ? "Звірте захід. Виберіть «Перенести», «Скасувати» або доступну дію завершення."
+              ? "Щоб перенести захід, виберіть «Перенести» й укажіть новий час і причину. Для скасування заходу вкажіть причину й підтвердьте «Скасувати захід»."
               : "Звірте поточний статус. Дії залежать від стану заходу та ваших прав."} />
           <GuideSlot goals="work" number={3} enabled={!!eventData && !loading}
             action="Ви відкрили захід. Звірте дату й поточний статус." />
@@ -943,11 +943,12 @@ export default function EventForm({
               <p role="alert">Запис недоступний.</p>
             ) : null}
           <GuideSlot goals="screen" number={3} record="event" recordId={eventId} bindRecord
-            enabled={!!eventData && screening && !returnedScreenResult && !eventData.is_archived && eventData.status !== "cancelled"}
-            target={testRespondent && !guidance?.run?.confirmed["screen.result"] ? "screen.paper" : undefined}
+            enabled={!!eventData && screening && !!(eventData.respondent_id || eventData.participants?.length) && !returnedScreenResult && !eventData.is_archived && eventData.status !== "cancelled"}
+            detailsTopic="screening"
+            target={confirmedScreenResult ? undefined : !testRespondent ? "screen.person" : "screen.assign"}
             action={confirmedScreenResult ? "Результат збережено. Дочекайтеся оновлення блоку «Внесено за цим заходом»."
-              : testRespondent ? "Звірте респондента. Виберіть «Внести результат із бланка» або «Призначити тестування»."
-              : "Виберіть респондента. Для безіменної групи відкрийте «Групові дослідження»."} />
+              : testRespondent ? "Звірте ім’я учасника. Оберіть «Призначити тестування» або «Внести результат із бланка»."
+              : "Виберіть учасника цього заходу."} />
           {screening && lostTestPerson && (
             <p role="status">Обраний учасник більше не бере участі в заході.</p>
           )}
@@ -967,6 +968,7 @@ export default function EventForm({
                     Респондент
                     <select
                       className="select"
+                      data-guide={screening ? "screen.person" : undefined}
                       ref={screening ? screeningPerson : undefined}
                       value={testRespondent || ""}
                       onChange={(e) => setTestPerson(e.target.value)}
@@ -985,6 +987,7 @@ export default function EventForm({
                 <button
                   type="button"
                   className={screening ? "btn primary small" : "btn ghost small"}
+                  data-guide={screening ? "screen.assign" : undefined}
                   disabled={!testRespondent}
                   onClick={() => leaveProfile(() => {
                     const query = new URLSearchParams({
@@ -999,7 +1002,7 @@ export default function EventForm({
                 </button>
                 {onScreeningResult && eventData.activity_type === "screening" && (
                   <button type="button" className="btn ghost small" disabled={!testRespondent}
-                    data-guide="screen.paper" onClick={() => onScreeningResult(eventData, testRespondent)}>
+                    onClick={() => onScreeningResult(eventData, testRespondent)}>
                     Внести результат із бланка
                   </button>
                 )}
@@ -1798,7 +1801,10 @@ export default function EventForm({
                     action={saving ? "Зачекайте, поки збережуться зміни."
                       : recoveryWaiting ? (profile?.error ? "Перевірте повідомлення в блоці «Професійний запис відновлення»." : "Дочекайтеся завантаження професійного запису.")
                         : isRecovery && invalidMinutes ? "Вкажіть цілу тривалість від 1 до 1440 хвилин або залиште поле порожнім."
-                          : additionalBlocker || "Звірте дані про проведений захід і натисніть «Виконано»."} />
+                          : additionalBlocker || (isAdditional
+                            ? "Звірте вид і підставу. Відома тривалість може бути від 0 до 1440 хвилин. Невідому залиште порожньою. Натисніть «Виконано»."
+                            : isRecovery ? "Звірте присутніх. Відому тривалість вкажіть від 1 до 1440 хвилин. Невідому залиште порожньою. Натисніть «Виконано»."
+                            : "Звірте дані про проведене заняття і натисніть «Виконано».")} />
                   {!individualCare && <button data-guide="event.complete"
                     className="btn primary"
                     onClick={() => openAction("complete")}

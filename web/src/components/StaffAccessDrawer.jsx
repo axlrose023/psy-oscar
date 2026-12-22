@@ -48,10 +48,12 @@ export default function StaffAccessDrawer({
   }
   return (
     <AdaptiveDrawer title="Доступ до Oscar" guideTopic="staff" busy={restoring} onClose={onClose}>
-      <GuideSlot goals="staff" number={2}
-        action="Звірте стан доступу обраного працівника. Скористайтеся доступними діями форми." />
-
       <div className="drawer-body">
+        <GuideSlot goals="staff" number={2}
+          target={access?.suspended_at && !user.is_archived ? "staff.restore" : undefined}
+          action={access?.suspended_at && !user.is_archived
+            ? "Доступ призупинено через неактивність. Щоб дозволити вхід цьому працівнику, натисніть «Відновити доступ»."
+            : "Звірте стан доступу обраного працівника."} />
         <h3>{personLabel(user)}</h3>
         {!user.is_active && <OpenWork work={work} error={workError} onNavigate={onClose} />}
         <p>Остання активність: {fmtKyivDateTime(access?.last_activity_at)}</p>
@@ -67,6 +69,7 @@ export default function StaffAccessDrawer({
             <p>Після відновлення психологу потрібно увійти знову.</p>
             <button
               className="btn primary"
+              data-guide="staff.restore"
               onClick={restore}
               disabled={restoring}
             >

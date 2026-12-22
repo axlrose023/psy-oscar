@@ -1,4 +1,3 @@
-import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
@@ -292,7 +291,6 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
   }
 
   const guidanceAction = useGuidanceAction();
-  const guidance = useGuidance();
   async function handleCreate() {
     const confirm = guidanceAction("task.create");
     if (deadlineDate.current?.reportValidity() === false) return;
@@ -443,11 +441,13 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
             action="Ви відкрили задачу. Звірте строк і поточний статус." />
           <GuideSlot goals="task" number={2} record="task" recordId={taskId} bindRecord
             enabled={readReady && !loading}
-            action={guidance?.run?.confirmed["task.submit"] ? "Задачу передано на перевірку. Звірте статус."
-              : isNew ? "Введіть «Назва задачі», за потреби вкажіть строк. Натисніть «Створити»."
+            action={isNew ? "Введіть «Назва задачі», за потреби вкажіть строк. Натисніть «Створити»."
               : isAssignee && status === "assigned" ? "Звірте строк і натисніть «Взяти в роботу»."
               : isAssignee && status === "in_progress" && !isSubtask ? "Після виконання додайте результат і натисніть «Здати на перевірку»."
-              : task?.can_review && status === "under_review" ? "Перевірте результат і оберіть доступну дію перевірки."
+              : status === "revision_requested" && isAssignee ? "Потрібні правки. Прочитайте зауваження й натисніть «Виправити»."
+              : status === "under_review" ? task?.can_review
+                ? "Перевірте результат і виберіть «Затвердити» або «На доопрацювання»."
+                : "Задача на перевірці. Очікуйте рішення того, хто перевіряє."
               : "Звірте статус, строк і доступні дії в задачі."} />
           {loading && <div style={{ textAlign:"center", padding:"40px 0", color:"var(--text-faint)", fontSize:13 }}>Завантаження…</div>}
           {error && <p className="ef-error" role="alert">{error} {!readReady && <button className="text-btn" onClick={() => setReload((n) => n + 1)}>Повторити</button>}</p>}

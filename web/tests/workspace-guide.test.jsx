@@ -116,6 +116,12 @@ test("search, related links and steps honor mode and capabilities", () => {
     selectionReview: true, selectionReviewWrite: true, feedback: true }, mode: "processes" };
   const ids = (query, env) => searchArticles(query, env).map(({ id }) => id);
   expect(ids("КПС", basic)).toContain("people");
+  for (const [phrase, topic] of [
+    ["з чого почати", "first"], ["немає закріплення", "people"],
+    ["немає доступу", "recovery-help"], ["не збереглося", "recovery-help"],
+    ["порожній каталог", "assign"], ["відмовитися", "handoff"], ["очікує рішення", "selection-review"],
+  ]) expect(ids(phrase, full)).toContain(topic);
+  expect(ids("очікує рішення", basic)).not.toContain("selection-review");
   expect(ids("бланк", basic)).toContain("results");
   expect(ids("Повторне ППВ", basic)).not.toContain("selection-review");
   expect(ids("Повторне ППВ", full)).toContain("selection-review");
@@ -257,9 +263,11 @@ test("a hidden slot cannot win and disabling a target removes the outline and re
   expect(hint.textContent).not.toContain("Відкриється картка вибраної людини");
   const target = button("Наступний елемент");
   expect(target.classList.contains("guidance-target")).toBe(true);
+  expect(button("Показати на екрані").hidden).toBe(false);
   expect(target.getAttribute("aria-describedby")).toMatch(/^previous /);
   await click(button("Змінити доступність"));
   expect(target.classList.contains("guidance-target")).toBe(false);
+  expect(button("Показати на екрані").hidden).toBe(true);
   expect(target.getAttribute("aria-describedby")).toBe("previous");
   await click(button("Змінити доступність"));
   expect(target.classList.contains("guidance-target")).toBe(true);

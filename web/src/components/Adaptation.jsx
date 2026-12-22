@@ -175,11 +175,11 @@ function Stage({
 
           <GuideSlot goals="adapt" number={3} enabled={guiding} priority={25}
             record="stage" recordId={s.id} bindRecord
-            target={locked || busy ? undefined : "stage.save"}
+            target={locked || busy || (guidance?.run?.confirmed["stage.save"] && !dirty) ? undefined : "stage.save"}
             action={guidance?.run?.confirmed["stage.save"] && !dirty
               ? s.completed ? "Етап завершено. Звірте дату у записі." : "Етап збережено. Звірте запис у цьому періоді."
               : locked ? "Перегляньте дані етапу та його стан."
-              : "Внесіть дані про проведену роботу. Натисніть «Зберегти етап»."} />
+              : "Щоб продовжити пізніше, натисніть «Зберегти етап». Для «Завершити етап» заповніть «Фактичний початок», «Фактичне завершення» та «Висновок психолога»."} />
           {s.completed && <CompletedStage record={s.notes} />}
           <div className="care-heading">
             <p>Плановий період · <Window stage={s} /></p>

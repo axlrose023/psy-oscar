@@ -198,12 +198,12 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
   }
   return (
     <form className="ef-block group-study" ref={formRef} onSubmit={save}>
-      <GuideSlot goals="group screen" number={3} record="event" recordId={event.id} bindRecord
+      <GuideSlot goals={event.participants?.length ? "group" : "group screen"} number={3} record="event" recordId={event.id} bindRecord detailsTopic="group"
         target={!closed ? (value.revision > 0 ? "group.finish" : "group.save") : undefined}
         action={guidance?.run?.confirmed["group.finish"] ? "Протокол зафіксовано. Якщо захід проведено й кнопка «Виконано» доступна, підтвердьте проведення окремо."
           : closed ? "Перегляньте збережений протокол дослідження."
-          : value.revision > 0 ? "Звірте дані та скористайтеся «Завершити й зафіксувати»."
-          : "Оберіть методику й перенесіть групові показники. Натисніть «Зберегти чернетку»."} />
+          : value.revision > 0 ? "Звірте «Ким затверджено» й чисельність. Потім скористайтеся «Завершити й зафіксувати»."
+          : "Для паперових бланків оберіть методику, перенесіть показники й натисніть «Зберегти чернетку». Для одноразових посилань розгорніть «Анонімне опитування»."} />
       <GuideTrigger topic="group" capabilities={{ groupWrite: !closed }} />
       <label className="field">
         <span className="field-label">Методика групового дослідження</span>
@@ -435,7 +435,7 @@ export default function GroupStudyProtocol({ event, sourceMethod }) {
   }, [open, event.id]);
   return (
     <div>
-    <GuideSlot goals="group screen" priority={15} enabled={!open} record="event" recordId={event.id} target="group.open"
+    <GuideSlot goals={event.participants?.length ? "group" : "group screen"} priority={15} enabled={!open} record="event" recordId={event.id} target="group.open" detailsTopic="group"
       action="Відкрийте «Групові дослідження» у цьому заході." />
     <details
       className="ef-block"

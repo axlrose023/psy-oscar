@@ -88,8 +88,9 @@ export default function WorkQueue({ respondentId, compact = false }) {
         </p>
       ) : !current?.length ? (
         <p className="workspace-empty">
-          {view === "pending"
-            ? "Усі завершені тестування мають збережений висновок."
+          {views.every(([id]) => data.counts[id] === 0) ? "Зараз у черзі немає тестувань."
+            : view === "pending"
+            ? "Немає тестувань, що очікують висновку."
             : "Тестувань у цьому розділі поки немає."}
         </p>
       ) : (

@@ -264,7 +264,9 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                     ))}
                   </ul>
                 ) : (
-                  <p className="workspace-empty">У цій черзі записів немає.</p>
+                  <p className="workspace-empty">{view === "day"
+                    ? "На цю дату записів немає. Перевірте «Тиждень» або «Поручення»."
+                    : "У цій черзі записів немає."}</p>
                 )}
                 {(page > 1 || state.data.total > 12) && (
                   <div className="care-actions">
@@ -312,6 +314,9 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
               </Link>
             ) : (
               <ReadState state={count} />
+            )}
+            {!count.error && count.data?.scope === "mine" && count.data.total === 0 && (
+              <p className="hint">На сьогодні за вами нікого не закріплено. Якщо очікуєте закріплення, зверніться до уповноваженого керівника.</p>
             )}
           </section>
           <BrowserNotes userId={currentUser.id} />

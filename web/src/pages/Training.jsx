@@ -46,6 +46,7 @@ function weekAt(day, offset = 0) {
 }
 export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEventId }) {
   const guidance = useGuidance();
+  const trainingScope = useId();
   const navigate = useNavigate(),
     [params, setParams] = useSearchParams(),
     [view, setView] = useListView("ppsp", {
@@ -165,7 +166,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
     });
   }
   return (
-    <div className="page training-page">
+    <div className="page training-page" id={trainingScope}>
       <div className="workspace-page-heading">
         <div>
           <span className="workspace-eyebrow">Планування та проведення</span>
@@ -173,9 +174,14 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           <p>Заняття, участь і виконання річного плану</p>
         </div>
         <div className="catalog-actions">
-          <GuideSlot goals="training" target="training.add"
+          <GuideSlot goals="training" targetScope={trainingScope}
+            target={guidance?.run?.confirmed["event.complete"] ? "training.report"
+              : guidance?.run?.confirmed["training.save"] || guidance?.run?.confirmed["event.plan"] ? "training.journal"
+              : view.tab === "report" ? "training.journal" : "training.add"}
             action={guidance?.run?.confirmed["event.complete"] ? "Заняття завершено. Звірте статус у журналі й підсумок у «Звіт»."
+              : guidance?.run?.confirmed["training.save"] ? "Облік збережено. Після заняття скористайтеся «До завершення заняття» → «Виконано». Години перевірте у «Звіт»."
               : guidance?.run?.confirmed["event.plan"] ? "Заняття заплановано. Коли його проведено, відкрийте «Внести облік» у журналі."
+              : view.tab === "report" ? "Перевірте зараховані години за вибраний період або поверніться до «Журнал занять»."
               : view.tab === "plans" ? "Звірте рік. Заплануйте заняття з рядка теми або натисніть «Додати тему»."
               : "Перевірте «Журнал занять» або натисніть «Запланувати заняття»."} />
           <button
@@ -204,6 +210,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
             <button
               key={id}
               className={view.tab === id ? "active" : ""}
+              data-guide={"training." + id}
               aria-pressed={view.tab === id}
               onClick={() => switchTab(id)}
             >

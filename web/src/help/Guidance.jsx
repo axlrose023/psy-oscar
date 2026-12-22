@@ -72,6 +72,7 @@ export function GuideSlot({
   const id = useId();
   const element = useRef(null);
   const hint = useRef(null);
+  const focusButton = useRef(null);
   const flow = useGuidance();
   const guide = useGuide();
   const drawer = useContext(GuidanceDrawer);
@@ -98,16 +99,15 @@ export function GuideSlot({
   function targetElement() {
     const wrapper = targetScope ? document.getElementById(targetScope) : element.current?.parentElement;
     const candidate = target && wrapper?.querySelector(`[data-guide="${target}"]`);
-    return candidate?.getClientRects().length && !candidate.matches(":disabled, [aria-disabled=true]") &&
-      !candidate.closest("[hidden], [inert]") ? candidate : null;
+    return candidate && visibleSlot(candidate) && candidate.getClientRects().length &&
+      getComputedStyle(candidate).visibility === "visible" &&
+      !candidate.closest(":disabled, [aria-disabled=true]") ? candidate : null;
   }
 
   useLayoutEffect(() => {
-    if (!expanded || !target) return;
-    const wrapper = targetScope ? document.getElementById(targetScope) : element.current?.parentElement;
-    const node = wrapper?.querySelector(`[data-guide="${target}"]`);
-    if (!node?.getClientRects().length || node.matches(":disabled, [aria-disabled=true]") ||
-        node.closest("[hidden], [inert]")) return;
+    const node = expanded ? targetElement() : null;
+    if (focusButton.current) focusButton.current.hidden = !node;
+    if (!node) return;
     node.classList.add("guidance-target");
     const descriptions = (node.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
     node.setAttribute("aria-describedby", [...descriptions, id].join(" "));
@@ -144,12 +144,12 @@ export function GuideSlot({
     {active && (expanded ? (
       <aside id={id + "-hint"} className="guidance-hint" aria-label="Покрокова настанова" tabIndex={-1} ref={hint}>
         <div id={id} role="status">
-          <div className="guidance-heading"><strong>{run.goal.title}</strong><span>Крок {number}</span></div>
+          <div className="guidance-heading"><strong>{run.goal.title}</strong>{number !== null && <span>Крок {number}</span>}</div>
           <p className="guidance-action">{message}</p>
           {result && <p>{result}</p>}
         </div>
         <div className="guidance-actions">
-          {target && <button className="text-btn" type="button" onClick={focusTarget}>Показати на екрані</button>}
+          {target && <button ref={focusButton} hidden className="text-btn" type="button" onClick={focusTarget}>Показати на екрані</button>}
           <button id={id + "-details"} className="text-btn" type="button" onClick={(event) => guide?.show(event.currentTarget, detailsTopic || run.goal.topic, capabilities, drawer?.id)}>Докладніше</button>
           <button className="text-btn" type="button" onClick={() => { flow.collapse(true); focusControl(id + "-resume"); }}>Згорнути підказку</button>
           <button className="text-btn" type="button" onClick={finish} title="Робочий запис залишиться відкритим">Завершити настанову</button>

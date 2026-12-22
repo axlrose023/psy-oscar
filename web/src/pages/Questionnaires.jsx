@@ -397,6 +397,9 @@ export default function QuestionnairesPage({
     [versionFilter, setVersionFilter] = useState(""),
     [expanded, setExpanded] = useState(null),
     [editor, setEditor] = useState(null);
+  const [catalogError, setCatalogError] = useState("");
+  const publishedEditions = catalog.filter((version) => version.status === "published");
+  const noEditions = !loading && !catalogError && publishedEditions.length === 0;
   const [manualEnabled, setManualEnabled] = useState(false);
   const [editionNotice, setEditionNotice] = useState(null);
   const [statusError, setStatusError] = useState("");
@@ -417,19 +420,23 @@ export default function QuestionnairesPage({
   }, [isAdmin, tab]);
   useEffect(() => {
     let active = true;
-    Promise.all([api.catalog(), testing.listMethodics()])
-      .then(([c, m]) => {
+    api.catalog()
+      .then((versions) => {
         if (active) {
-          setCatalog(c);
-          setMethodics(m);
+          setCatalog(versions);
+          setCatalogError("");
         }
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setCatalogError(e.message);
       })
       .finally(() => {
         if (active) setLoading(false);
       });
+    testing.listMethodics().then(
+      (items) => { if (active) setMethodics(items); },
+      (e) => { if (active) setError(e.message); },
+    );
     return () => {
       active = false;
     };
@@ -687,9 +694,9 @@ export default function QuestionnairesPage({
           {workspaceEnabled ? "Каталог методик" : "Опитувальники"}
         </button>
       </div>
-      {error && !assigning && (
+      {(catalogError || error) && !assigning && (
         <p role="alert" className="ef-error">
-          {error}
+          {catalogError || error}
         </p>
       )}
       {success && (
@@ -956,21 +963,32 @@ export default function QuestionnairesPage({
           onClose={closeAssignment}
         >
           <form className="drawer-body" onSubmit={assign}>
-            <GuideSlot goals="visit screen test" number={2} person={respondentId} enabled={!!eventId || !eventDirection}
-              visit={eventDirection === "aid" ? eventId : undefined} event={eventDirection === "screening" ? eventId : undefined}
-              target={!person ? undefined : !versionId ? "assign.version" : Object.keys(selected?.norm_groups || {}).length && !group ? "assign.norm" : "assign.confirm"}
-              action={error ? "Перевірте повідомлення у формі й повторіть ту саму дію."
+            <GuideSlot goals={eventId ? "visit screen test" : "test"} number={null}
+              person={person} visit={eventId} event={eventId} detailsTopic="assign"
+              target={loading ? undefined : catalogError ? "assign.retry" : noEditions ? "assign.cancel"
+                : error || !person ? undefined : !versionId ? "assign.version"
+                : Object.keys(selected?.norm_groups || {}).length && !group ? "assign.norm" : "assign.confirm"}
+              step={noEditions ? "assign.empty" : undefined}
+              action={loading ? "Завантажуємо перелік електронних редакцій…"
+                : catalogError ? "Не вдалося завантажити перелік. Натисніть «Спробувати ще раз» або «Скасувати»."
+                : noEditions ? undefined
+                : error ? "Перевірте повідомлення у формі й повторіть ту саму дію."
                 : !person ? "Знайдіть і виберіть респондента."
                 : !versionId ? "Оберіть «Методика та редакція». Для кількох методик натисніть «Обрати набір методик», якщо кнопка доступна."
                 : Object.keys(selected?.norm_groups || {}).length && !group ? "Виберіть таблицю норм за даними респондента."
                 : "Натисніть «Призначити та відкрити»."}
-              expected={!error && versionId && group ? "Відкриється призначене тестування." : undefined} />
+              expected={!loading && !catalogError && !noEditions && !error && versionId && group ? "Відкриється призначене тестування." : undefined} />
             {error && (
               <p role="alert" className="ef-error">
                 {error}
               </p>
             )}
-            {workspaceEnabled && (
+            {loading && <p role="status">Завантаження переліку редакцій…</p>}
+            {catalogError && <p role="alert" className="ef-error">
+              {catalogError} <button type="button" className="text-btn" data-guide="assign.retry" disabled={loading}
+                onClick={() => { setCatalogError(""); setLoading(true); setRefresh((n) => n + 1); }}>Спробувати ще раз</button>
+            </p>}
+            {workspaceEnabled && !loading && !catalogError && !noEditions && (
               <button
                 type="button"
                 className="btn ghost"
@@ -994,6 +1012,7 @@ export default function QuestionnairesPage({
               <span className="field-label">Методика та редакція</span>
               <select data-guide="assign.version"
                 className="select"
+                disabled={loading || !!catalogError || noEditions}
                 required
                 value={versionId}
                 onChange={(e) => {
@@ -1003,13 +1022,11 @@ export default function QuestionnairesPage({
                 }}
               >
                 <option value="">Оберіть методику</option>
-                {catalog
-                  .filter((v) => v.status === "published")
-                  .map((v) => (
-                    <option key={v.id} value={v.id}>
-                      {v.title} · {editionLabel(v.version)} · {v.total} запитань
-                    </option>
-                  ))}
+                {publishedEditions.map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.title} · {editionLabel(v.version)} · {v.total} запитань
+                  </option>
+                ))}
               </select>
             </label>
             {selected?.warnings?.length > 0 && (
@@ -1064,9 +1081,7 @@ export default function QuestionnairesPage({
                 ))}
               </select>
             </label>
-            {!catalog.some((v) => v.status === "published") && (
-              <p className="hint">Немає активних редакцій для призначення.</p>
-            )}
+            {noEditions && <p className="hint">Електронний тест зараз призначити неможливо. Доступність потрібної редакції уточніть в адміністратора.</p>}
             <div className="drawer-footer">
               <div />
               <div className="actions">
@@ -1074,6 +1089,7 @@ export default function QuestionnairesPage({
                   className="btn ghost"
                   type="button"
                   disabled={busy}
+                  data-guide="assign.cancel"
                   onClick={closeAssignment}
                 >
                   Скасувати
@@ -1081,7 +1097,7 @@ export default function QuestionnairesPage({
                 <button
                   className="btn primary"
                   data-guide="assign.confirm"
-                  disabled={busy || !person || !versionId}
+                  disabled={busy || loading || !!catalogError || !person || selected?.status !== "published"}
                 >
                   {busy ? "Збереження…" : "Призначити та відкрити"}
                 </button>
@@ -1686,7 +1702,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     action();
                   }}
                 >
-                  <GuideSlot goals="visit screen test" number={4} enabled={!data.reviewed_at || dirty}
+                  <GuideSlot goals="visit screen test" number={null} detailsTopic="results" enabled={!data.reviewed_at || dirty}
                     visit={data.care_visit_id} event={data.screening_source?.event_id} record="attempt" recordId={id} bindRecord
                     target={dirty && conclusion.trim() ? "review.save" : "review.text"}
                     action={dirty && conclusion.trim() ? "Натисніть «Зберегти оцінку»." : "Внесіть власний висновок у поле «Висновок психолога»."} />
@@ -1821,9 +1837,10 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
           {["assigned", "in_progress"].includes(data.status) && (
             <>
               <section className="qt-launch-panel">
-                <GuideSlot goals="visit screen test" number={3} enabled={!launchConfirm}
+                <GuideSlot goals="visit screen test" number={null} enabled={!launchConfirm}
+                  person={data.respondent_id} event={data.screening_source?.event_id}
                   visit={data.care_visit_id} record="attempt" recordId={id} bindRecord target="attempt.handoff"
-                  action="Звірте людину й редакцію. Натисніть «Передати екран респонденту»." />
+                  step="handoff.launch" detailsTopic="handoff" />
                 <div className="qt-launch-mark" aria-hidden="true">
                   <Icon name="play" size={32} />
                 </div>
@@ -1838,8 +1855,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     Відкриється інструкція та запитання цієї методики.
                   </p>
                   <p className="hint">
-                    Передайте пристрій респонденту. Повернення до кабінету
-                    потребуватиме вашого пароля.
+                    Віддайте пристрій після появи «Інструкція до тестування» або запитання цієї спроби.
                   </p>
                   <button
                     className="btn primary"
@@ -1895,7 +1911,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
       {launchConfirm && (
         <ConfirmDialog
           title="Передати екран респонденту?"
-          message={`${data.respondent_name}. Буде відкрита лише ця методика. Для повернення до кабінету введіть пароль психолога.`}
+          message={`${data.respondent_name}. Віддайте пристрій, коли відкриється інструкція або запитання. Для повернення до кабінету потрібен пароль психолога.`}
           confirmText="Передати екран"
           disabled={busy}
           onConfirm={launch}

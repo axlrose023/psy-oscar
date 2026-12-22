@@ -124,7 +124,9 @@ export function GuideDashboardInvite() {
       <Icon name="help" size={22} />
       <div>
         <h2>Почнімо роботу в Oscar</h2>
-        <p>Оберіть робочу ціль. Oscar підкаже наступну дію біля потрібної кнопки або поля.</p>
+        <p>{guide.environment.mode === "processes"
+          ? "Маєте заплановану зустріч? Відкрийте її в «Моя робота». Шукаєте людину? Натисніть «Знайти респондента»."
+          : "Оберіть робочу ціль. Oscar підкаже наступну дію біля потрібної кнопки або поля."}</p>
       </div>
       <div className="guide-intro-actions">
         <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={(event) => {
@@ -190,7 +192,7 @@ export function GuidePanel({ inline = false }) {
           <div className="guidance-goals">
             {selected ? <>
               <h2 ref={heading} tabIndex={-1}>{selected.title}</h2>
-              <p>Підказки з’являтимуться під час роботи. Ви самі заповнюєте поля та натискаєте кнопки Oscar.</p>
+              <p>Ви працюєте у своєму кабінеті. Натискання «Зберегти» змінює робочі дані. Підказки можна закрити будь-коли.</p>
               <div className="guidance-actions">
                 <button type="button" className="btn primary" onClick={() => { flow.start(selected); dismiss(); }}>Почати покроково</button>
                 <button type="button" className="text-btn" onClick={() => { setSelected(null); setChoosing(true); }}>До робочих завдань</button>

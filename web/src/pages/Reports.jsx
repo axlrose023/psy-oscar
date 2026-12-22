@@ -489,6 +489,7 @@ function Results({
               className="report-metric"
               key={k}
               aria-pressed={section === k}
+              data-guide={k === visibleSections.find((key) => data.counts[key] > 0) ? "report.metric" : undefined}
               aria-controls="report-records"
               onClick={() => showRows(k)}
             >
@@ -832,7 +833,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
   const origin = safeReturn(location.state?.returnTo, `/respondents/${id}`);
   const originPath = origin.split("?")[0];
   return (
-    <div className="page reports-page">
+    <div className="page reports-page" id="workspace-reports">
       <header className="report-page-heading">
         {person && (
           <Link
@@ -863,11 +864,13 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           aria-label="Параметри звіту"
         >
           <GuideSlot goals={person ? "report person-report" : "report"} number={person ? 5 : 2}
-            person={person || undefined} target="report.refresh"
+            person={person || undefined} targetScope="workspace-reports"
+            target={!error && matchingData && !refreshing && data.requestKey === requestKey
+              ? "report.metric" : error || !valid ? undefined : "report.refresh"}
             action={error ? "Перевірте повідомлення і повторіть оновлення звіту."
               : matchingData && !refreshing && data.requestKey === requestKey
               ? person ? "Зведений звіт відкрито. Звірте розділи та скористайтеся «Друк КПС» або поверніться до картки."
-                : "Звіт за вибраними параметрами відкрито. Перегляньте показник і відкрийте його джерело."
+                : "Звіт за вибраними параметрами відкрито. Якщо є показник із записами, відкрийте його джерело."
               : "Виберіть період та доступну область. Натисніть «Оновити звіт»."} />
           <div className="report-filter-grid">
             {!person && options?.head && (

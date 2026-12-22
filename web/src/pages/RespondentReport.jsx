@@ -568,9 +568,9 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     >
       <GuideSlot goals="person-report" number={5} person={id} enabled={!!person}
         action={printError ? "Перевірте повідомлення, перш ніж повторити підготовку до друку."
-          : choosing ? "Позначте потрібні результати й натисніть кнопку друку."
-          : "Звірте період та результати. Скористайтеся кнопкою друку або поверніться до картки."}
-        target="report.print" />
+          : choosing ? "Позначте потрібні проходження, потім натисніть «Друк / PDF»."
+          : available.length ? "Звірте період та результати й натисніть «Підготувати до друку»." : "За цим відбором немає проходжень для друку. Перевірте період або поверніться до досьє."}
+        target={choosing && !selected.length ? "report.pick" : "report.print"} />
       <div className="respondent-report-toolbar qt-no-print">
         <Link
           className="btn ghost"
@@ -734,6 +734,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
                 <label className="report-print-choice" key={r.id}>
                   <input
                     type="checkbox"
+                    data-guide={index === 0 ? "report.pick" : undefined}
                     checked={pickedIds.has(r.id)}
                     onChange={(e) =>
                       updatePrintView({

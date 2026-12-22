@@ -1,7 +1,7 @@
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { testing, users } from "../api/index.js";
 import { fmtDate, fullName } from "../lib/people.js";
@@ -96,6 +96,7 @@ export default function PersonProcess({
   onOpenProtocol,
   calendarRevision,
 }) {
+  const workScope = useId();
   const navigate = useNavigate(),
     location = useLocation();
   const full = presentation === "page";
@@ -382,11 +383,12 @@ export default function PersonProcess({
           </div>
         )}
         {personError && <p role="alert">{personError}</p>}
-        <nav className="person-section-tabs" aria-label="Розділи КПС">
+        <nav id={workScope + "-tabs"} className="person-section-tabs" aria-label="Розділи КПС">
           {Object.entries(sections).map(([k, label]) => (
             <button
               key={k}
               type="button"
+              data-guide={k === "work" ? "person.work" : undefined}
               aria-current={section === k ? "page" : undefined}
               onClick={() => select(k)}
             >
@@ -465,6 +467,8 @@ export default function PersonProcess({
             <AssignmentBlock
               respondentId={respondentId}
               currentUser={currentUser}
+              workTabScope={workScope + "-tabs"}
+              returnLabel="Робота з людиною"
             />
           </div>
         ) : (
@@ -532,13 +536,22 @@ export default function PersonProcess({
             {section === "work" && data && (
               <>
                 {person?.is_active && !person.is_archived && (
-                  <div className="person-work-actions">
+                  <div className="person-work-actions" id={workScope}>
                     <div className="care-actions">
                       {full && <GuideTrigger topic="visit" capabilities={{ startVisit: data.can_start_visit }} />}
                       <GuideSlot goals="visit plan" number={3} person={respondentId} enabled={!adding}
-                        record="person" recordId={respondentId} bindRecord target={data.can_start_visit ? "visit.new" : !data.can_view_care ? "person.access" : undefined}
+                        record="person" recordId={respondentId} bindRecord targetScope={workScope}
+                        target={data.can_start_visit ? "visit.new" : !data.can_view_care ? "person.access" : undefined}
+                        detailsTopic={!data.can_view_care ? "people" : undefined}
+                        step={!data.can_view_care ? "people.access" : undefined}
                         action={data.can_start_visit ? "Відкрийте прийом на потрібний час або натисніть «Новий прийом»."
-                          : data.can_view_care ? "Відкрийте наявний прийом у картці." : "Виберіть «Переглянути закріплення» і звірте напрям ПсС та строк."} />
+                          : data.can_view_care ? "Відкрийте наявний прийом у картці." : undefined} />
+                      <GuideSlot goals="adapt" person={respondentId} enabled={!data.can_view_care}
+                        record="person" recordId={respondentId} bindRecord targetScope={workScope} target="person.access"
+                        step="people.access" detailsTopic="people" />
+                      <GuideSlot goals="test" person={respondentId} enabled={!data.can_assign_questionnaires && !data.can_view_care}
+                        record="person" recordId={respondentId} bindRecord targetScope={workScope} target="person.access"
+                        action="Відкрийте «Переглянути закріплення» і звірте чинний строк." detailsTopic="people" />
                       {data.can_start_visit && !adding && (
                         <button data-guide="visit.new" className="btn primary" onClick={() => setAdding(true)}>Новий прийом</button>
                       )}

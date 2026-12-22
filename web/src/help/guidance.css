@@ -102,3 +102,7 @@
 .ef-footer-actions:has(> .guidance-slot:not([hidden])) {
   flex-wrap: wrap;
 }
+
+.guidance-actions > .text-btn[hidden] {
+  display: none;
+}

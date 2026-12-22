@@ -801,7 +801,7 @@ export default function SupervisedTestPage() {
               </>
             ) : (
               <p className="test-complete-note">
-                Запросіть психолога для продовження зустрічі.
+                Поверніть пристрій психологу.
               </p>
             )}
           </section>
@@ -809,7 +809,7 @@ export default function SupervisedTestPage() {
         {data?.status === "cancelled" && (
           <section className="test-card test-complete">
             <h1 ref={heading} tabIndex={-1}>Тестування зупинено</h1>
-            <p>Запросіть психолога для продовження зустрічі.</p>
+            <p>Поверніть пристрій психологу.</p>
           </section>
         )}
       </main>
@@ -865,6 +865,7 @@ export default function SupervisedTestPage() {
                   Підтверджені відповіді залишаться збереженими. Результат цієї
                   методики не буде розраховано.
                 </p>
+                {data?.assessment_progress && <p>Наступні нерозпочаті методики цього набору також буде скасовано. Уже завершені результати збережуться.</p>}
                 <div className="test-modal-actions">
                   <button
                     className="test-button test-button-secondary"

@@ -106,6 +106,12 @@ export function RespondentForm({
     (form.personnel_category === "family" &&
       form.family_relation !== (user?.family_relation || "")) ||
     (form.personnel_category === "contract" && form.first_contract);
+  const needsRelation = categoryChanged && form.personnel_category === "family";
+  const missingField = !form.last_name.trim() ? ["person.last-name", "Прізвище"]
+    : !form.first_name.trim() ? ["person.first-name", "Ім’я"]
+    : needsRelation && !form.family_relation.trim() ? ["person.relation", "Родинний зв’язок"]
+    : categoryChanged && !form.effective ? ["person.effective", "Дата кадрового факту"]
+    : categoryChanged && !form.basis.trim() ? ["person.basis", "Підстава зміни"] : null;
   const [saving, setSaving] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState("");
@@ -209,11 +215,11 @@ export function RespondentForm({
           </button>
         </div>
         <form className="drawer-body" onSubmit={submit}>
-          <GuideSlot goals="person-new" enabled={isNew && (!form.last_name || !form.first_name || !!error)} number={3}
-            target={!error ? "person.last-name" : undefined}
+          <GuideSlot goals="person-new" enabled={isNew && (!!missingField || !!error || !!savedRespondent)} number={3}
+            target={!error && !savedRespondent ? missingField?.[0] : undefined}
             action={savedRespondent ? "Скористайтеся посиланням на збережену картку."
               : error ? "Перевірте повідомлення біля форми. Виправте лише помилкові поля."
-              : "Внесіть «Прізвище» та «Ім'я». Заповніть поля зі зірочкою, якщо вони з’явилися."} />
+              : `Заповніть поле «${missingField?.[1]}».`} />
           {error && !taxConflict && (
             <div
               role="alert"
@@ -283,7 +289,7 @@ export function RespondentForm({
             >
               <label className="field">
                 <span className="field-label">Ім'я</span>
-                <input
+                <input data-guide="person.first-name"
                   className="input"
                   required
                   maxLength={20}
@@ -360,10 +366,10 @@ export function RespondentForm({
             {form.personnel_category === "family" && (
               <label className="field">
                 Родинний зв’язок
-                <input
+                <input data-guide="person.relation"
                   className="input"
                   value={form.family_relation}
-                  required={categoryChanged}
+                  required={needsRelation}
                   maxLength={200}
                   onChange={(e) => set("family_relation", e.target.value)}
                 />
@@ -383,7 +389,7 @@ export function RespondentForm({
               <div className="care-fields">
                 <label>
                   Дата кадрового факту
-                  <DateField aria-label="Дата кадрового факту"
+                  <DateField data-guide="person.effective" aria-label="Дата кадрового факту"
                     required
                     value={form.effective}
                     max={todayLocal()}
@@ -392,7 +398,7 @@ export function RespondentForm({
                 </label>
                 <label>
                   Підстава зміни
-                  <input
+                  <input data-guide="person.basis"
                     className="input"
                     required
                     maxLength={300}
@@ -454,7 +460,7 @@ export function RespondentForm({
           <div className="drawer-footer">
             <div />
             <div className="actions">
-              <GuideSlot goals="person-new" enabled={isNew && !!form.last_name && !!form.first_name && !error && !saving} number={4}
+              <GuideSlot goals="person-new" enabled={isNew && !missingField && !savedRespondent && !error && !saving && !readingPhoto} number={4}
                 target="person.create" action="Звірте введені дані. Натисніть «Створити й відкрити досьє»." />
               <button
                 type="button"

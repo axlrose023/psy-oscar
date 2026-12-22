@@ -180,9 +180,9 @@ export default function AssessmentPage({ actions }) {
               goals.find((goal) => goal.id === "test"), { assessment: id, person: data.respondent_id },
             )}>Продовжити настанову з оцінки</button>
           )}
-          <GuideSlot goals="test" number={4} enabled={!launch && !!data.next_attempt_id}
+          <GuideSlot goals="test" number={null} detailsTopic="handoff" enabled={!launch && !!data.next_attempt_id}
             record="assessment" recordId={id} person={data.respondent_id} bindRecord target="assessment.launch"
-            action="Звірте людину й перелік тестів. Натисніть кнопку початку або продовження обстеження." />
+            action="Звірте людину й перелік тестів. Відкрийте обстеження й підтвердьте «Передати екран». Віддайте пристрій після появи інструкції або запитання." />
           <div className="workspace-page-heading">
             <div>
               <span className="workspace-eyebrow">
@@ -400,7 +400,7 @@ export default function AssessmentPage({ actions }) {
       {launch && (
         <ConfirmDialog
           title="Передати екран респонденту?"
-          message={`${data.respondent_name}. Методики відкриватимуться послідовно. Для повернення до кабінету потрібен ваш пароль.`}
+          message={`${data.respondent_name}. Методики відкриватимуться послідовно. Віддайте пристрій, коли відкриється інструкція або запитання. Для повернення до кабінету потрібен ваш пароль.`}
           confirmText="Передати екран"
           disabled={busy}
           onCancel={() => setLaunch(false)}
