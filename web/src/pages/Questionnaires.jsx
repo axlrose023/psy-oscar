@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { goals } from "../help/guidance.js";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
@@ -85,7 +86,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
     [pending, setLoading] = useState(true);
   const queryKey = JSON.stringify([page, query, status, respondentId, refresh, retry]);
   const data = search === query && response?.key === queryKey ? response.data : null;
-  const loading = pending || search !== query;
+  const loading = pending || search !== query || response?.key !== queryKey;
   useLastAvailablePage(page, data?.total, 10, setView);
   useEffect(() => {
     let active = true;
@@ -106,7 +107,10 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           }
         })
         .catch((e) => {
-          if (active) setError(e.message);
+          if (active) {
+            setResponse({ key: queryKey, data: null });
+            setError(e.message);
+          }
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -178,6 +182,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           </button>
         )}
       </div>
+      <StableResults pending={loading && !data}>
       {error && (
         <p role="alert" className="ef-error">
           {error}{" "}
@@ -321,6 +326,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           </div>
         </div>
       )}
+      </StableResults>
     </div>
   );
 }

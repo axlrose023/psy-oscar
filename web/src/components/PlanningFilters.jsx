@@ -22,7 +22,7 @@ export function PlanningStatuses({ statuses, setStatuses, counts }) {
             aria-pressed={statuses.includes(value)}
             onClick={() => setStatuses((old) => old.includes(value) ? old.filter((item) => item !== value) : [...old, value])}>
             <span className="dot" style={{ background: color }} />
-            {label}<span className="cnt">{counts?.[value] ?? 0}</span>
+            {label}<span className="cnt">{counts ? counts[value] ?? 0 : "—"}</span>
           </button>
         ))}
       </div>

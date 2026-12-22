@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
 import { kyivDateTime } from "../lib/dates.js";
@@ -215,7 +216,7 @@ export default function TasksPage({
                 }}
               >
                 {f.label}
-                {data && <span className="cnt">{data.groups[f.id]}</span>}
+                <span className="cnt">{data?.groups[f.id] ?? "—"}</span>
               </button>
             ))}
           </div>
@@ -236,7 +237,7 @@ export default function TasksPage({
         )}
       </div>
 
-      <div className="page-body">
+      <StableResults className="page-body" pending={!current}>
         {actionError && !revisionModal && (
           <p className="ef-error" role="alert">
             {actionError}
@@ -306,7 +307,7 @@ export default function TasksPage({
             )}
           </>
         )}
-      </div>
+      </StableResults>
 
       {revisionModal && (
         <TaskRevisionDialog

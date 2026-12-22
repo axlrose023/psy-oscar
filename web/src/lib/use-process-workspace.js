@@ -17,8 +17,10 @@ export function preferProcessWorkspace(enabled) {
 }
 
 export function useProcessWorkspace(currentUser, options) {
-  const { key } = useLocation();
-  return useProcessCapability(currentUser, key, options);
+  const { pathname } = useLocation();
+  // Filters and tabs share the same workspace capability. Replacing search
+  // parameters must not unmount the workspace while the profile is checked.
+  return useProcessCapability(currentUser, pathname, options);
 }
 
 function processesEnabled(profile, ignorePreference) {

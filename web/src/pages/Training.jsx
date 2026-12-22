@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import useTrainingUnits from "../hooks/useTrainingUnits.js";
@@ -322,6 +323,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           {unitOptions?.map((unit) => <option key={unit} value={unit} />)}
         </datalist>
       </section>
+      <StableResults pending={!error && !(sessions || plans || report)}>
       {error && (
         <p role="alert" className="ef-error">
           {error}{" "}
@@ -763,6 +765,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
             </section>
           </div>
         ))}
+      </StableResults>
       {selected && selected !== openCalendarEventId && (
         <TrainingSessionForm
           unitListId={unitListId}

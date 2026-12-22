@@ -28,7 +28,7 @@ export function WorkspaceGuide({ user, overlay, children }) {
   const mode = !workspace ? "basic" : processes == null ? "pending" : processes ? "processes" : "workspace";
   const storageKey = `psy_workspace:${user.id}:guide-intro:v1`;
   const [intro, setIntro] = useState(() => ({ seen: wasIntroduced(storageKey), dismissedOn: null }));
-  if (intro.dismissedOn && intro.dismissedOn !== key) setIntro({ seen: true, dismissedOn: null });
+  if (intro.dismissedOn && intro.dismissedOn !== pathname) setIntro({ seen: true, dismissedOn: null });
   const [requested, setRequested] = useState(null);
   if (requested && requested.key !== key) setRequested(null);
   const request = requested?.key === key ? requested : null;
@@ -60,7 +60,7 @@ export function WorkspaceGuide({ user, overlay, children }) {
   }
 
   function finishIntro() {
-    setIntro({ seen: true, dismissedOn: key });
+    setIntro({ seen: true, dismissedOn: pathname });
     try {
       localStorage.setItem(storageKey, "1");
     } catch {
@@ -76,7 +76,7 @@ export function WorkspaceGuide({ user, overlay, children }) {
       context: { topic: request?.topic, capabilities: request?.localCapabilities },
     },
     introPending: user.role === "psychologist" && !intro.seen,
-    deferFeedback: intro.dismissedOn === key,
+    deferFeedback: intro.dismissedOn === pathname,
     finishIntro,
   };
   const topic = guideTopicFor(pathname, search);

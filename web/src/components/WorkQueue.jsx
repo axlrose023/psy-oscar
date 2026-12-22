@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { workflow } from "../api/index.js";
 import Icon from "./Icon.jsx";
+import StableResults from "./StableResults.jsx";
 import useListView, { useLastAvailablePage } from "../hooks/useListView.js";
 import { attemptWorkPath, isActiveAttempt } from "../lib/test-labels.js";
 
@@ -17,9 +18,12 @@ export default function WorkQueue({ respondentId, compact = false }) {
   const [filters, setFilters] = useListView("queue", { view: "pending", page: 1 });
   const { page } = filters;
   const view = views.some(([id]) => id === filters.view) ? filters.view : "pending";
-  const [data, setData] = useState(null),
-    [error, setError] = useState(""),
-    [retry, setRetry] = useState(0);
+  const [response, setResponse] = useState(null), [retry, setRetry] = useState(0);
+  const requestKey = JSON.stringify([view, page, respondentId, compact, retry]);
+  const current = response?.key === requestKey ? response : null;
+  const data = current?.data;
+  const counts = response?.respondentId === respondentId ? response?.data?.counts : null;
+  const error = current?.error;
   useEffect(() => {
     let active = true;
     workflow
@@ -30,19 +34,15 @@ export default function WorkQueue({ respondentId, compact = false }) {
         respondent_id: respondentId,
       })
       .then((d) => {
-        if (active) {
-          setData(d);
-          setError("");
-        }
+        if (active) setResponse({ key: requestKey, respondentId, data: d });
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setResponse({ key: requestKey, respondentId, error: e.message });
       });
     return () => {
       active = false;
     };
-  }, [view, page, respondentId, compact, retry]);
-  const current = data?.page === page && data?.items;
+  }, [view, page, respondentId, compact, requestKey]);
   useLastAvailablePage(page, data?.total, compact ? 5 : 10, setFilters);
   return (
     <section className="workspace-queue" aria-label="Робоча черга психолога">
@@ -71,15 +71,15 @@ export default function WorkQueue({ respondentId, compact = false }) {
             className={view === id ? "active" : ""}
             onClick={() => {
               if (view === id && page === 1) return;
-              if (view !== id) setData(null);
               setFilters({ view: id, page: 1 });
             }}
           >
             {label}
-            {data && <span>{data.counts[id]}</span>}
+            <span>{counts?.[id] ?? "—"}</span>
           </button>
         ))}
       </div>
+      <StableResults pending={!current} className="queue-results">
       {error ? (
         <p className="ef-error" role="alert">
           {error}{" "}
@@ -88,10 +88,10 @@ export default function WorkQueue({ respondentId, compact = false }) {
           </button>
         </p>
       ) : !data ? (
-        <p className="hint" role="status">
+        <p className="results-loading" role="status">
           Завантаження черги…
         </p>
-      ) : !current?.length ? (
+      ) : !data.items.length ? (
         <p className="workspace-empty">
           {views.every(([id]) => data.counts[id] === 0) ? "Зараз у черзі немає тестувань."
             : view === "pending"
@@ -153,7 +153,6 @@ export default function WorkQueue({ respondentId, compact = false }) {
               className="btn ghost small"
               disabled={page === 1}
               onClick={() => {
-                setData(null);
                 setFilters({ page: page - 1 });
               }}
             >
@@ -163,7 +162,6 @@ export default function WorkQueue({ respondentId, compact = false }) {
               className="btn ghost small"
               disabled={page * (compact ? 5 : 10) >= data.total}
               onClick={() => {
-                setData(null);
                 setFilters({ page: page + 1 });
               }}
             >
@@ -172,6 +170,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
           </div>
         </div>
       )}
+      </StableResults>
     </section>
   );
 }

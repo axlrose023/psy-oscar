@@ -18,6 +18,7 @@ import { safeReturn } from "../lib/clinical-workflow.jsx";
 import { EVENT_STATUSES, eventTimeRange, formatPlanningDate } from "../lib/planning-calendar.js";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import WorkQueue from "../components/WorkQueue.jsx";
+import StableResults from "../components/StableResults.jsx";
 import {
   AdaptationQueue,
   AdaptationRegister,
@@ -52,10 +53,11 @@ function useRead(read, enabled = true) {
     ...(enabled && result?.read === read && result.version === version
       ? result
       : {}),
+    previousData: result?.data,
     retry: reload,
   };
 }
-function ReadState({ state }) {
+function ReadState({ state, queue = false }) {
   return state.error ? (
     <p className="ef-error" role="alert">
       {state.error}{" "}
@@ -64,7 +66,7 @@ function ReadState({ state }) {
       </button>
     </p>
   ) : (
-    <p className="hint" role="status">
+    <p className={queue ? "results-loading" : "hint"} role="status">
       Завантаження…
     </p>
   );
@@ -83,6 +85,7 @@ const queues = {
 };
 function useFilters() {
   const [params, setParams] = useSearchParams();
+  const { state } = useLocation();
   function patch(fields) {
     setParams(
       (old) => {
@@ -93,7 +96,7 @@ function useFilters() {
         }
         return next;
       },
-      { replace: true, preventScrollReset: true },
+      { replace: true, preventScrollReset: true, state },
     );
   }
   return [params, patch];
@@ -185,9 +188,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
           <section className="care-card day-agenda">
             <GuideSlot ambient goals="work" number={2} target="day.period" action={state.error
               ? "Перевірте повідомлення та повторіть завантаження."
-              : state.data?.items.length ? "Звірте дату або виберіть «Тиждень». Відкрийте потрібний рядок."
-              : state.data ? "У цій черзі немає записів. Виберіть іншу дату або «Тиждень»."
-              : "Оберіть дату і дочекайтеся завантаження черги."} />
+              : "Виберіть дату або потрібну чергу. Відкрийте запис, щоб продовжити роботу."} />
             <div className="workspace-section-head">
               <h2>Моя робота</h2>
               <label className="field">
@@ -204,7 +205,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                 .filter(
                   ([k]) =>
                     k !== "basis" ||
-                    state.data?.can_register_basis ||
+                    state.previousData?.can_register_basis ||
                     view === "basis",
                 )
                 .map(([k, v]) => (
@@ -218,6 +219,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                   </button>
                 ))}
             </div>
+            <StableResults pending={!state.data && !state.error} className="queue-results">
             {state.data ? (
               <>
                 {state.data.items.length ? (
@@ -291,8 +293,9 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                 )}
               </>
             ) : (
-              <ReadState state={state} />
+              <ReadState state={state} queue />
             )}
+            </StableResults>
           </section>
           <WorkQueue compact />
           <AdaptationQueue />
@@ -362,7 +365,7 @@ export function CaseloadPage({ currentUser }) {
         ← До робочого столу
       </Link>
       <header className="process-page-head">
-        <h1>{scopes[state.data?.scope] || "Поточний супровід"}</h1>
+        <h1>{scopes[state.previousData?.scope] || "Поточний супровід"}</h1>
         {state.data?.total != null && (
           <span className="page-counter">{state.data.total} КПС</span>
         )}
@@ -387,7 +390,7 @@ export function CaseloadPage({ currentUser }) {
             onChange={(e) => patch({ search: e.target.value, cursor: null })}
           />
         </label>
-        {(mine || state.data?.scope !== "mine") && (
+        {(mine || state.previousData?.scope !== "mine") && (
           <label className="check">
             <input
               type="checkbox"
@@ -400,6 +403,7 @@ export function CaseloadPage({ currentUser }) {
           </label>
         )}
       </div>
+      <StableResults pending={!state.data && !state.error}>
       {state.data ? (
         <>
           {state.data.coverage_status === "current_only" ? (
@@ -468,6 +472,7 @@ export function CaseloadPage({ currentUser }) {
       ) : (
         <ReadState state={state} />
       )}
+      </StableResults>
     </div>
   );
 }

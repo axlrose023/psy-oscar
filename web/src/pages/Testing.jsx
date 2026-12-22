@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { recordActivation } from "../lib/record-activation.js";
@@ -88,106 +89,25 @@ export default function TestingPage({
   const [savedRecord, setSavedRecord] = useState(null);
   const guidance = useGuidance();
   const listRequest = useRef(0);
-  const [loadError, setLoadError] = useState("");
   const requestedTab = initialTab || view.tab;
   const tab = TABS.includes(requestedTab) ? requestedTab : "results";
 
-  const [resultList, setResultList] = useState(null);
-  const [interviewList, setInterviewList] = useState(null);
-  const [certificateList, setCertificateList] = useState(null);
-  const [protocolList, setProtocolList] = useState(null);
-  const [total, setTotal] = useState(0);
+  const [listState, setListState] = useState(null);
+  const requestKey = JSON.stringify([tab, page, respondentFilter, tab === "results" ? methodicFilter : "", onlyMine]);
+  const current = listState?.key === requestKey ? listState : null;
+  const list = current?.items ?? null;
+  const total = current?.total ?? 0;
+  const loadError = current?.error;
+  const resultList = tab === "results" ? list : null;
+  const interviewList = tab === "interviews" ? list : null;
+  const certificateList = tab === "certificates" ? list : null;
+  const protocolList = tab === "protocols" ? list : null;
   const setTab = (next) => setView({ tab: next, page: 1 });
   const setRespondentFilter = (id) => setView({ respondent: id, page: 1 });
   const setMethodicFilter = (id) => setView({ methodic: id, page: 1 });
   const setOnlyMine = (mine) => setView({ mine, page: 1 });
   const [methodics, setMethodics] = useState([]);
   const [editMethodic, setEditMethodic] = useState(undefined);
-
-  const loadResults = useCallback(async () => {
-    const request = ++listRequest.current;
-    try {
-      const res = await testingApi.listResults({
-        page,
-        page_size: PAGE_SIZE,
-        respondent_id: respondentFilter || undefined,
-        methodic_id: methodicFilter || undefined,
-        mine: onlyMine || undefined,
-      });
-      if (request !== listRequest.current) return;
-      setLoadError("");
-      setResultList(res.items || []);
-      setTotal(res.total ?? (res.items || []).length);
-    } catch (err) {
-      if (request !== listRequest.current) return;
-      setLoadError(err.message);
-      setResultList([]);
-      setTotal(0);
-    }
-  }, [page, respondentFilter, methodicFilter, onlyMine]);
-
-  const loadInterviews = useCallback(async () => {
-    const request = ++listRequest.current;
-    try {
-      const res = await testingApi.listInterviews({
-        page,
-        page_size: PAGE_SIZE,
-        respondent_id: respondentFilter || undefined,
-        mine: onlyMine || undefined,
-      });
-      if (request !== listRequest.current) return;
-      setLoadError("");
-      setInterviewList(res.items || []);
-      setTotal(res.total ?? (res.items || []).length);
-    } catch (err) {
-      if (request !== listRequest.current) return;
-      setLoadError(err.message);
-      setInterviewList([]);
-      setTotal(0);
-    }
-  }, [page, respondentFilter, onlyMine]);
-
-  const loadCertificates = useCallback(async () => {
-    const request = ++listRequest.current;
-    try {
-      const res = await testingApi.listCertificates({
-        page,
-        page_size: PAGE_SIZE,
-        respondent_id: respondentFilter || undefined,
-        mine: onlyMine || undefined,
-      });
-      if (request !== listRequest.current) return;
-      setLoadError("");
-      setCertificateList(res.items || []);
-      setTotal(res.total ?? (res.items || []).length);
-    } catch (err) {
-      if (request !== listRequest.current) return;
-      setLoadError(err.message);
-      setCertificateList([]);
-      setTotal(0);
-    }
-  }, [page, respondentFilter, onlyMine]);
-
-  const loadProtocols = useCallback(async () => {
-    const request = ++listRequest.current;
-    try {
-      const res = await testingApi.listProtocols({
-        page,
-        page_size: PAGE_SIZE,
-        respondent_id: respondentFilter || undefined,
-        mine: onlyMine || undefined,
-      });
-      if (request !== listRequest.current) return;
-      setLoadError("");
-      setProtocolList(res.items || []);
-      setTotal(res.total ?? (res.items || []).length);
-    } catch (err) {
-      if (request !== listRequest.current) return;
-      setLoadError(err.message);
-      setProtocolList([]);
-      setTotal(0);
-    }
-  }, [page, respondentFilter, onlyMine]);
 
   const loadMethodics = useCallback(() => {
     testingApi
@@ -196,26 +116,37 @@ export default function TestingPage({
       .catch(() => setMethodics([]));
   }, []);
 
-  const loadCurrent = useCallback(() => {
-    if (tab === "results") return loadResults();
-    if (tab === "interviews") return loadInterviews();
-    if (tab === "certificates") return loadCertificates();
-    if (tab === "protocols") return loadProtocols();
-    return loadMethodics();
-  }, [
-    tab,
-    loadResults,
-    loadInterviews,
-    loadCertificates,
-    loadProtocols,
-    loadMethodics,
-  ]);
+  const loadCurrent = useCallback(async () => {
+    if (tab === "methodics") return loadMethodics();
+    const request = ++listRequest.current;
+    const read = {
+      results: testingApi.listResults,
+      interviews: testingApi.listInterviews,
+      certificates: testingApi.listCertificates,
+      protocols: testingApi.listProtocols,
+    }[tab];
+    try {
+      const res = await read({
+        page,
+        page_size: PAGE_SIZE,
+        respondent_id: respondentFilter || undefined,
+        ...(tab === "results" ? { methodic_id: methodicFilter || undefined } : {}),
+        mine: onlyMine || undefined,
+      });
+      if (request === listRequest.current) setListState({ key: requestKey, items: res.items || [], total: res.total ?? (res.items || []).length });
+    } catch (error) {
+      if (request === listRequest.current) setListState({ key: requestKey, items: [], total: 0, error: error.message });
+    }
+  }, [tab, page, respondentFilter, methodicFilter, onlyMine, requestKey, loadMethodics]);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
       loadCurrent();
     }, 0);
-    return () => window.clearTimeout(t);
+    return () => {
+      window.clearTimeout(t);
+      listRequest.current += 1;
+    };
   }, [loadCurrent]);
 
   useEffect(() => {
@@ -262,14 +193,6 @@ export default function TestingPage({
     items: methodics.filter((m) => m.category === cat.value && m.is_active),
   })).filter((g) => g.items.length > 0);
 
-  const list =
-    tab === "results"
-      ? resultList
-      : tab === "interviews"
-        ? interviewList
-        : tab === "protocols"
-          ? protocolList
-          : certificateList;
   const totalLabel =
     tab === "results"
       ? countedNoun(total, "результат", "результати", "результатів")
@@ -296,7 +219,7 @@ export default function TestingPage({
           </h1>
           {tab !== "methodics" && (
             <div className="page-counter">
-              <b>{total}</b> {totalLabel}
+              <b>{current ? total : "—"}</b> {totalLabel}
             </div>
           )}
           {tab === "methodics" && (
@@ -479,7 +402,7 @@ export default function TestingPage({
           }}>Відкрити запис</button>
         </div>
       )}
-      <div className="page-body">
+      <StableResults className="page-body" pending={tab !== "methodics" && !current}>
         {loadError && (
           <p className="ef-error" role="alert">
             Не вдалося завантажити дані: {loadError}{" "}
@@ -739,7 +662,7 @@ export default function TestingPage({
             </button>
           </div>
         )}
-      </div>
+      </StableResults>
 
       {editMethodic !== undefined && (
         <MethodicForm

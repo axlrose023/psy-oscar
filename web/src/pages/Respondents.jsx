@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { useGuidance, useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
@@ -579,19 +580,23 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
   const queryKey = JSON.stringify([page, query, category, showInactive, view.departments, view.psychologists, refresh]);
   const data = search === query && response?.key === queryKey ? response.data : null;
-  const loading = pending || search !== query;
+  const loading = pending || search !== query || response?.key !== queryKey;
   useLastAvailablePage(page, data?.total, 20, setView);
-  const focusedRoute = useRef(null);
+  const focusedReturn = useRef(null);
   useEffect(() => {
     const id = location.state?.focusRespondent;
-    if (!data || !id || focusedRoute.current === location.key) return;
+    if (!id || new URLSearchParams(location.search).has("dossier")) {
+      focusedReturn.current = null;
+      return;
+    }
+    if (!data || focusedReturn.current === id) return;
     const buttons = document.querySelectorAll("[data-respondent-dossier]");
     const target = Array.from(buttons).find((button) =>
       button.dataset.respondentDossier === id && button.getClientRects().length
     );
     (target || searchField.current)?.focus();
-    focusedRoute.current = location.key;
-  }, [data, location.key, location.state]);
+    focusedReturn.current = id;
+  }, [data, location.search, location.state]);
   useEffect(() => {
     let active = true;
     users
@@ -633,7 +638,10 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           }
         })
         .catch((e) => {
-          if (active) setActionErr(e.message);
+          if (active) {
+            setResponse({ key: queryKey, data: null });
+            setActionErr(e.message);
+          }
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -865,7 +873,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           )}
         </div>
       </section>
-      <div className="page-body">
+      <StableResults className="page-body" pending={loading && !data}>
         {actionErr && (
           <p className="ef-error" role="alert">
             {actionErr}{" "}
@@ -1015,7 +1023,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
             </div>
           </div>
         )}
-      </div>
+      </StableResults>
       {editUser !== undefined && (
         <RespondentForm
           user={editUser}

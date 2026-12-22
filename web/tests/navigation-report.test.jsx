@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { createMemoryRouter, RouterProvider, useNavigate } from "react-router-dom";
 import { ClinicalWorkflowContext } from "../src/lib/clinical-workflow.jsx";
+import { useProcessWorkspace } from "../src/lib/use-process-workspace.js";
 import { Sidebar, TopBar } from "../src/components/Shell.jsx";
 import RespondentReportPage, {
   ReportRecord,
@@ -203,6 +204,32 @@ it("keeps process links in place during profile checks and applies a revoked rol
   finishCheck({ ...profile, workspace_processes: false });
   await screen.findByRole("button", { name: "Планування" });
   expect(screen.queryByRole("button", { name: "Напрями роботи" })).toBeNull();
+});
+
+it("keeps the verified workspace mounted through query changes but verifies a new route", async () => {
+  const profile = { id: "psychologist", workspace_processes: true };
+  const user = userEvent.setup();
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  let finishCheck;
+  users.me.mockResolvedValueOnce(profile).mockImplementationOnce(() => new Promise((resolve) => { finishCheck = resolve; }));
+  function Workspace() {
+    const pilot = useProcessWorkspace(profile);
+    const navigate = useNavigate();
+    if (pilot === null) return <p>Loading workspace</p>;
+    return <><button onClick={() => navigate("/?view=week", { replace: true })}>Week</button>
+      <button onClick={() => navigate("/planning")}>Planning</button><span>{pilot ? "Verified workspace" : "Basic workspace"}</span></>;
+  }
+  mount(<Workspace />);
+  await screen.findByText("Verified workspace");
+  const week = screen.getByRole("button", { name: "Week" });
+  await user.click(week);
+  expect(screen.getByRole("button", { name: "Week" })).toBe(week);
+  expect(users.me).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Planning" }));
+  expect(screen.getByText("Loading workspace")).toBeTruthy();
+  await waitFor(() => expect(finishCheck).toBeTypeOf("function"));
+  finishCheck({ ...profile, workspace_processes: false });
+  await screen.findByText("Basic workspace");
 });
 
 it("loads every results page and preserves archived manual methods", async () => {

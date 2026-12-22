@@ -91,12 +91,13 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   color: #747a64;
   font: inherit;
   font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
 }
 .workspace-segments > button.active {
   border-bottom-color: #e49a37;
   color: #393e2f;
-  font-weight: 600;
+  font-weight: 500;
   background: #fafaf6;
 }
 .workspace-segments > button span {
@@ -106,8 +107,22 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   border-radius: 10px;
   padding: 2px 7px;
   min-width: 20px;
+  font-variant-numeric: tabular-nums;
   text-align: center;
 }
+.stable-results { min-width: 0; display: flow-root; }
+.stable-results[aria-busy="true"] { min-height: 100px; }
+.queue-results { min-height: 116px; }
+.queue-results > .workspace-empty,
+.queue-results > .results-loading {
+  margin: 0;
+  min-height: 116px;
+  display: grid;
+  place-items: center;
+  padding: 18px 16px;
+  text-align: center;
+}
+.results-loading { color: var(--text-faint, #7a806c); line-height: 1.6; }
 .workspace-queue {
   margin: 24px 0;
   padding: 24px;

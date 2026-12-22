@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { useEffect, useRef, useState } from "react";
@@ -1080,6 +1081,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           </p>
         )
       )}
+      <StableResults pending={!error && !!valid && !!options && !matchingData}>
       {!error && valid && options && (!matchingData || refreshing) && (
         <p role="status" className="hint">
           {refreshing ? "Оновлення звіту…" : "Формування звіту…"}
@@ -1098,6 +1100,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           onOpenRecord={onOpenRecord}
         />
       )}
+      </StableResults>
     </div>
   );
 }

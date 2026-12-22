@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { selectionAssignmentHelp } from "../help/articles.js";
@@ -561,8 +562,8 @@ export function CaseJournal() {
             : list?.can_create ? "Натисніть «Зареєструвати справу» або відкрийте наявну зі списку."
             : "Перевірте справи у списку. Якщо реєстрація недоступна, звірте закріплення ППВ та права."} />
         <GuideTrigger topic={review ? "selection-review" : "selection"} capabilities={{ selectionCreate: list?.can_create && latestList?.writes_enabled !== false }} />
-        {list?.can_create && !create && (
-          <button data-guide="case.create" className="btn primary" ref={registerButton} onClick={begin}>
+        {(list?.can_create ?? (!err && latestList?.can_create)) && !create && (
+          <button data-guide="case.create" className="btn primary" ref={registerButton} disabled={!list?.can_create} onClick={begin}>
             Зареєструвати справу
           </button>
         )}
@@ -683,6 +684,7 @@ export function CaseJournal() {
       )}
       <section className="case-journal-list" aria-labelledby="case-journal-title" ref={listSection}>
         <h2 id="case-journal-title" tabIndex={-1} ref={listTitle}>Журнал справ</h2>
+        <StableResults pending={(!list || !!emptyPage) && !err}>
         {err && (
           <div className="care-actions">
             <p className="case-list-message" role="alert">{err}</p>
@@ -749,6 +751,7 @@ export function CaseJournal() {
             </button>
           </div>
         )}
+        </StableResults>
       </section>
     </div>
   );

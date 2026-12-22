@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import RespondentPicker from "../components/RespondentPicker.jsx";
@@ -482,6 +483,7 @@ function LegacyPlanningPage({
     retry,
     isAdmin,
   ]);
+  const countKey = JSON.stringify([activity, objectKind, unit, calendarScope, from, to, archived, psyFilter, search, isAdmin]);
   useEffect(() => {
     if (!validRange) return;
     let live = true;
@@ -508,7 +510,7 @@ function LegacyPlanningPage({
         if (live) {
           if (page > 1 && (page - 1) * PAGE_SIZE >= res.total)
             setPage(Math.max(1, Math.ceil(res.total / PAGE_SIZE)));
-          else setResponse({ key: requestKey, data: res });
+          else setResponse({ key: requestKey, countKey, data: res });
         }
       } catch (err) {
         if (live) setResponse({ key: requestKey, error: err.message });
@@ -521,6 +523,7 @@ function LegacyPlanningPage({
   }, [
     validRange,
     requestKey,
+    countKey,
     from,
     to,
     page,
@@ -538,7 +541,7 @@ function LegacyPlanningPage({
   const result = validRange && response?.key === requestKey ? response : null;
   const filtered = result?.data?.items || [];
   const total = result?.data?.total ?? filtered.length;
-  const statusCounts = result?.data?.status_counts || {};
+  const statusCounts = validRange && response?.countKey === countKey ? response.data.status_counts : null;
   function changeStatuses(value) {
     setPage(1);
     setStatuses(value);
@@ -633,7 +636,7 @@ function LegacyPlanningPage({
         <PlanningStatuses statuses={statuses} setStatuses={changeStatuses} counts={statusCounts} />
       </section>
 
-      <div className="page-body">
+      <StableResults className="page-body" pending={validRange && !result}>
         {!validRange ? (
           <p role="alert" className="ef-error">
             Дата завершення має бути не раніше за початок періоду.
@@ -678,7 +681,7 @@ function LegacyPlanningPage({
             </button>
           </div>
         )}
-      </div>
+      </StableResults>
     </div>
   );
 }

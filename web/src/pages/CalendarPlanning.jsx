@@ -1,4 +1,5 @@
 import { GuideSlot } from "../help/Guidance.jsx";
+import StableResults from "../components/StableResults.jsx";
 import { PlanningEmpty, PlanningStatuses } from "../components/PlanningFilters.jsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
@@ -77,6 +78,7 @@ export default function CalendarPlanning({
     retry,
     revision,
   ]);
+  const countKey = JSON.stringify([range?.from, range?.to, activity, psychologist, objectKind, unit, calendarScope, search, isAdmin]);
   useEffect(() => {
     if (!range) return;
     let active = true;
@@ -109,7 +111,7 @@ export default function CalendarPlanning({
         },
       )
         .then((items) => {
-          if (active) setLoaded({ key: queryKey, items, counts });
+          if (active) setLoaded({ key: queryKey, countKey, items, counts });
         })
         .catch((e) => {
           if (active) {
@@ -131,6 +133,7 @@ export default function CalendarPlanning({
     psychologist,
     isAdmin,
     queryKey,
+    countKey,
     objectKind,
     unit,
     calendarScope,
@@ -138,6 +141,7 @@ export default function CalendarPlanning({
     search,
   ]);
   const items = loaded?.key === queryKey ? loaded.items : [];
+  const pending = busy || (!error && loaded?.key !== queryKey);
   const filtered = items;
   const calendarEvents = useMemo(
     () =>
@@ -232,19 +236,19 @@ export default function CalendarPlanning({
           </button>
         </div>
         {secondaryFilters}
-        <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={loaded?.key === queryKey ? loaded.counts : null} />
+        <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={loaded?.countKey === countKey ? loaded.counts : null} />
       </section>
+      <StableResults pending={pending} className="calendar-load-status calendar-message">
       {!busy && !error && loaded?.key === queryKey && !filtered.length ? (
-        <div className="calendar-load-status">
-          <PlanningEmpty statuses={statuses} onShowAll={() => setStatuses([])} />
-        </div>
-      ) : <div className="calendar-load-status" role="status">
-        {busy || (!error && loaded?.key !== queryKey)
+        <PlanningEmpty statuses={statuses} onShowAll={() => setStatuses([])} />
+      ) : <div role="status">
+        {pending
           ? "Завантаження всіх заходів видимого періоду…"
           : error
             ? "Період не завантажено"
             : `Заходів за вибраними умовами · ${filtered.length}`}
       </div>}
+      </StableResults>
       {error && (
         <p className="ef-error" role="alert">
           {error}{" "}
@@ -253,7 +257,7 @@ export default function CalendarPlanning({
           </button>
         </p>
       )}
-      <div className="ready-calendar">
+      <StableResults className="ready-calendar" pending={pending}>
         {mobile && (
           <label className="field calendar-mobile-view">
             <span className="field-label">Вигляд календаря</span>
@@ -343,7 +347,7 @@ export default function CalendarPlanning({
             hour12: false,
           }}
         />
-      </div>
+      </StableResults>
     </div>
   );
 }

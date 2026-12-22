@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { passwordHint, validNewPassword } from "../lib/passwords.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
@@ -423,7 +424,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
     item.href.startsWith("/responsibility/plans/") || item.href.startsWith("/care/plans/"));
   const queryKey = JSON.stringify([page, query, showInactive, refresh, accountAdmin]);
   const data = search === query && response?.key === queryKey ? response.data : null;
-  const loading = pending || search !== query;
+  const loading = pending || search !== query || response?.key !== queryKey;
   useLastAvailablePage(page, data?.total, 20, setView);
   useEffect(() => {
     let active = true;
@@ -460,7 +461,10 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             });
         })
         .catch((e) => {
-          if (active) setError(e.message);
+          if (active) {
+            setResponse({ key: queryKey, data: null });
+            setError(e.message);
+          }
         })
         .finally(() => {
           if (active) setLoading(false);
@@ -522,7 +526,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           Показати архівних та неактивних
         </label>
       </div>
-      <div className="page-body">
+      <StableResults className="page-body" pending={loading && !data}>
         {accessError && (
           <p className="ef-error" role="alert">
             Дані про доступ недоступні. {accessError}{" "}
@@ -707,7 +711,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             </div>
           </div>
         )}
-      </div>
+      </StableResults>
       {editUser !== undefined && (
         <PsychologistForm
           key={editUser?.id || "new"}

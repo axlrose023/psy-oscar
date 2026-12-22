@@ -3,6 +3,7 @@ import { useRef } from "react";
 import useWorkspaceScroll from "../src/hooks/useWorkspaceScroll.js";
 import {
   cleanup,
+  act,
   fireEvent,
   render,
   screen,
@@ -292,6 +293,31 @@ it("uses server queue totals and opens the conclusion directly", async () => {
   expect(screen.getByText("42", { selector: "button span" })).toBeTruthy();
   await user.click(screen.getByRole("button", { name: /Демо Людина/ }));
   await screen.findByText("/questionnaires/a?section=conclusion");
+});
+
+it("keeps queue tabs and totals stable during a switch and ignores superseded results", async () => {
+  const user = userEvent.setup();
+  const counts = { pending: 1, assigned: 3, in_progress: 1, reviewed: 2 };
+  let completeAssigned, completeReviewed;
+  workflow.queue.mockResolvedValueOnce({ counts, page: 1, total: 1, items: [{
+    id: "old", title: "Initial method", respondent_name: "Initial person", created_at: "2026-11-16T10:00:00Z", status: "scored",
+  }] }).mockImplementationOnce(() => new Promise((resolve) => { completeAssigned = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { completeReviewed = resolve; }));
+  page(<WorkQueue compact />);
+  await screen.findByText("Initial person");
+  const assigned = screen.getByRole("button", { name: /Призначені\s*3/ });
+  await user.click(assigned);
+  expect(screen.getByRole("button", { name: /Призначені\s*3/ })).toBe(assigned);
+  expect(screen.queryByText("Initial person")).toBeNull();
+  expect(screen.getByText("Завантаження черги…").closest("[aria-busy=true]")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: /Оцінені\s*2/ }));
+  await act(async () => completeReviewed({ counts, page: 1, total: 0, items: [] }));
+  await screen.findByText("Тестувань у цьому розділі поки немає.");
+  await act(async () => completeAssigned({ counts, page: 1, total: 1, items: [{
+    id: "late", title: "Late method", respondent_name: "Late person", created_at: "2026-11-16T10:00:00Z", status: "assigned",
+  }] }));
+  expect(screen.queryByText("Late person")).toBeNull();
+  expect(screen.getByRole("button", { name: /Оцінені\s*2/ }).getAttribute("aria-pressed")).toBe("true");
 });
 
 it("keeps a full dossier out of modal focus management and respects assignment permissions", async () => {

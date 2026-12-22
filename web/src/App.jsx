@@ -805,7 +805,7 @@ export default function App() {
               ) : (
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
                   <TestingPage
-                    key={params.get("tab") || "results"}
+                    key={params.get("tab") === "methodics" ? "methodics" : "records"}
                     initialTab={params.get("tab")}
                     autoNew={params.get("new")}
                     onOpenResult={openResult}
