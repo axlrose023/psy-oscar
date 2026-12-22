@@ -62,6 +62,10 @@ it("opens a second invitation in the same tab with a clean answer sheet", async 
     title: "Навчальна анкета",
     questions: [{ id: "q", text: "Запитання", options: ["Так", "Ні"] }],
   });
+  let resolveFirst;
+  groupWellbeing.submit.mockImplementationOnce(() => new Promise((resolve) => {
+    resolveFirst = resolve;
+  }));
   const router = createMemoryRouter([{ path, element: <GroupWellbeing /> }], {
     initialEntries: [path],
   });
@@ -70,11 +74,51 @@ it("opens a second invitation in the same tab with a clean answer sheet", async 
   await act(() => router.navigate(path + "#" + first));
   fireEvent.click(await screen.findByText("Почати"));
   fireEvent.click(screen.getByRole("radio", { name: "Так" }));
+  fireEvent.click(screen.getByRole("button", { name: "Надіслати анкету" }));
 
   await act(() => router.navigate(path + "#" + second));
   fireEvent.click(await screen.findByText("Почати"));
+  await act(() => resolveFirst({ submitted: true }));
   expect(groupWellbeing.form).toHaveBeenLastCalledWith(second);
   expect(screen.getByRole("radio", { name: "Так" }).checked).toBe(false);
   expect(screen.getByRole("button", { name: "Надіслати анкету" }).disabled).toBe(true);
-  expect(groupWellbeing.submit).not.toHaveBeenCalled();
+  expect(groupWellbeing.submit.mock.calls).toEqual([[first, { q: 0 }]]);
+});
+
+it.each([
+  [409, "Збір відповідей уже завершено."],
+  [404, "Посилання на опитування недійсне. Зверніться до організатора."],
+  [422, "Дайте допустиму відповідь на кожне запитання"],
+])("handles submit status %s at the current invitation", async (status, message) => {
+  const user = userEvent.setup();
+  const code = "c".repeat(64);
+  const path = "/group-wellbeing";
+  groupWellbeing.form.mockResolvedValue({
+    title: "Навчальна анкета",
+    questions: [{ id: "q", text: "Запитання", options: ["Так", "Ні"] }],
+  });
+  groupWellbeing.submit.mockRejectedValueOnce(
+    Object.assign(new Error(message), { status }),
+  ).mockResolvedValueOnce({ submitted: true });
+  const router = createMemoryRouter([{ path, element: <GroupWellbeing /> }], {
+    initialEntries: [path + "#" + code],
+  });
+  render(<RouterProvider router={router} />);
+  await user.click(await screen.findByRole("button", { name: "Почати" }));
+  await user.click(screen.getByRole("radio", { name: "Так" }));
+  await user.click(screen.getByRole("button", { name: "Надіслати анкету" }));
+  if (status === 422) {
+    expect((await screen.findByRole("alert")).textContent).toBe(message);
+    expect(screen.getByRole("radio", { name: "Так" }).checked).toBe(true);
+    await user.click(screen.getByRole("radio", { name: "Ні" }));
+    await user.click(screen.getByRole("button", { name: "Надіслати анкету" }));
+    await screen.findByRole("heading", { name: "Анкету прийнято" });
+    expect(groupWellbeing.submit.mock.calls).toEqual([[code, { q: 0 }], [code, { q: 1 }]]);
+  } else {
+    const heading = await screen.findByRole("heading", { name: "Опитування недоступне" });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(groupWellbeing.submit.mock.calls).toEqual([[code, { q: 0 }]]);
+  }
 });

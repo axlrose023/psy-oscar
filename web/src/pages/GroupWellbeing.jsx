@@ -5,6 +5,13 @@ import { OscarLogo } from "../components/Icon.jsx";
 import "../questionnaires.css";
 import "../wellbeing.css";
 
+function unavailableReason(error) {
+  if (error.status === 409) return "Збір відповідей уже завершено.";
+  if (error.status === 404)
+    return "Посилання на опитування недійсне. Зверніться до організатора.";
+  return error.message;
+}
+
 export default function GroupWellbeing() {
   const { hash } = useLocation();
   return <GroupForm key={hash} code={hash.slice(1)} />;
@@ -21,6 +28,7 @@ function GroupForm({ code }) {
   const heading = useRef(null);
   const questionStart = useRef(null);
   const nextButton = useRef(null);
+  const submitting = useRef(false);
 
   useEffect(() => {
     let active = true;
@@ -37,7 +45,7 @@ function GroupForm({ code }) {
       })
       .catch((err) => {
         if (!active) return;
-        setError(err.message);
+        setError(unavailableReason(err));
         setState("error");
       });
     return () => {
@@ -64,7 +72,7 @@ function GroupForm({ code }) {
 
   async function next(event) {
     event.preventDefault();
-    if (selected === null || state !== "ready") return;
+    if (selected === null || state !== "ready" || submitting.current) return;
     const complete = pending || { ...answers, [question.id]: selected };
     if (!last) {
       setAnswers(complete);
@@ -72,6 +80,7 @@ function GroupForm({ code }) {
       setPosition(position + 1);
       return;
     }
+    submitting.current = true;
     setError("");
     setState("saving");
     try {
@@ -81,9 +90,22 @@ function GroupForm({ code }) {
       setSelected(null);
       setState("done");
     } catch (err) {
-      setPending(!err.status || err.status === 408 || err.status >= 500 ? complete : null);
-      setError(err.message);
-      setState("ready");
+      if (err.status === 404 || err.status === 409) {
+        setPending(null);
+        setAnswers({});
+        setSelected(null);
+        setError(unavailableReason(err));
+        setState("error");
+      } else {
+        const uncertain = !err.status || err.status === 408 || err.status >= 500;
+        setPending(uncertain ? complete : null);
+        setError(
+          uncertain ? "Надсилання не підтверджено. Спробуйте ще раз." : err.message,
+        );
+        setState("ready");
+      }
+    } finally {
+      submitting.current = false;
     }
   }
 
@@ -99,10 +121,10 @@ function GroupForm({ code }) {
         )}
         {(state === "error" || invalid) && (
           <section className="test-state">
-            <h1 tabIndex={-1} ref={heading}>
+            <h1 tabIndex={-1} ref={heading} aria-describedby="wellbeing-unavailable">
               Опитування недоступне
             </h1>
-            <p>
+            <p id="wellbeing-unavailable">
               {invalid
                 ? "Відкрийте одноразове посилання, яке Вам передали."
                 : error}

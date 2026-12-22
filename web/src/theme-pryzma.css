@@ -1632,6 +1632,7 @@ body[data-theme="pryzma"] .test-question-card h2 {
 body[data-theme="pryzma"] .test-answer-options {
   display: flex;
   flex-direction: column;
+  min-inline-size: 0;
   gap: 12px;
   margin-top: 26px;
   padding: 0;
@@ -1647,6 +1648,9 @@ body[data-theme="pryzma"] .test-answer-options label {
 body[data-theme="pryzma"] .test-answer-options label:hover {
   border-color: #92977a;
   background: #fafaf5;
+}
+body[data-theme="pryzma"] .test-answer-options label > span:last-child {
+  overflow-wrap: anywhere;
 }
 body[data-theme="pryzma"] .test-answer-options label.is-selected {
   border-color: #696e4f;

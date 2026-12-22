@@ -3,7 +3,9 @@ import {
   clearTokens,
   getRefresh,
   getToken,
+  groupWellbeing,
   setTokens,
+  supervised,
   users,
 } from "../src/api/index.js";
 
@@ -72,6 +74,19 @@ it("reports an oversized upload even when the proxy returns HTML", async () => {
     message: "Запит завеликий. Перевірте розмір вкладень.",
     status: 413,
   });
+});
+
+it.each([
+  [403, () => supervised.current(), "Не вдалося виконати дію. Запросіть психолога."],
+  [404, () => groupWellbeing.form("synthetic"), "Не вдалося надіслати запит"],
+])("preserves status %s when a testing request receives a proxy HTML error", async (status, load, message) => {
+  fetch.mockResolvedValueOnce({
+    status,
+    ok: false,
+    json: async () => { throw new SyntaxError("HTML"); },
+  });
+  await expect(load()).rejects.toMatchObject({ status, message });
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it.each(["offline", 503])("retains the session after %s and retries successfully", async (failure) => {

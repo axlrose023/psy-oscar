@@ -6,12 +6,28 @@ import QuestionChoices from "../components/QuestionChoices.jsx";
 import { hasAnswer } from "../components/questionnaire-answer.js";
 import "../questionnaires.css";
 
+const recoveryMessage = "Сеанс потребує відновлення. Запросіть психолога.";
+const accessDenied = (error) => [401, 403, 410].includes(error.status);
+const failureMessage = (error) => accessDenied(error) ? recoveryMessage : error.message;
+const uncertain = (error) => !error.status || error.status === 408 || error.status >= 500;
+
+function currentIndex(attempt) {
+  const questions = attempt.content?.questions || [];
+  const first = questions.findIndex((question) => attempt.answers[question.id] === undefined);
+  if (first >= 0) return first;
+  return attempt.content?.allow_answer_edit && attempt.content?.answer_edit_source?.trim()
+    ? 0
+    : Math.max(0, questions.length - 1);
+}
+
 export default function SupervisedTestPage() {
   const [data, setData] = useState(null);
   const [index, setIndex] = useState(0);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState(null);
+  const [pendingSubmit, setPendingSubmit] = useState(null);
+  const [conflict, setConflict] = useState("");
   const [dialog, setDialog] = useState(null);
   const [password, setPassword] = useState("");
   const [returnError, setReturnError] = useState("");
@@ -28,6 +44,7 @@ export default function SupervisedTestPage() {
   const assessmentStart = useRef(null);
   const questionStart = useRef(null);
   const confirmButton = useRef(null);
+  const errorNotice = useRef(null);
   const finishTrigger = useRef(null);
   const passwordField = useRef(null);
   const requestInFlight = useRef(false);
@@ -45,10 +62,9 @@ export default function SupervisedTestPage() {
       : data?.answers?.[q?.id];
   const hasDraft =
     !!q && selected !== undefined && selected !== data?.answers?.[q.id];
-  const locked =
-    busy ||
-    pending !== null ||
-    (data?.status === "in_progress" && data?.deadline_at && remaining === 0);
+  const accessLost = error === recoveryMessage;
+  const expired = data?.status === "in_progress" && data?.deadline_at && remaining === 0;
+  const locked = busy || !!pending || !!pendingSubmit || !!expired || accessLost;
   const finished = data?.status === "scored";
   const readyForReturn =
     (finished && !data.assessment_progress?.has_next) ||
@@ -58,13 +74,20 @@ export default function SupervisedTestPage() {
     .map((question, i) => (data.answers[question.id] === undefined ? i : -1))
     .filter((i) => i >= 0);
   const range = Math.floor(index / 60);
-  const canRetry = !!pending && !busy;
+  const canRetry = !!pending && !busy && !accessLost && !expired;
+  const canRetrySubmit = !!pendingSubmit && !busy && !accessLost && !expired;
+  const questionActive = data?.status === "in_progress" && !!q;
   const lastQuestion = index === questions.length - 1;
+  const confirmLabel = lastQuestion
+    ? confirmed && !hasDraft
+      ? "Завершити тестування"
+      : "Підтвердити й завершити"
+    : "Далі →";
   const syncMessage = busy
     ? "Збереження…"
     : pending
       ? "Збереження не підтверджено"
-      : error
+      : error || conflict
         ? "Потребує уваги"
         : hasDraft
           ? "Відповідь ще не підтверджено"
@@ -86,21 +109,10 @@ export default function SupervisedTestPage() {
       .then((d) => {
         if (!active) return;
         setData(d);
-        const first = d.content?.questions.findIndex(
-          (question) => d.answers[question.id] === undefined,
-        );
-        const editable =
-          d.content?.allow_answer_edit && d.content?.answer_edit_source?.trim();
-        setIndex(
-          first >= 0
-            ? first
-            : editable
-              ? 0
-              : Math.max(0, (d.content?.questions.length || 1) - 1),
-        );
+        setIndex(currentIndex(d));
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setError(failureMessage(e));
       });
     return () => {
       active = false;
@@ -130,12 +142,15 @@ export default function SupervisedTestPage() {
     heading.current.focus({ preventScroll: true });
   }, [q?.id, data?.id, data?.status]);
   useEffect(() => {
-    if (!canRetry) return;
-    confirmButton.current?.scrollIntoView?.({ block: "nearest" });
-    confirmButton.current?.focus({ preventScroll: true });
-  }, [canRetry]);
+    if (busy || dialog) return;
+    if (conflict && !error) questionStart.current?.scrollIntoView?.({ block: "start" });
+    const target = canRetry || canRetrySubmit ? confirmButton.current : errorNotice.current;
+    target?.scrollIntoView?.({ block: "nearest" });
+    target?.focus({ preventScroll: true });
+  }, [busy, canRetry, canRetrySubmit, conflict, dialog, error]);
   const questionId = q?.id;
   const timed =
+    !accessLost &&
     data?.content?.record_response_time &&
     data.status === "in_progress" &&
     !confirmed;
@@ -143,6 +158,7 @@ export default function SupervisedTestPage() {
   const revision = data?.revision;
   useEffect(() => {
     if (!timed || !questionId) return;
+    let active = true;
     viewId.current ??= crypto.randomUUID();
     const observation = { interrupted: false, request: null };
     timing.current = observation;
@@ -155,19 +171,29 @@ export default function SupervisedTestPage() {
             attempt_id: attemptId,
             view_id: viewId.current,
           })
-          .catch(() => {
+          .catch((e) => {
             observation.interrupted = true;
+            if (accessDenied(e)) {
+              observation.accessError = e;
+              if (active) {
+                setError(recoveryMessage);
+                setDialog((open) => open === "psychologist" ? open : null);
+              }
+            }
           });
       }
     }
     visible();
     document.addEventListener("visibilitychange", visible);
-    return () => document.removeEventListener("visibilitychange", visible);
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", visible);
+    };
   }, [attemptId, questionId, revision, timed]);
   const deadline = data?.deadline_at;
   const running = data?.status === "in_progress";
   useEffect(() => {
-    if (!deadline || !running) return;
+    if (!deadline || !running || accessLost) return;
     let active = true;
     let syncing = false;
     async function tick() {
@@ -176,19 +202,25 @@ export default function SupervisedTestPage() {
         Math.ceil((Date.parse(deadline) - Date.now()) / 1000),
       );
       setRemaining(seconds);
-      if (seconds || syncing) return;
+      if (seconds || syncing || requestInFlight.current) return;
       syncing = true;
       try {
         const latest = await supervised.current();
         if (active && latest.status === "scored") {
           setData(latest);
           setPending(null);
+          setPendingSubmit(null);
           setChoice(null);
           setDialog(null);
           setError("");
+          setConflict("");
         }
       } catch (e) {
-        if (active) setError(e.message);
+        if (active) {
+          setError(failureMessage(e));
+          if (accessDenied(e))
+            setDialog((open) => open === "psychologist" ? open : null);
+        }
       } finally {
         syncing = false;
       }
@@ -199,7 +231,7 @@ export default function SupervisedTestPage() {
       active = false;
       clearInterval(timer);
     };
-  }, [deadline, running]);
+  }, [accessLost, deadline, running]);
   async function decline() {
     if (requestInFlight.current) return;
     requestInFlight.current = true;
@@ -210,8 +242,9 @@ export default function SupervisedTestPage() {
       setChoice(null);
       setPending(null);
       setError("");
+      setConflict("");
     } catch (e) {
-      setError(e.message);
+      setError(failureMessage(e));
     } finally {
       requestInFlight.current = false;
       setBusy(false);
@@ -231,7 +264,7 @@ export default function SupervisedTestPage() {
         ),
       );
     } catch (e) {
-      setError(e.message);
+      setError(failureMessage(e));
     } finally {
       requestInFlight.current = false;
       setBusy(false);
@@ -244,9 +277,11 @@ export default function SupervisedTestPage() {
     setPending({ value, questionId });
     setBusy(true);
     setError("");
+    setConflict("");
     try {
       const observation = timed ? timing.current : null;
       if (observation?.request) await observation.request;
+      if (observation?.accessError) throw observation.accessError;
       const r = await supervised.answer(questionId, {
         ...(timed
           ? {
@@ -287,68 +322,92 @@ export default function SupervisedTestPage() {
       else if (allowEdit && index < questions.length - 1) setIndex(index + 1);
       else setDialog("submit");
     } catch (e) {
-      if ([401, 403, 410].includes(e.status)) {
+      if (accessDenied(e)) {
         setPending(null);
-        setError(
-          "Відповідь не збережено. Сеанс потребує відновлення психологом.",
-        );
+        setError(recoveryMessage);
       } else if (e.status === 409) {
         try {
           const current = await supervised.current();
           setData(current);
-          if (current.answers?.[questionId] === value) {
-            setPending(null);
-            setChoice(null);
-            setError("");
-            const next = questions.findIndex(
-              (item) => current.answers[item.id] === undefined,
-            );
-            if (next >= 0) setIndex(next);
-            else setDialog("submit");
-          } else {
-            setPending(null);
-            setChoice(null);
-            const next = questions.findIndex(
-              (item) => current.answers[item.id] === undefined,
-            );
-            if (next >= 0) setIndex(next);
-            setError(
-              "Відповіді оновилися в іншій вкладці. Перевірте поточний варіант і повторіть вибір.",
-            );
+          setPending(null);
+          setChoice(null);
+          setIndex(currentIndex(current));
+          if (current.id !== data.id) {
+            setUnderstood(false);
+            setConsent(false);
+          }
+          if (current.id === data.id && current.status === "in_progress") {
+            const saved = current.answers[questionId];
+            if (saved === value) {
+              if (current.answered === current.total) {
+                if (allowEdit && !lastQuestion) setIndex(index + 1);
+                else {
+                  setIndex(index);
+                  setDialog("submit");
+                }
+              }
+            } else {
+              setConflict(saved === undefined
+                ? "Відповіді оновилися в іншій вкладці. Дайте відповідь на поточне запитання."
+                : "Відповіді оновилися в іншій вкладці. Показано збережені відповіді й поточне запитання.");
+            }
           }
         } catch (refreshError) {
-          setError(refreshError.message);
+          if (accessDenied(refreshError)) setPending(null);
+          setError(failureMessage(refreshError));
         }
-      } else setError("Збереження відповіді не підтверджено. " + e.message);
+      } else if (uncertain(e)) {
+        setError("Збереження відповіді не підтверджено. Спробуйте ще раз.");
+      } else {
+        setPending(null);
+        setError(e.message);
+      }
     } finally {
       requestInFlight.current = false;
       setBusy(false);
     }
   }
   async function submit() {
-    if (requestInFlight.current) return;
+    if (requestInFlight.current || accessLost || expired) return;
+    const body = pendingSubmit || {
+      revision: data.revision,
+      ...(data.content?.requires_consent ? { attempt_id: data.id } : {}),
+    };
     requestInFlight.current = true;
     setBusy(true);
     setError("");
+    setConflict("");
     try {
-      setData(
-        await supervised.submit({
-          revision: data.revision,
-          ...(data.content?.requires_consent ? { attempt_id: data.id } : {}),
-        }),
-      );
-      setDialog(null);
+      setData(await supervised.submit(body));
+      setPendingSubmit(null);
     } catch (e) {
-      setError(e.message);
-      setDialog(null);
       if (e.status === 409) {
         try {
-          setData(await supervised.current());
-        } catch {
-          /* Keep the original error and saved screen. */
+          const current = await supervised.current();
+          setData(current);
+          setPendingSubmit(null);
+          setIndex(currentIndex(current));
+          if (current.id !== data.id) {
+            setUnderstood(false);
+            setConsent(false);
+          }
+          if (current.status === "in_progress") {
+            setConflict("Тестування оновилося. Перевірте поточний стан перед завершенням.");
+          }
+        } catch (refreshError) {
+          setPendingSubmit(accessDenied(refreshError) ? null : body);
+          setError(accessDenied(refreshError)
+            ? recoveryMessage
+            : "Завершення не підтверджено. Спробуйте ще раз.");
         }
+      } else {
+        setPendingSubmit(uncertain(e) ? body : null);
+        setError(uncertain(e)
+          ? "Завершення не підтверджено. Спробуйте ще раз."
+          : failureMessage(e));
       }
     } finally {
+      setDialog(null);
       requestInFlight.current = false;
       setBusy(false);
     }
@@ -365,21 +424,9 @@ export default function SupervisedTestPage() {
       setConsent(false);
       setChoice(null);
       setPending(null);
-      const first = next.content?.questions.findIndex(
-        (q) => next.answers[q.id] === undefined,
-      );
-      const editable =
-        next.content?.allow_answer_edit &&
-        next.content?.answer_edit_source?.trim();
-      setIndex(
-        first >= 0
-          ? first
-          : editable
-            ? 0
-            : Math.max(0, (next.content?.questions.length || 1) - 1),
-      );
+      setIndex(currentIndex(next));
     } catch (e) {
-      setError(e.message);
+      setError(failureMessage(e));
     } finally {
       requestInFlight.current = false;
       setBusy(false);
@@ -400,8 +447,10 @@ export default function SupervisedTestPage() {
     }
   }
   const navigateQuestion = (i) => {
-    if (!locked && !hasDraft && allowEdit && answered === data?.total)
+    if (!locked && !hasDraft && allowEdit && answered === data?.total) {
+      setConflict("");
       setIndex(i);
+    }
   };
   function confirmAnswer() {
     if (locked || !hasAnswer(q, selected)) return;
@@ -415,6 +464,17 @@ export default function SupervisedTestPage() {
     finishTrigger.current = event?.currentTarget || confirmButton.current;
     setDialog(missing.length ? "missing" : "submit");
   };
+  const actionError = error && (
+    <p
+      ref={errorNotice}
+      id="test-action-error"
+      className="test-error test-answer-error"
+      role="alert"
+      tabIndex={-1}
+    >
+      {error}
+    </p>
+  );
   return (
     <div
       className={`test-screen supervised-screen${readyForReturn ? " test-return" : ""}`}
@@ -426,10 +486,10 @@ export default function SupervisedTestPage() {
         <span
           className="test-sync"
           role="status"
-          data-attention={!!error || !!pending || hasDraft}
+          data-attention={!!error || !!conflict || !!pending || !!pendingSubmit || hasDraft}
         >
           <Icon
-            name={locked || error || !data || hasDraft ? "cloud" : "check"}
+            name={locked || error || conflict || !data || hasDraft ? "cloud" : "check"}
             size={17}
           />{" "}
           {syncMessage}
@@ -441,12 +501,7 @@ export default function SupervisedTestPage() {
             Готуємо тестування…
           </div>
         )}
-        {error && !pending && (
-          <div className="test-error" role="alert">
-            <strong>Потрібна увага</strong>
-            <p>{error}</p>
-          </div>
-        )}
+        {!questionActive && data?.status !== "assigned" && !finished && actionError}
         {data?.assessment_progress && !finished && (
           <p className="test-assessment-progress test-question-start" ref={assessmentStart}>
             Методика {data.assessment_progress.position} із{" "}
@@ -465,7 +520,7 @@ export default function SupervisedTestPage() {
                 {data.content.instructions}
               </p>
               {data.content.requires_consent && (
-                <fieldset className="test-consent">
+                <fieldset className="test-consent" disabled={accessLost}>
                   <legend>Участь у тестуванні</legend>
                   <label>
                     <input
@@ -495,12 +550,13 @@ export default function SupervisedTestPage() {
                   </button>
                 </fieldset>
               )}
+              {actionError}
               <div className="test-instruction-footer">
                 <span>{data.total} запитань</span>
                 <button
                   className="test-button test-button-primary"
                   disabled={
-                    busy ||
+                    locked ||
                     (data.content.requires_consent && !(understood && consent))
                   }
                   onClick={start}
@@ -511,7 +567,7 @@ export default function SupervisedTestPage() {
             </section>
           </>
         )}
-        {data?.status === "in_progress" && q && (
+        {questionActive && (
           <div className="test-layout">
             <div className="test-question-area">
               <div className="test-question-top test-question-start" ref={questionStart}>
@@ -546,6 +602,11 @@ export default function SupervisedTestPage() {
                   <Icon name="help" size={16} /> Інструкція
                 </button>
               </div>
+              {conflict && !error && (
+                <p ref={errorNotice} className="test-error test-answer-error" role="alert" tabIndex={-1}>
+                  {conflict}
+                </p>
+              )}
               {data.deadline_at && remaining !== null && (
                 <p className="test-eyebrow">
                   Залишилося {Math.floor(remaining / 60)}:
@@ -586,10 +647,10 @@ export default function SupervisedTestPage() {
                   />
                 </fieldset>
                 <div className="test-save-status" aria-live="polite">
-                  {busy
-                    ? "Зберігаємо відповідь…"
-                    : pending
-                      ? null
+                  {error || pendingSubmit || dialog === "submit" || conflict
+                    ? null
+                    : busy
+                      ? "Зберігаємо відповідь…"
                       : hasDraft
                         ? lastQuestion
                           ? "Відповідь обрано. Натисніть «Підтвердити й завершити»."
@@ -601,11 +662,7 @@ export default function SupervisedTestPage() {
                           : "Оберіть відповідь, потім натисніть «Далі». Пропускати запитання не можна."}
                 </div>
               </section>
-              {canRetry && error && (
-                <p id="test-answer-error" className="test-error test-answer-error" role="alert">
-                  {error}
-                </p>
-              )}
+              {actionError}
               <div className="test-navigation">
                 {allowEdit && answered === data.total && (
                   <button
@@ -619,21 +676,19 @@ export default function SupervisedTestPage() {
                 <button
                   ref={confirmButton}
                   className="test-button test-button-primary test-confirm-answer"
-                  aria-describedby={canRetry && error ? "test-answer-error" : undefined}
-                  disabled={!canRetry && (locked || !hasAnswer(q, selected))}
-                  onClick={canRetry
+                  aria-describedby={error ? "test-action-error" : undefined}
+                  disabled={!canRetry && !canRetrySubmit && (locked || !hasAnswer(q, selected))}
+                  onClick={canRetrySubmit ? submit : canRetry
                     ? () => answer(pending.value, pending.questionId)
                     : confirmAnswer}
                 >
                   {busy
                     ? "Зберігаємо…"
-                    : canRetry
-                      ? "Повторити збереження"
-                      : lastQuestion
-                        ? confirmed && !hasDraft
-                          ? "Завершити тестування"
-                          : "Підтвердити й завершити"
-                        : "Далі →"}
+                    : canRetrySubmit
+                      ? "Повторити завершення"
+                      : canRetry
+                        ? "Повторити збереження"
+                        : confirmLabel}
                 </button>
               </div>
               {lastQuestion &&
@@ -741,7 +796,7 @@ export default function SupervisedTestPage() {
                   ? "Перевірка відповідей доступна після заповнення всіх пунктів."
                   : "Підтверджені відповіді не редагуються."}
               </p>
-              {allowEdit && answered === data.total && !lastQuestion && (
+              {allowEdit && answered === data.total && !lastQuestion && !pendingSubmit && (
                 <button
                   className="test-button test-button-primary"
                   disabled={locked || hasDraft}
@@ -783,6 +838,7 @@ export default function SupervisedTestPage() {
                 : "Тестування завершено"}
             </h1>
             <p>Дякуємо, ваші відповіді збережено.</p>
+            {actionError}
             {data.assessment_progress?.has_next ? (
               <>
                 <p className="test-complete-note">
@@ -792,7 +848,7 @@ export default function SupervisedTestPage() {
                 </p>
                 <button
                   className="test-button test-button-primary"
-                  disabled={busy}
+                  disabled={locked}
                   onClick={nextMethodic}
                 >
                   {busy ? "Відкриваємо…" : "До наступної методики"}
@@ -826,7 +882,7 @@ export default function SupervisedTestPage() {
           )}
         <button
           className="test-staff-button"
-          disabled={locked}
+          disabled={busy || (!accessLost && locked)}
           onClick={() => {
             setDialog("psychologist");
             setReturnError("");
@@ -931,7 +987,7 @@ export default function SupervisedTestPage() {
                     {returnBusy ? "Перевіряємо…" : "Відкрити кабінет"}
                   </button>
                 </div>
-                {!data && (
+                {(!data || accessLost) && (
                   <button
                     type="button"
                     className="test-text-button"
@@ -1007,7 +1063,7 @@ export default function SupervisedTestPage() {
                   </button>
                   <button
                     className="test-button test-button-primary"
-                    disabled={busy}
+                    disabled={busy || expired || accessLost}
                     onClick={submit}
                   >
                     {busy ? "Зберігаємо…" : "Завершити"}

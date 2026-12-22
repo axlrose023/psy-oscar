@@ -283,17 +283,15 @@ async function wellbeingRequest(action, body) {
     body: JSON.stringify(body),
   });
   rejectOversizedRequest(response);
-  const result = await response.json();
-  if (!response.ok) {
-    const error = new Error(
-      typeof result.detail === "string"
-        ? result.detail
-        : "Не вдалося надіслати запит",
-    );
-    error.status = response.status;
-    throw error;
-  }
-  return result;
+  if (response.ok) return response.json();
+  const result = await response.json().catch(() => null);
+  const error = new Error(
+    typeof result?.detail === "string"
+      ? result.detail
+      : "Не вдалося надіслати запит",
+  );
+  error.status = response.status;
+  throw error;
 }
 
 export const groupWellbeing = {
@@ -510,17 +508,15 @@ async function handoffRequest(method, path, body) {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   rejectOversizedRequest(response);
-  const data = await response.json();
-  if (!response.ok) {
-    const error = new Error(
-      typeof data.detail === "string"
-        ? data.detail
-        : "Не вдалося виконати дію. Запросіть психолога.",
-    );
-    error.status = response.status;
-    throw error;
-  }
-  return data;
+  if (response.ok) return response.json();
+  const data = await response.json().catch(() => null);
+  const error = new Error(
+    typeof data?.detail === "string"
+      ? data.detail
+      : "Не вдалося виконати дію. Запросіть психолога.",
+  );
+  error.status = response.status;
+  throw error;
 }
 export const supervised = {
   next: (attemptId) =>

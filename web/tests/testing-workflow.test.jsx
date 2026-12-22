@@ -256,7 +256,10 @@ describe("Supervised respondent workflow", () => {
     await screen.findByRole("heading", { name: "Синтетичне твердження 1" });
     await user.click(screen.getByRole("radio", { name: "Правильно" }));
     await user.click(screen.getByRole("button", { name: "Далі →" }));
-    await screen.findByText(/Відповіді оновилися в іншій вкладці/);
+    const warning = await screen.findByRole("alert");
+    expect(warning.textContent).toMatch(/Показано збережені відповіді/);
+    expect(document.activeElement).toBe(warning);
+    expect(warning.previousElementSibling.querySelector("#test-question-position").textContent).toBe("Запитання 2 із 2");
     expect(
       screen.getByRole("heading", { name: "Синтетичне твердження 2" }),
     ).toBeTruthy();
@@ -269,6 +272,42 @@ describe("Supervised respondent workflow", () => {
       answer: "true",
       revision: 9,
     });
+  });
+  it("recognizes the same answer after a conflict without saving it again", async () => {
+    const user = userEvent.setup();
+    supervised.current.mockResolvedValueOnce(attempt()).mockResolvedValue({
+      ...attempt(), revision: 5, answered: 1, answers: { 1: "true" },
+    });
+    supervised.answer.mockRejectedValueOnce(
+      Object.assign(new Error("Конфлікт"), { status: 409 }),
+    );
+    memory(<SupervisedTestPage />);
+    await user.click(await screen.findByRole("radio", { name: "Правильно" }));
+    await user.click(screen.getByRole("button", { name: "Далі →" }));
+    await screen.findByRole("heading", { name: "Синтетичне твердження 2" });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(supervised.answer).toHaveBeenCalledTimes(1);
+  });
+  it.each([undefined, 503])("retries final submission after an uncertain status %s without another confirmation", async (status) => {
+    const user = userEvent.setup();
+    supervised.answer.mockResolvedValue({ revision: 6, answered: 2 });
+    supervised.current.mockResolvedValue({
+      ...attempt(), revision: 5, answered: 1, answers: { 1: "true" },
+    });
+    supervised.submit.mockRejectedValueOnce(Object.assign(new Error("Збій"), { status }))
+      .mockResolvedValueOnce({ id: "attempt", status: "scored", answered: 2, total: 2 });
+    memory(<SupervisedTestPage />);
+    await user.click(await screen.findByRole("radio", { name: "Правильно" }));
+    await user.click(screen.getByRole("button", { name: "Підтвердити й завершити" }));
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Завершити", exact: true }));
+    const retry = await screen.findByRole("button", { name: "Повторити завершення" });
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute("aria-describedby")).toBe(screen.getByRole("alert").id);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("heading", { name: "Тестування завершено" });
+    expect(supervised.answer).toHaveBeenCalledTimes(1);
+    expect(supervised.submit.mock.calls).toEqual([[{ revision: 6 }], [{ revision: 6 }]]);
   });
   it("resumes 377 questions at the first unanswered item and prevents skipping through the navigator", async () => {
     const user = userEvent.setup(),
@@ -837,18 +876,22 @@ it("keeps a certificate when respondent change is cancelled and clears it after 
   expect(screen.getByPlaceholderText(/Знайти людину/)).toBe(document.activeElement);
 });
 
-it("allows psychologist recovery when an expired session rejects a pending response", async () => {
+it.each([401, 403, 410])("allows psychologist recovery after an answer is rejected with %s", async (status) => {
   const user = userEvent.setup();
   supervised.answer.mockRejectedValue(
-    Object.assign(new Error("Сеанс завершився"), { status: 401 }),
+    Object.assign(new Error("Сеанс завершився"), { status }),
   );
   memory(<SupervisedTestPage />);
   await screen.findByRole("heading", { name: "Синтетичне твердження 1" });
   await user.click(screen.getByRole("radio", { name: "Правильно" }));
   await user.click(screen.getByRole("button", { name: "Далі →" }));
-  await screen.findByText(
-    "Відповідь не збережено. Сеанс потребує відновлення психологом.",
-  );
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Сеанс потребує відновлення. Запросіть психолога.");
+  expect(document.activeElement).toBe(alert);
+  expect(screen.getByRole("button", { name: "Далі →" }).disabled).toBe(true);
+  expect(screen.getByRole("radio", { name: "Неправильно" }).matches(":disabled")).toBe(true);
+  await user.keyboard("{Enter}");
+  expect(supervised.answer).toHaveBeenCalledTimes(1);
   expect(screen.getByRole("button", { name: "Для психолога" }).disabled).toBe(
     false,
   );
