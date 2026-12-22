@@ -315,6 +315,42 @@ it("keeps a full dossier out of modal focus management and respects assignment p
   ).toBeTruthy();
 });
 
+it("labels a fully cancelled assessment in the legacy dossier overview", async () => {
+  const user = userEvent.setup();
+  workflow.personAssessments.mockResolvedValue([
+    {
+      id: "cancelled-set",
+      name: "Повна відмова",
+      status: "cancelled",
+      completed: 0,
+      total: 2,
+    },
+    {
+      id: "interrupted-set",
+      name: "Частковий результат",
+      status: "interrupted",
+      completed: 1,
+      total: 2,
+    },
+  ]);
+  page(
+    <RespondentDossier
+      presentation="page"
+      activeTab="legacy-overview"
+      respondentId="person"
+      currentUser={{ role: "psychologist" }}
+    />,
+  );
+  const cancelled = await screen.findByRole("button", {
+    name: /Повна відмова.*Скасовано.*0 \/ 2/,
+  });
+  expect(screen.getByRole("button", {
+    name: /Частковий результат.*Перервано.*1 \/ 2/,
+  })).toBeTruthy();
+  await user.click(cancelled);
+  expect(await screen.findByText("/assessments/cancelled-set")).toBeTruthy();
+});
+
 it("compares every scale while preserving zero, missing values and compatible norms", async () => {
   const first = {
     id: "1",

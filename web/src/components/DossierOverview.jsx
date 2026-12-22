@@ -10,6 +10,7 @@ const labels = {
   in_progress: "Проходиться",
   completed: "Методики завершено",
   interrupted: "Перервано",
+  cancelled: "Скасовано",
 };
 export default function DossierOverview({
   respondentId,
