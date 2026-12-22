@@ -1,0 +1,49 @@
+.file-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+.file-picker-button.btn {
+  position: relative;
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline: 12px;
+  cursor: pointer;
+}
+.file-picker-button svg { flex: 0 0 auto; }
+.file-picker-button:has(.file-picker-input:not(:disabled)):hover {
+  border-color: var(--line-strong);
+  background: var(--bg-hover);
+}
+.file-picker-input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-picker-button:has(.file-picker-input:focus-visible) {
+  outline: 2px solid var(--orange, #e79732);
+  outline-offset: 3px;
+}
+.file-picker-button:has(.file-picker-input:disabled) {
+  opacity: .55;
+  cursor: not-allowed;
+}
+.file-picker-input:disabled { cursor: not-allowed; }
+.file-picker-name {
+  flex: 1 1 14rem;
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  color: var(--text-dim);
+  font-size: .875rem;
+  line-height: 1.4;
+}
+.file-picker-compact { display: inline-flex; }

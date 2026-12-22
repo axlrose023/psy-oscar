@@ -10,6 +10,7 @@ import { initials, personLabel } from "../lib/people.js";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { tasks as tasksApi } from "../api/index.js";
 import { TASK_PRIORITIES, TASK_STATUSES } from "../data.js";
+import Icon from "../components/Icon.jsx";
 
 const KANBAN_COLS = TASK_STATUSES.map(({ value: id, label, color }) => ({
   id,
@@ -203,7 +204,7 @@ export default function TasksPage({
       <div className="filterbar">
         <div className="field" style={{ minWidth: 0 }}>
           <span className="field-label">Швидкі фільтри</span>
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+          <div className="task-filter-pills">
             {quickFilters.map((f) => (
               <button
                 key={f.id}
@@ -212,7 +213,6 @@ export default function TasksPage({
                 onClick={() => {
                   update({ group: f.id, page: 1 });
                 }}
-                style={{ height: 30 }}
               >
                 {f.label}
                 {data && <span className="cnt">{data.groups[f.id]}</span>}
@@ -410,7 +410,7 @@ function KanbanBoard({
                       textAlign: "center",
                     }}
                   >
-                    — немає —
+                    Немає задач
                   </div>
                 )}
                 {colTasks.map((t) => (
@@ -546,15 +546,9 @@ function KCard({ task, onOpen, onDragStart, onDragEnd, isDragging }) {
 function TaskList({ tasks, onOpenTask }) {
   if (tasks.length === 0)
     return (
-      <div
-        style={{
-          padding: "40px 24px",
-          textAlign: "center",
-          color: "var(--text-faint)",
-          fontSize: 13,
-        }}
-      >
-        — немає задач —
+      <div className="qt-empty" role="status">
+        <Icon name="task" size={30} />
+        <h2>Задач не знайдено</h2>
       </div>
     );
   return (

@@ -12,8 +12,21 @@
   background: #e9e9df; color: #4a503d; font-weight: 650;
 }
 .person-portrait img { width: 100%; height: 100%; object-fit: cover; }
-.person-photo-field > div { min-width: 0; }
-.person-photo-field input { max-width: 100%; }
+.person-photo-field {
+  align-items: flex-start;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--bg-head);
+  width: fit-content;
+  max-width: 100%;
+}
+.person-photo-field .person-portrait { flex-basis: 60px; width: 60px; height: 60px; margin-block-start: 2px; }
+.person-photo-controls { display: grid; min-width: 0; gap: 6px; }
+.person-photo-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.person-photo-controls .field-label { margin: 0; font-weight: 500; }
+.person-photo-controls :is(.hint, .ef-error) { margin: 0; overflow-wrap: anywhere; }
 .person-work-actions { display: grid; gap: 6px; margin-block: 4px 14px; }
 .person-work-actions .hint { margin: 0; }
 .result-scale-line { display: block; font-variant-numeric: tabular-nums; }

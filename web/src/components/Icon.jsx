@@ -27,6 +27,7 @@ const paths = {
   eye: "M2 12c4-9 16-9 20 0-4 9-16 9-20 0Z",
   lock: "M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3",
   download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
+  upload: "M12 16V4m-5 5 5-5 5 5M4 16v5h16v-5",
   play: "m8 4 13 8-13 8V4Z",
   help: "M9 8a3 3 0 1 1 5 2c-1 1-2 1-2 4M12 18v.01",
   check: "m5 12 4 4L19 6",

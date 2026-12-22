@@ -1,4 +1,5 @@
 import DateField from "./DateField.jsx";
+import FilePicker from "./FilePicker.jsx";
 import { useState, useEffect, useCallback } from "react";
 import { trainingExtras as api } from "../api/index.js";
 import { encodeScan } from "../lib/scans.js";
@@ -144,8 +145,8 @@ export function Materials({ plan, onClose }) {
                 {kind === "file" ? (
                   <label className="field">
                     Файл PDF або JPEG, до 10 МБ
-                    <input
-                      type="file"
+                    <FilePicker
+                      aria-label="Файл PDF або JPEG, до 10 МБ"
                       required
                       name="scan"
                       accept="application/pdf,image/jpeg"

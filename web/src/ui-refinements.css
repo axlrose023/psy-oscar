@@ -499,35 +499,6 @@
     }
   }
 }
-.result-scan-field {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  align-items: center;
-  gap: 6px 12px;
-}
-.result-scan-field > .field-label { grid-column: 1 / -1; }
-.result-scan-picker { position: relative; }
-.result-scan-input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
-  cursor: pointer;
-}
-.result-scan-picker:hover > .btn { border-color: var(--accent, #635d45); }
-.result-scan-picker:focus-within > .btn {
-  outline: 2px solid var(--accent, #635d45);
-  outline-offset: 3px;
-}
-.result-scan-picker:has(:disabled) { opacity: .6; }
-.result-scan-input:disabled { cursor: default; }
-.result-scan-name {
-  color: var(--text-faint);
-  font-size: 13px;
-  overflow-wrap: anywhere;
-}
-
 .selection-page {
   width: 100%;
   max-width: 80rem;
@@ -1447,6 +1418,14 @@
 
 .tasks-page .filterbar { padding-block: 4px 8px; }
 .tasks-page .filterbar > .field { flex: 0 1 auto; width: auto; max-width: 100%; }
+.task-filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.task-filter-pills .pill { min-height: 40px; padding: 6px 10px; font-size: 13px; border-radius: 3px; }
+.task-filter-pills .pill.on { background: var(--accent-soft); border-color: var(--olive-bright); }
+input.input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1); cursor: pointer; }
+@media (max-width: 680px) {
+  .tasks-page .filterbar > .field { flex: 1 1 100%; width: 100%; }
+  .tasks-page .filterbar .input, .tasks-page .filterbar .select { width: 100%; }
+}
 .tasks-page .kanban-v2 {
   width: 100%;
   grid-template-columns: none;

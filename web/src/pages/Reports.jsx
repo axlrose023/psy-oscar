@@ -849,11 +849,13 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
                 : "Повернутися до запису"}
           </Link>
         )}
-        <h1>{person ? "Зведений звіт респондента" : "Звіти"}</h1>
-        <GuideTrigger topic="reports" capabilities={{
-          summaryReport: Boolean(person && options?.personal?.can_view_summary),
-          issueReport: Boolean(matchingData && data?.value?.can_issue),
-        }} />
+        <div className="report-heading-title">
+          <h1>{person ? "Зведений звіт респондента" : "Звіти"}</h1>
+          <GuideTrigger topic="reports" capabilities={{
+            summaryReport: Boolean(person && options?.personal?.can_view_summary),
+            issueReport: Boolean(matchingData && data?.value?.can_issue),
+          }} />
+        </div>
         {!person && options && !options.head && (
           <p>Підсумки вашої роботи за вибраний період</p>
         )}

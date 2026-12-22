@@ -10,6 +10,7 @@ import { METHODIC_CATEGORIES, ACTIVITY_TYPES, PPV_VERDICTS } from "../data.js";
 import { personLabel, shortName, fmtDate } from "../lib/people.js";
 import RespondentPicker from "../components/RespondentPicker.jsx";
 import MethodicForm from "../components/MethodicForm.jsx";
+import Icon from "../components/Icon.jsx";
 
 const PAGE_SIZE = 15;
 
@@ -504,18 +505,14 @@ export default function TestingPage({
           !loadError &&
           list !== null &&
           list.length === 0 && (
-            <div
-              style={{
-                padding: "40px 24px",
-                textAlign: "center",
-                color: "var(--text-faint)",
-                fontSize: 13,
-              }}
-            >
-              {tab === "results" && "— немає результатів тестування —"}
-              {tab === "interviews" && "— немає психодіагностичних бесід —"}
-              {tab === "certificates" && "— немає довідок про результати ППВ —"}
-              {tab === "protocols" && "— немає протоколів ППВ —"}
+            <div className="qt-empty" role="status">
+              <Icon name={tab === "results" ? "survey" : "file"} size={30} />
+              <h2>{tab === "results" && "Результатів тестування немає"}
+                {tab === "interviews" && "Психодіагностичних бесід немає"}
+                {tab === "certificates" && "Довідок про результати ППВ немає"}
+                {tab === "protocols" && "Протоколів ППВ немає"}</h2>
+              {(respondentFilter || (tab === "results" && methodicFilter) || onlyMine) &&
+                <p>Змініть фільтри, щоб перевірити інші записи.</p>}
             </div>
           )}
 

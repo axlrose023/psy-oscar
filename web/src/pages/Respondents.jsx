@@ -16,7 +16,9 @@ import DateField from "../components/DateField.jsx";
 import Icon from "../components/Icon.jsx";
 import { readPortrait } from "../lib/portrait.js";
 import PersonPortrait from "../components/PersonPortrait.jsx";
+import FilePicker from "../components/FilePicker.jsx";
 import ArchiveDialog from "../components/ArchiveDialog.jsx";
+import AdaptiveDrawer from "../components/AdaptiveDrawer.jsx";
 
 function fullName(u) {
   return [u.last_name, u.first_name, u.patronymic].filter(Boolean).join(" ");
@@ -71,7 +73,46 @@ const filterSelectClasses = {
   pillsList: "directory-filter-pills",
 };
 
-export function RespondentForm({
+export function RespondentForm(props) {
+  if (props.user && !Object.hasOwn(props.user, "photo")) {
+    return <RespondentDetailForm key={props.user.id} {...props} />;
+  }
+  return <RespondentFormFields key={props.user?.id || "new"} {...props} />;
+}
+
+function RespondentDetailForm({ user, onClose, ...props }) {
+  const [detail, setDetail] = useState(null);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    users.get(user.id).then((record) => {
+      if (active) setDetail(record);
+    }).catch((err) => {
+      if (active) setError(err.message || "Не вдалося завантажити картку.");
+    });
+    return () => { active = false; };
+  }, [user.id, retry]);
+
+  if (detail) return <RespondentFormFields {...props} user={detail} onClose={onClose} />;
+  return (
+    <AdaptiveDrawer title={`Редагування · ${shortName(user)}`} onClose={onClose}>
+      <div className="drawer-body">
+        {error ? (
+          <div className="care-stack">
+            <p className="ef-error" role="alert">{error}</p>
+            <button type="button" className="btn ghost care-inline-action" onClick={() => { setError(""); setRetry((n) => n + 1); }}>
+              Повторити
+            </button>
+          </div>
+        ) : <p role="status">Завантаження даних респондента…</p>}
+      </div>
+    </AdaptiveDrawer>
+  );
+}
+
+function RespondentFormFields({
   user,
   currentUser,
   departments = [],
@@ -317,10 +358,15 @@ export function RespondentForm({
               </div>
             </label>
             <div className="person-photo-field">
-              <PersonPortrait person={form} />
-              <div>
-                <label className="field"><span className="field-label">Фото респондента</span>
-                  <input type="file" accept="image/jpeg,image/png,image/webp" disabled={saving || readingPhoto} onChange={async (event) => {
+              {form.photo || form.last_name || form.first_name
+                ? <PersonPortrait person={form} />
+                : <span className="person-portrait" aria-hidden="true"><Icon name="user" size={27} /></span>}
+              <div className="person-photo-controls">
+                <span className="field-label">Фото респондента</span>
+                <div className="person-photo-actions">
+                  <FilePicker compact action={readingPhoto ? "Завантаження…" : form.photo ? "Змінити фото" : "Додати фото"}
+                    aria-label={form.photo ? "Змінити фото респондента" : "Додати фото респондента"}
+                    accept="image/jpeg,image/png,image/webp" disabled={saving || readingPhoto} onChange={async (event) => {
                     const file = event.target.files?.[0];
                     event.target.value = "";
                     if (!file) return;
@@ -330,8 +376,9 @@ export function RespondentForm({
                     catch (err) { setPhotoError(err.message || "Не вдалося прочитати фото."); }
                     finally { setReadingPhoto(false); }
                   }} />
-                </label>
-                {form.photo && <button className="text-btn" type="button" disabled={readingPhoto} onClick={() => set("photo", "")}>Прибрати фото</button>}
+                  {form.photo && <button className="btn ghost" type="button" disabled={saving || readingPhoto} onClick={() => { set("photo", ""); setPhotoError(""); }}>Прибрати фото</button>}
+                </div>
+                <span className="hint">JPEG, PNG або WebP, до 8 МБ</span>
                 {photoError && <p role="alert" className="ef-error">{photoError}</p>}
               </div>
             </div>

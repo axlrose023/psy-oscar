@@ -3,6 +3,7 @@ import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
+import FilePicker from "./FilePicker.jsx";
 import { encodeScan } from "../lib/scans.js";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
@@ -216,9 +217,8 @@ export default function CareCertificates({ visit, onIssued, disabled, registryRe
           </div>
           <label>
             Скан підписаної довідки
-            <input
-              className="input"
-              type="file"
+            <FilePicker
+              aria-label="Скан підписаної довідки"
               required
               accept="application/pdf,image/jpeg"
               onChange={(e) => setFile(e.target.files[0])}

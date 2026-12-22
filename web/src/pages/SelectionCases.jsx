@@ -4,6 +4,7 @@ import { selectionAssignmentHelp } from "../help/articles.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "../components/DateField.jsx";
+import FilePicker from "../components/FilePicker.jsx";
 import { useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { DraftStatus } from "../components/ProfessionalDraft.jsx";
@@ -804,6 +805,7 @@ function SourceField({ id, kind, choose }) {
         <div className="care-actions">
           <button
             type="button"
+            className="btn ghost small"
             disabled={!offset}
             onClick={() => setOffset(offset - 25)}
           >
@@ -811,6 +813,7 @@ function SourceField({ id, kind, choose }) {
           </button>
           <button
             type="button"
+            className="btn ghost small"
             disabled={!items?.more}
             onClick={() => setOffset(offset + 25)}
           >
@@ -1726,9 +1729,9 @@ export function CaseDetail({ actions: openMaterial }) {
               </div>
               <label>
                 Скан PDF або JPEG
-                <input
+                <FilePicker
                   name="scan"
-                  type="file"
+                  aria-label="Скан PDF або JPEG"
                   accept="application/pdf,image/jpeg"
                   required
                 />

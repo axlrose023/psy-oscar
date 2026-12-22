@@ -14,6 +14,7 @@ import HistoryLog from "./HistoryLog.jsx";
 import RespondentPicker from "./RespondentPicker.jsx";
 import PaperAnswers from "./PaperAnswers.jsx";
 import DateField from "./DateField.jsx";
+import FilePicker from "./FilePicker.jsx";
 
 function todayIso() {
   const d = new Date();
@@ -45,7 +46,6 @@ function TestResultFormFields({
   const [paper, setPaper] = useState({ answers: {} });
   const [file, setFile] = useState(null);
   const scanLabelId = useId();
-  const scanNameId = useId();
   const [hasScan, setHasScan] = useState(false);
   const paperRequest = useRef({ payload: "", id: null });
   const dateInput = useRef(null);
@@ -485,29 +485,13 @@ function TestResultFormFields({
                 </label>
               )}
               {isNew && mode === "scales" && (
-                <div className="field result-scan-field">
+                <div className="field">
                   <span className="field-label" id={scanLabelId}>
                     Скан бланка (PDF або JPEG, до 10 МБ)
                   </span>
-                  <label className="result-scan-picker">
-                    <input
-                      key={methodicId}
-                      className="result-scan-input"
-                      type="file"
-                      accept="application/pdf,image/jpeg"
-                      aria-labelledby={scanLabelId}
-                      aria-describedby={scanNameId}
-                      onChange={(e) => setFile(e.target.files[0] || null)}
-                    />
-                    <span className="btn ghost small">Обрати файл</span>
-                  </label>
-                  <span
-                    id={scanNameId}
-                    className="result-scan-name"
-                    aria-live="polite"
-                  >
-                    {file ? file.name : "Файл не обрано"}
-                  </span>
+                  <FilePicker key={methodicId} filename={file?.name || ""}
+                    accept="application/pdf,image/jpeg" aria-labelledby={scanLabelId}
+                    onChange={(e) => setFile(e.target.files[0] || null)} />
                 </div>
               )}
               {mode === "answers" ? (

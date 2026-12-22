@@ -187,10 +187,10 @@ export function CareHistory({ respondentId, onOpen }) {
       {!page.items.length && <p>Прийомів поки немає.</p>}
       {(offset > 0 || page.more) && (
         <div className="care-actions">
-          <button disabled={!offset} onClick={() => setOffset(offset - 20)}>
+          <button type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
             Назад
           </button>
-          <button disabled={!page.more} onClick={() => setOffset(offset + 20)}>
+          <button type="button" className="btn ghost small" disabled={!page.more} onClick={() => setOffset(offset + 20)}>
             Далі
           </button>
         </div>

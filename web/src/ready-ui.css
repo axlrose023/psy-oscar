@@ -402,6 +402,43 @@
 .care-row {display:flex;align-items:center;justify-content:space-between;gap:.7rem;background:var(--surface,#fff);border:1px solid var(--border,#d5d6cb);padding:.7rem .9rem;color:inherit;text-align:start;cursor:pointer;}
 .care-card .care-check {display:flex;align-items:center;gap:.5rem;}
 .care-card [role=alert],.care-page [role=alert] {color:var(--danger,#973b27);}
+
+/* Clinical disclosures use the same keyboard-accessible native control and
+   a clear, full-width heading across visits, histories, and queues. */
+:is(details.care-card, .care-card details:not([class]), details.person-other) > summary {
+  display: block;
+  position: relative;
+  list-style: none;
+  cursor: pointer;
+  padding: .5rem 1.75rem .5rem 0;
+  min-width: 0;
+  color: var(--accent);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+:is(details.care-card, .care-card details:not([class]), details.person-other) > summary::-webkit-details-marker { display: none; }
+:is(details.care-card, .care-card details:not([class]), details.person-other) > summary::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: .4rem;
+  top: 50%;
+  width: .5rem;
+  height: .5rem;
+  border-inline-end: 1.5px solid currentColor;
+  border-block-end: 1.5px solid currentColor;
+  transform: translateY(-70%) rotate(45deg);
+}
+:is(details.care-card, .care-card details:not([class]), details.person-other)[open] > summary::after {
+  transform: translateY(-25%) rotate(225deg);
+}
+:is(details.care-card, .care-card details:not([class]), details.person-other) > summary:hover { color: var(--text-bright); }
+.care-card details:not([class]) > summary {
+  padding-inline-start: .7rem;
+  background: var(--bg-head);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+}
+.care-card details:not([class])[open] > summary { margin-block-end: .75rem; }
 .care-page .care-decision-fields {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   max-width: 31rem;

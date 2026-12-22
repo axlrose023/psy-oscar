@@ -3,6 +3,7 @@ import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
+import FilePicker from "./FilePicker.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import { DraftStatus } from "./ProfessionalDraft.jsx";
 import SubjectTransfer from "./SubjectTransfer.jsx";
@@ -402,8 +403,8 @@ function Stage({
                     </label>
                     <label>
                       Підписаний скан
-                      <input
-                        type="file"
+                      <FilePicker
+                        aria-label="Підписаний скан"
                         required
                         accept="application/pdf,image/jpeg"
                         onChange={(e) => setFile(e.target.files[0])}
@@ -966,10 +967,10 @@ export function AdaptationQueue({ initiallyOpen = false }) {
       {data && !data.items.length && <p>Етапів за цим відбором немає.</p>}
       {(offset > 0 || data?.more) && (
         <div className="care-actions">
-          <button disabled={!offset} onClick={() => setOffset(offset - 20)}>
+          <button type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
             Назад
           </button>
-          <button disabled={!data?.more} onClick={() => setOffset(offset + 20)}>
+          <button type="button" className="btn ghost small" disabled={!data?.more} onClick={() => setOffset(offset + 20)}>
             Далі
           </button>
         </div>

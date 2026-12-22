@@ -7,6 +7,7 @@ import { editionLabel } from "../lib/test-labels.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import AttemptDataTable from "../components/AttemptDataTable.jsx";
+import FilePicker from "../components/FilePicker.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { reportSourceLabel } from "../lib/report-presentation.js";
 import { manualDefinition } from "../lib/questionnaire-authoring.js";
@@ -653,16 +654,8 @@ export default function QuestionnairesPage({
           isAdmin &&
           manualEnabled && (
             <div className="catalog-actions">
-              <label className="btn ghost">
-                Імпорт JSON
-                <input
-                  className="qt-sr-only"
-                  type="file"
-                  accept=".json,application/json"
-                  disabled={busy}
-                  onChange={importFile}
-                />
-              </label>
+              <FilePicker compact action="Імпорт JSON" aria-label="Імпорт JSON"
+                accept=".json,application/json" disabled={busy} onChange={importFile} />
               <button
                 className="btn primary"
                 onClick={() => setEditor({ manual: true })}

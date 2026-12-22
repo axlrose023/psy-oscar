@@ -70,6 +70,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("loads the saved portrait before editing a directory row and sends an explicit removal", async () => {
+  users.get.mockResolvedValue({ ...person, photo: "data:image/png;base64,abc", can_edit_respondent: true });
+  const update = vi.spyOn(users, "update").mockResolvedValue(person);
+  const saved = vi.fn();
+  const user = open(<RespondentForm user={person} currentUser={psychologist} onSaved={saved} />, "people");
+  const remove = await screen.findByRole("button", { name: "Прибрати фото" });
+  expect(users.get).toHaveBeenCalledWith(person.id);
+  await user.click(remove);
+  expect(screen.queryByRole("button", { name: "Прибрати фото" })).toBeNull();
+  await user.click(button("Зберегти"));
+  expect(update).toHaveBeenCalledWith(person.id, expect.objectContaining({ photo: null }));
+  expect(saved).toHaveBeenCalledWith(person.id);
+});
+
 it("focuses the blocked visit's own access control and stays in the same card", async () => {
   vi.spyOn(testing, "work").mockResolvedValue({ items: [], can_view_care: false, can_start_visit: false });
   vi.spyOn(assignments, "list").mockResolvedValue([]);

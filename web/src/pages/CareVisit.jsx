@@ -109,10 +109,10 @@ function CareChangeLog({ id }) {
       {page?.items.length === 0 && <p>Змін поки немає.</p>}
       {(offset > 0 || page?.more) && (
         <div className="care-actions">
-          <button disabled={!offset} onClick={() => setOffset(offset - 20)}>
+          <button type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
             Назад
           </button>
-          <button disabled={!page?.more} onClick={() => setOffset(offset + 20)}>
+          <button type="button" className="btn ghost small" disabled={!page?.more} onClick={() => setOffset(offset + 20)}>
             Далі
           </button>
         </div>
