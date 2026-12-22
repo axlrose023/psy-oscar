@@ -284,12 +284,15 @@ async function wellbeingRequest(action, body) {
   });
   rejectOversizedRequest(response);
   const result = await response.json();
-  if (!response.ok)
-    throw new Error(
+  if (!response.ok) {
+    const error = new Error(
       typeof result.detail === "string"
         ? result.detail
         : "Не вдалося надіслати запит",
     );
+    error.status = response.status;
+    throw error;
+  }
   return result;
 }
 

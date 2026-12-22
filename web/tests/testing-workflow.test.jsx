@@ -177,7 +177,9 @@ describe("Supervised respondent workflow", () => {
       screen.getByRole("heading", { name: "Синтетичне твердження 1" }),
     ).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Далі →" }));
-    await screen.findByRole("heading", { name: "Синтетичне твердження 2" });
+    const second = await screen.findByRole("heading", { name: "Синтетичне твердження 2" });
+    expect(document.activeElement).toBe(second);
+    expect(second.getAttribute("aria-describedby")).toBe("test-question-position");
     expect(supervised.answer).toHaveBeenNthCalledWith(1, "1", {
       answer: "false",
       revision: 4,
@@ -195,8 +197,13 @@ describe("Supervised respondent workflow", () => {
     const dialog = await screen.findByRole("dialog", {
       name: "Завершити тестування?",
     });
+    await user.click(within(dialog).getByRole("button", { name: "Повернутися" }));
+    const finish = screen.getByRole("button", { name: "Завершити тестування", exact: true });
+    expect(document.activeElement).toBe(finish);
+    expect(supervised.submit).not.toHaveBeenCalled();
+    await user.click(finish);
     await user.click(
-      within(dialog).getByRole("button", { name: "Завершити", exact: true }),
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Завершити", exact: true }),
     );
     await screen.findByRole("heading", { name: "Тестування завершено" });
     expect(supervised.submit).toHaveBeenCalledWith({ revision: 6 });
@@ -206,21 +213,26 @@ describe("Supervised respondent workflow", () => {
   });
   it("keeps a failed confirmation pending and retries the same revision", async () => {
     const user = userEvent.setup();
+    let response;
     supervised.answer
       .mockRejectedValueOnce(new Error("Немає зв’язку"))
-      .mockResolvedValueOnce({ revision: 5, answered: 1 });
+      .mockImplementationOnce(() => new Promise((resolve) => { response = resolve; }));
     memory(<SupervisedTestPage />);
     await screen.findByRole("heading", { name: "Синтетичне твердження 1" });
     await user.click(screen.getByRole("radio", { name: "Правильно" }));
     await user.click(screen.getByRole("button", { name: "Далі →" }));
-    await screen.findByRole("button", { name: "Повторити збереження" });
-    expect(screen.getByRole("button", { name: "Далі →" }).disabled).toBe(true);
+    const retry = await screen.findByRole("button", { name: "Повторити збереження" });
+    expect(document.activeElement).toBe(retry);
+    expect(screen.queryByRole("button", { name: "Далі →" })).toBeNull();
+    expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("0");
     expect(
       screen.getByRole("radio", { name: "Неправильно" }).matches(":disabled"),
     ).toBe(true);
-    await user.click(
-      screen.getByRole("button", { name: "Повторити збереження" }),
-    );
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("button", { name: "Зберігаємо…" }).disabled).toBe(true);
+    await user.keyboard("{Enter}");
+    expect(supervised.answer).toHaveBeenCalledTimes(2);
+    response({ revision: 5, answered: 1 });
     await screen.findByRole("heading", { name: "Синтетичне твердження 2" });
     expect(supervised.answer).toHaveBeenNthCalledWith(2, "1", {
       answer: "true",
@@ -303,10 +315,12 @@ describe("Supervised respondent workflow", () => {
     supervised.answer.mockResolvedValue({ revision: 5, answered: 2 });
     memory(<SupervisedTestPage />);
     await screen.findByRole("heading", { name: "Синтетичне твердження 1" });
+    expect(screen.getByRole("button", { name: "Завершити тестування", exact: true })).toBeTruthy();
     await user.click(screen.getByRole("radio", { name: "Неправильно" }));
     expect(supervised.answer).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Далі →" }));
     await screen.findByRole("heading", { name: "Синтетичне твердження 2" });
+    expect(screen.getByRole("button", { name: "Завершити тестування", exact: true })).toBeTruthy();
     expect(supervised.answer).toHaveBeenCalledWith("1", {
       answer: "false",
       revision: 4,

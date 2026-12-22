@@ -15,9 +15,12 @@ function GroupForm({ code }) {
   const [position, setPosition] = useState(-1);
   const [answers, setAnswers] = useState({});
   const [selected, setSelected] = useState(null);
+  const [pending, setPending] = useState(null);
   const [state, setState] = useState("loading");
   const [error, setError] = useState("");
   const heading = useRef(null);
+  const questionStart = useRef(null);
+  const nextButton = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -42,19 +45,27 @@ function GroupForm({ code }) {
     };
   }, [code]);
 
-  useEffect(() => {
-    heading.current?.focus();
-  }, [position, state]);
-
   const questions = form?.questions;
   const question = questions?.[position];
   const last = question && position === questions.length - 1;
   const invalid = !/^[a-f0-9]{64}$/.test(code);
+  const screenState = state === "saving" ? "ready" : state;
+  const submitFailed = !!question && state === "ready" && !!error;
+
+  useEffect(() => {
+    questionStart.current?.scrollIntoView?.({ block: "start" });
+    heading.current?.focus({ preventScroll: !!questionStart.current });
+  }, [position, screenState]);
+  useEffect(() => {
+    if (!submitFailed) return;
+    nextButton.current?.scrollIntoView?.({ block: "nearest" });
+    nextButton.current?.focus({ preventScroll: true });
+  }, [submitFailed]);
 
   async function next(event) {
     event.preventDefault();
     if (selected === null || state !== "ready") return;
-    const complete = { ...answers, [question.id]: selected };
+    const complete = pending || { ...answers, [question.id]: selected };
     if (!last) {
       setAnswers(complete);
       setSelected(null);
@@ -65,10 +76,12 @@ function GroupForm({ code }) {
     setState("saving");
     try {
       await groupWellbeing.submit(code, complete);
+      setPending(null);
       setAnswers({});
       setSelected(null);
       setState("done");
     } catch (err) {
+      setPending(!err.status || err.status === 408 || err.status >= 500 ? complete : null);
       setError(err.message);
       setState("ready");
     }
@@ -125,16 +138,18 @@ function GroupForm({ code }) {
         )}
         {question && (state === "ready" || state === "saving") && (
           <form onSubmit={next} className="test-question-card">
-            <p className="test-question-label">
-              Запитання {position + 1} із {questions.length}
-            </p>
-            <h2 tabIndex={-1} ref={heading}>
-              {question.text}
-            </h2>
+            <header className="test-question-start" ref={questionStart}>
+              <p className="test-question-label" id="wellbeing-question-position">
+                Запитання {position + 1} із {questions.length}
+              </p>
+              <h2 tabIndex={-1} ref={heading} aria-describedby="wellbeing-question-position">
+                {question.text}
+              </h2>
+            </header>
             <fieldset
               className="test-answer-options"
               key={question.id}
-              disabled={state === "saving"}
+              disabled={state === "saving" || !!pending}
             >
               <legend className="qt-sr-only">Оберіть одну відповідь</legend>
               {question.options.map((option, index) => (
@@ -154,21 +169,25 @@ function GroupForm({ code }) {
               ))}
             </fieldset>
             {error && (
-              <p className="test-error" role="alert">
+              <p className="test-error" id="wellbeing-submit-error" role="alert">
                 {error}
               </p>
             )}
             <div className="test-navigation">
               <button
+                ref={nextButton}
                 type="submit"
                 className="test-button test-button-primary"
+                aria-describedby={submitFailed ? "wellbeing-submit-error" : undefined}
                 disabled={selected === null || state === "saving"}
               >
                 {state === "saving"
                   ? "Надсилаємо…"
-                  : last
-                    ? "Надіслати анкету"
-                    : "Далі"}
+                  : pending
+                    ? "Повторити надсилання"
+                    : last
+                      ? "Надіслати анкету"
+                      : "Далі"}
               </button>
             </div>
           </form>

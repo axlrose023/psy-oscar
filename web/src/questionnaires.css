@@ -129,9 +129,8 @@
 .test-complete h2 { font-family:inherit; font-size:28px; font-weight:550; letter-spacing:-.6px; margin:0 0 16px; }
 .test-complete p { color:#687587; font-size:15px; line-height:1.8; }
 .test-complete .test-complete-note { margin-top:28px; font-size:13px; color:#8e98a6; }
-.test-screen.test-return .test-main { flex: 0 0 auto; padding-block-end: 0; }
+.test-screen.test-return .test-main { flex: 0 1 auto; padding-block-end: 0; }
 .test-screen.test-return .test-footer {
-  position: static;
   justify-content: center;
   padding-block: 12px 24px;
 }

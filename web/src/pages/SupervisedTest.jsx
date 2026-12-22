@@ -23,7 +23,12 @@ export default function SupervisedTestPage() {
   const [consent, setConsent] = useState(false);
   const viewId = useRef(null);
   const timing = useRef(null);
+  const main = useRef(null);
   const heading = useRef(null);
+  const assessmentStart = useRef(null);
+  const questionStart = useRef(null);
+  const confirmButton = useRef(null);
+  const finishTrigger = useRef(null);
   const passwordField = useRef(null);
   const requestInFlight = useRef(false);
   const returning = useRef(false);
@@ -53,10 +58,12 @@ export default function SupervisedTestPage() {
     .map((question, i) => (data.answers[question.id] === undefined ? i : -1))
     .filter((i) => i >= 0);
   const range = Math.floor(index / 60);
+  const canRetry = !!pending && !busy;
+  const lastQuestion = index === questions.length - 1;
   const syncMessage = busy
     ? "Збереження…"
     : pending
-      ? "Не збережено"
+      ? "Збереження не підтверджено"
       : error
         ? "Потребує уваги"
         : hasDraft
@@ -113,8 +120,20 @@ export default function SupervisedTestPage() {
     if (dialog === "psychologist") passwordField.current?.focus();
   }, [dialog]);
   useEffect(() => {
-    heading.current?.focus({ preventScroll: false });
-  }, [q?.id, data?.status]);
+    if (!heading.current) return;
+    const start = questionStart.current && (assessmentStart.current || questionStart.current);
+    if (start) {
+      start.scrollIntoView?.({ block: "start" });
+    } else {
+      main.current.scrollTop = 0;
+    }
+    heading.current.focus({ preventScroll: true });
+  }, [q?.id, data?.id, data?.status]);
+  useEffect(() => {
+    if (!canRetry) return;
+    confirmButton.current?.scrollIntoView?.({ block: "nearest" });
+    confirmButton.current?.focus({ preventScroll: true });
+  }, [canRetry]);
   const questionId = q?.id;
   const timed =
     data?.content?.record_response_time &&
@@ -221,6 +240,7 @@ export default function SupervisedTestPage() {
   async function answer(value, questionId = q.id) {
     if (requestInFlight.current) return;
     requestInFlight.current = true;
+    finishTrigger.current = null;
     setPending({ value, questionId });
     setBusy(true);
     setError("");
@@ -299,7 +319,7 @@ export default function SupervisedTestPage() {
         } catch (refreshError) {
           setError(refreshError.message);
         }
-      } else setError("Відповідь не збережено. " + e.message);
+      } else setError("Збереження відповіді не підтверджено. " + e.message);
     } finally {
       requestInFlight.current = false;
       setBusy(false);
@@ -390,12 +410,14 @@ export default function SupervisedTestPage() {
       navigateQuestion(index + 1);
     else requestFinish();
   }
-  const requestFinish = () => {
-    if (!locked) setDialog(missing.length ? "missing" : "submit");
+  const requestFinish = (event) => {
+    if (locked) return;
+    finishTrigger.current = event?.currentTarget || confirmButton.current;
+    setDialog(missing.length ? "missing" : "submit");
   };
   return (
     <div
-      className={readyForReturn ? "test-screen test-return" : "test-screen"}
+      className={`test-screen supervised-screen${readyForReturn ? " test-return" : ""}`}
       style={{ "--question-font": `${fontSize}px` }}
     >
       <header className="test-header">
@@ -413,28 +435,20 @@ export default function SupervisedTestPage() {
           {syncMessage}
         </span>
       </header>
-      <main className="test-main">
+      <main className="test-main" ref={main}>
         {!data && !error && (
           <div className="test-state" role="status">
             Готуємо тестування…
           </div>
         )}
-        {error && (
+        {error && !pending && (
           <div className="test-error" role="alert">
             <strong>Потрібна увага</strong>
             <p>{error}</p>
-            {pending && !busy && (
-              <button
-                className="test-button test-button-primary"
-                onClick={() => answer(pending.value, pending.questionId)}
-              >
-                Повторити збереження
-              </button>
-            )}
           </div>
         )}
         {data?.assessment_progress && !finished && (
-          <p className="test-assessment-progress">
+          <p className="test-assessment-progress test-question-start" ref={assessmentStart}>
             Методика {data.assessment_progress.position} із{" "}
             {data.assessment_progress.total}
           </p>
@@ -443,7 +457,7 @@ export default function SupervisedTestPage() {
           <>
             <div className="test-title">
               <span className="test-eyebrow">Перед початком</span>
-              <h1>{data.title}</h1>
+              <h1 ref={heading} tabIndex={-1}>{data.title}</h1>
             </div>
             <section className="test-card test-instructions">
               <h2>Інструкція до тестування</h2>
@@ -500,8 +514,8 @@ export default function SupervisedTestPage() {
         {data?.status === "in_progress" && q && (
           <div className="test-layout">
             <div className="test-question-area">
-              <div className="test-question-top">
-                <span>
+              <div className="test-question-top test-question-start" ref={questionStart}>
+                <span id="test-question-position">
                   {q.block ? (
                     <>
                       {q.block} · Запитання{" "}
@@ -542,6 +556,7 @@ export default function SupervisedTestPage() {
                 <h1
                   ref={heading}
                   tabIndex={-1}
+                  aria-describedby="test-question-position"
                   className="test-question-heading"
                 >
                   {q.text}
@@ -574,9 +589,9 @@ export default function SupervisedTestPage() {
                   {busy
                     ? "Зберігаємо відповідь…"
                     : pending
-                      ? "Дочекайтеся збереження або повторіть спробу"
+                      ? null
                       : hasDraft
-                        ? index === questions.length - 1
+                        ? lastQuestion
                           ? "Відповідь обрано. Натисніть «Підтвердити й завершити»."
                           : "Варіант обрано. Натисніть «Далі», щоб підтвердити відповідь."
                         : confirmed
@@ -586,6 +601,11 @@ export default function SupervisedTestPage() {
                           : "Оберіть відповідь, потім натисніть «Далі». Пропускати запитання не можна."}
                 </div>
               </section>
+              {canRetry && error && (
+                <p id="test-answer-error" className="test-error test-answer-error" role="alert">
+                  {error}
+                </p>
+              )}
               <div className="test-navigation">
                 {allowEdit && answered === data.total && (
                   <button
@@ -597,20 +617,26 @@ export default function SupervisedTestPage() {
                   </button>
                 )}
                 <button
+                  ref={confirmButton}
                   className="test-button test-button-primary test-confirm-answer"
-                  disabled={locked || !hasAnswer(q, selected)}
-                  onClick={confirmAnswer}
+                  aria-describedby={canRetry && error ? "test-answer-error" : undefined}
+                  disabled={!canRetry && (locked || !hasAnswer(q, selected))}
+                  onClick={canRetry
+                    ? () => answer(pending.value, pending.questionId)
+                    : confirmAnswer}
                 >
                   {busy
                     ? "Зберігаємо…"
-                    : index === questions.length - 1
-                      ? confirmed && !hasDraft
-                        ? "Завершити тестування"
-                        : "Підтвердити й завершити"
-                      : "Далі →"}
+                    : canRetry
+                      ? "Повторити збереження"
+                      : lastQuestion
+                        ? confirmed && !hasDraft
+                          ? "Завершити тестування"
+                          : "Підтвердити й завершити"
+                        : "Далі →"}
                 </button>
               </div>
-              {index === questions.length - 1 &&
+              {lastQuestion &&
                 missing.length > 0 &&
                 missing[0] < index && (
                   <div className="test-missing">
@@ -715,7 +741,7 @@ export default function SupervisedTestPage() {
                   ? "Перевірка відповідей доступна після заповнення всіх пунктів."
                   : "Підтверджені відповіді не редагуються."}
               </p>
-              {answered === data.total && (
+              {allowEdit && answered === data.total && !lastQuestion && (
                 <button
                   className="test-button test-button-primary"
                   disabled={locked || hasDraft}
@@ -751,7 +777,7 @@ export default function SupervisedTestPage() {
             <div className="test-complete-icon" aria-hidden="true">
               ✓
             </div>
-            <h1>
+            <h1 ref={heading} tabIndex={-1}>
               {data.assessment_progress?.has_next
                 ? "Методику завершено"
                 : "Тестування завершено"}
@@ -782,7 +808,7 @@ export default function SupervisedTestPage() {
         )}
         {data?.status === "cancelled" && (
           <section className="test-card test-complete">
-            <h1>Тестування зупинено</h1>
+            <h1 ref={heading} tabIndex={-1}>Тестування зупинено</h1>
             <p>Запросіть психолога для продовження зустрічі.</p>
           </section>
         )}
@@ -825,6 +851,7 @@ export default function SupervisedTestPage() {
                 <p>Після пояснення ще раз ознайомтеся з інструкцією.</p>
                 <button
                   className="test-button test-button-primary"
+                  data-dialog-cancel
                   onClick={() => setDialog(null)}
                 >
                   До інструкції
@@ -841,6 +868,7 @@ export default function SupervisedTestPage() {
                 <div className="test-modal-actions">
                   <button
                     className="test-button test-button-secondary"
+                    data-dialog-cancel
                     onClick={() => setDialog(null)}
                   >
                     Повернутися
@@ -969,7 +997,10 @@ export default function SupervisedTestPage() {
                     className="test-button test-button-secondary"
                     data-dialog-cancel
                     disabled={busy}
-                    onClick={() => setDialog(null)}
+                    onClick={() => {
+                      setDialog(null);
+                      (finishTrigger.current || confirmButton.current)?.focus();
+                    }}
                   >
                     {allowEdit ? "Перевірити відповіді" : "Повернутися"}
                   </button>

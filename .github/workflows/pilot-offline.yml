@@ -2,12 +2,24 @@ name: Oscar pilot offline release
 
 on:
   workflow_dispatch:
+    inputs:
+      component:
+        description: Release component
+        type: choice
+        options: [full, web]
+        default: full
+        required: true
+      base_revision:
+        description: Currently deployed API commit (required for web-only release)
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   package:
+    if: inputs.component == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -56,6 +68,58 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: oscar-pilot-linux-amd64-${{ github.sha }}
+          path: release/
+          compression-level: 0
+          retention-days: 5
+
+  package-web:
+    if: inputs.component == 'web'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify compatibility with deployed API
+        shell: bash
+        env:
+          BASE_REVISION: ${{ inputs.base_revision }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "$BASE_REVISION" HEAD
+          git diff --exit-code "$BASE_REVISION" HEAD -- src pyproject.toml uv.lock README.md alembic.ini Dockerfile.pilot .dockerignore compose.pilot.yml deploy/pilot
+
+      - name: Package Linux web image
+        shell: bash
+        env:
+          BASE_REVISION: ${{ inputs.base_revision }}
+        run: |
+          set -euo pipefail
+          web="oscar-pilot-web:${GITHUB_SHA}"
+          docker build --platform linux/amd64 -f web/Dockerfile.pilot -t "$web" web
+          mkdir -p release
+          printf '%s\n' "$GITHUB_SHA" > release/REVISION
+          printf '%s\n' "$BASE_REVISION" > release/BASE_REVISION
+          docker save "$web" | gzip -1 > release/web-image.tar.gz
+          python3 - "$web" <<'PY'
+          import hashlib, json, pathlib, sys, tarfile
+          tag = sys.argv[1]
+          with tarfile.open('release/web-image.tar.gz', 'r:gz') as archive:
+              records = json.load(archive.extractfile('manifest.json'))
+              match = next(record for record in records if tag in record['RepoTags'])
+              config = archive.extractfile(match['Config']).read()
+              image = json.loads(config)
+              assert (image['os'], image['architecture']) == ('linux', 'amd64')
+          pathlib.Path('release/IMAGE').write_text(f'{tag} sha256:{hashlib.sha256(config).hexdigest()}\n')
+          PY
+          (cd release && sha256sum REVISION BASE_REVISION IMAGE web-image.tar.gz > SHA256SUMS)
+
+      - name: Upload web-only release
+        uses: actions/upload-artifact@v4
+        with:
+          name: oscar-pilot-web-linux-amd64-${{ github.sha }}
           path: release/
           compression-level: 0
           retention-days: 5
