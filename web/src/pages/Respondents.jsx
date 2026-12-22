@@ -19,7 +19,6 @@ import { readPortrait } from "../lib/portrait.js";
 import PersonPortrait from "../components/PersonPortrait.jsx";
 import FilePicker from "../components/FilePicker.jsx";
 import ArchiveDialog from "../components/ArchiveDialog.jsx";
-import AdaptiveDrawer from "../components/AdaptiveDrawer.jsx";
 
 function fullName(u) {
   return [u.last_name, u.first_name, u.patronymic].filter(Boolean).join(" ");
@@ -75,41 +74,53 @@ const filterSelectClasses = {
 };
 
 export function RespondentForm(props) {
-  if (props.user && !Object.hasOwn(props.user, "photo")) {
-    return <RespondentDetailForm key={props.user.id} {...props} />;
-  }
-  return <RespondentFormFields key={props.user?.id || "new"} {...props} />;
+  return <RespondentFormDrawer key={props.user?.id || "new"} {...props} />;
 }
 
-function RespondentDetailForm({ user, onClose, ...props }) {
+function RespondentFormDrawer({ user, onClose, ...props }) {
+  const needsDetail = !!user && !Object.hasOwn(user, "photo");
+  const userId = user?.id;
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!needsDetail) return;
     let active = true;
-    users.get(user.id).then((record) => {
+    users.get(userId).then((record) => {
       if (active) setDetail(record);
     }).catch((err) => {
       if (active) setError(err.message || "Не вдалося завантажити картку.");
     });
     return () => { active = false; };
-  }, [user.id, retry]);
+  }, [userId, needsDetail, retry]);
 
-  if (detail) return <RespondentFormFields {...props} user={detail} onClose={onClose} />;
+  const waiting = needsDetail && !detail;
+  const loadedUser = detail || user;
   return (
-    <AdaptiveDrawer title={`Редагування · ${shortName(user)}`} onClose={onClose}>
-      <div className="drawer-body">
-        {error ? (
-          <div className="care-stack">
-            <p className="ef-error" role="alert">{error}</p>
-            <button type="button" className="btn ghost care-inline-action" onClick={() => { setError(""); setRetry((n) => n + 1); }}>
-              Повторити
-            </button>
+    <>
+      <div className="scrim" onClick={saving ? undefined : onClose} />
+      <aside className="drawer" style={{ maxWidth: 520 }}>
+        <div className="drawer-head">
+          <GuideTrigger topic="people" capabilities={{ createPerson: !user }} />
+          <span className="drawer-title">
+            {user ? `Редагування · ${shortName(loadedUser)}` : "Новий респондент"}
+          </span>
+          <button type="button" className="drawer-close" disabled={saving} aria-label="Закрити" onClick={onClose}>×</button>
+        </div>
+        {waiting ? (
+          <div className="drawer-body" aria-busy={!error}>
+            {error ? (
+              <div className="care-stack">
+                <p className="ef-error" role="alert">{error}</p>
+                <button type="button" className="btn ghost care-inline-action" onClick={() => { setError(""); setRetry((n) => n + 1); }}>Повторити</button>
+              </div>
+            ) : <p role="status">Завантаження даних респондента…</p>}
           </div>
-        ) : <p role="status">Завантаження даних респондента…</p>}
-      </div>
-    </AdaptiveDrawer>
+        ) : <RespondentFormFields {...props} user={loadedUser} onClose={onClose} saving={saving} setSaving={setSaving} />}
+      </aside>
+    </>
   );
 }
 
@@ -119,6 +130,8 @@ function RespondentFormFields({
   departments = [],
   onClose,
   onSaved,
+  saving,
+  setSaving,
 }) {
   const isNew = !user;
   const guidanceAction = useGuidanceAction();
@@ -154,7 +167,6 @@ function RespondentFormFields({
     : needsRelation && !form.family_relation.trim() ? ["person.relation", "Родинний зв’язок"]
     : categoryChanged && !form.effective ? ["person.effective", "Дата кадрового факту"]
     : categoryChanged && !form.basis.trim() ? ["person.basis", "Підстава зміни"] : null;
-  const [saving, setSaving] = useState(false);
   const [readingPhoto, setReadingPhoto] = useState(false);
   const [photoError, setPhotoError] = useState("");
   const [error, setError] = useState(null);
@@ -239,23 +251,6 @@ function RespondentFormFields({
   }
 
   return (
-    <>
-      <div className="scrim" onClick={saving ? undefined : onClose} />
-      <aside className="drawer" style={{ maxWidth: 520 }}>
-        <div className="drawer-head">
-          <GuideTrigger topic="people" capabilities={{ createPerson: isNew }} />
-          <span className="drawer-title">
-            {isNew ? "Новий респондент" : `Редагування · ${shortName(user)}`}
-          </span>
-          <button
-            className="drawer-close"
-            disabled={saving}
-            aria-label="Закрити"
-            onClick={onClose}
-          >
-            ×
-          </button>
-        </div>
         <form className="drawer-body" onSubmit={submit}>
           <GuideSlot ambient goals="person-new" enabled={isNew && (!!missingField || !!error || !!savedRespondent)} number={3}
             target={!error && !savedRespondent ? missingField?.[0] : undefined}
@@ -528,8 +523,6 @@ function RespondentFormFields({
             </div>
           </div>
         </form>
-      </aside>
-    </>
   );
 }
 

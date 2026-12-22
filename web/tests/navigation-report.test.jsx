@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useState } from "react";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider, useNavigate } from "react-router-dom";
 import { ClinicalWorkflowContext } from "../src/lib/clinical-workflow.jsx";
-import { useProcessWorkspace } from "../src/lib/use-process-workspace.js";
+import { ProcessWorkspaceContext, useProcessWorkspace } from "../src/lib/use-process-workspace.js";
 import { Sidebar, TopBar } from "../src/components/Shell.jsx";
 import RespondentReportPage, {
   ReportRecord,
@@ -230,6 +231,46 @@ it("keeps the verified workspace mounted through query changes but verifies a ne
   await waitFor(() => expect(finishCheck).toBeTypeOf("function"));
   finishCheck({ ...profile, workspace_processes: false });
   await screen.findByText("Basic workspace");
+});
+
+it("shares the authenticated route check even with a late mounted page and still checks the next route and focus", async () => {
+  const profile = { id: "psychologist", workspace_processes: true };
+  const user = userEvent.setup();
+  vi.stubGlobal("localStorage", { getItem: () => null });
+  let finishCheck;
+  users.me.mockReset().mockImplementationOnce(() => new Promise(resolve => { finishCheck = resolve; }))
+    .mockResolvedValueOnce({ ...profile, workspace_processes: false });
+
+  function Page({ label }) {
+    const pilot = useProcessWorkspace(profile);
+    return <p>{label}: {pilot === null ? "checking" : pilot ? "enabled" : "basic"}</p>;
+  }
+  function Workspace() {
+    const verified = useProcessWorkspace(profile, { withVerification: true, initialVerified: true });
+    const navigate = useNavigate();
+    const [late, setLate] = useState(false);
+    return <ProcessWorkspaceContext.Provider value={{ id: profile.id, ...verified }}>
+      <button onClick={() => navigate("/planning")}>Planning</button>
+      <button onClick={() => setLate(true)}>Open child</button>
+      <Page label="Page" />
+      {late && <Page label="Child" />}
+    </ProcessWorkspaceContext.Provider>;
+  }
+  mount(<Workspace />);
+  expect(screen.getByText("Page: enabled")).toBeTruthy();
+  expect(users.me).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Planning" }));
+  expect(screen.getByText("Page: checking")).toBeTruthy();
+  await waitFor(() => expect(finishCheck).toBeTypeOf("function"));
+  finishCheck(profile);
+  await screen.findByText("Page: enabled");
+  await user.click(screen.getByRole("button", { name: "Open child" }));
+  expect(screen.getByText("Child: enabled")).toBeTruthy();
+  expect(users.me).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event("focus"));
+  await screen.findByText("Page: basic");
+  expect(screen.getByText("Child: basic")).toBeTruthy();
+  expect(users.me).toHaveBeenCalledTimes(2);
 });
 
 it("loads every results page and preserves archived manual methods", async () => {

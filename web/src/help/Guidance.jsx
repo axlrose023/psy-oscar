@@ -37,8 +37,9 @@ const ambientMessages = {
   transfer: "Звірте поточного відповідального та доступні дії перед передачою.",
 };
 
-export function GuidanceHost() {
-  const { setPageHost, covered, routeKey } = useGuidance() || {};
+export function GuidanceHost({ obscured = false }) {
+  const { setPageHost, covered: overlayCovered, routeKey } = useGuidance() || {};
+  const covered = overlayCovered || obscured;
   const region = useRef(null);
   const height = useRef(0);
   const ref = useCallback((element) => {
@@ -56,10 +57,10 @@ export function GuidanceHost() {
       const current = node.getBoundingClientRect().height;
       if (current > 0) height.current = current;
     }
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    observer?.observe(node);
     measure();
-    return () => observer.disconnect();
+    return () => observer?.disconnect();
   }, [routeKey]);
 
   useLayoutEffect(() => {

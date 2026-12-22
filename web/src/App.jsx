@@ -130,7 +130,7 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
         onDismiss={mobile && mobileOpen ? closeMenu : undefined}
       />
       <main ref={mainRef} id="main-content" className="content" tabIndex={-1} inert={mobile && mobileOpen}>
-        <GuidanceHost />
+        <GuidanceHost obscured={mobile && mobileOpen} />
         {(!mobile || !mobileOpen) && <GuidanceFallback mode={guide?.environment.mode} navigationOpen={expanded} />}
         <Suspense fallback={<div className="app-loading" role="status">Завантаження сторінки…</div>}>
           {children}
@@ -152,6 +152,12 @@ export default function App() {
   const location = useLocation();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const [currentUser, setCurrentUser] = useState(null);
+  const [verifiedProfilePath, setVerifiedProfilePath] = useState(null);
+  // The authentication check may seed only the first authenticated route.
+  if (verifiedProfilePath !== null && currentUser && location.pathname !== "/login" &&
+      location.pathname !== verifiedProfilePath) {
+    setVerifiedProfilePath(null);
+  }
   useEffect(() => {
     if (currentUser?.role !== "psychologist") return;
     let nextActivity = 0;
@@ -268,7 +274,10 @@ export default function App() {
         .then((me) => {
           if (!cancelled) {
             if (me.role === "respondent") logout();
-            else setCurrentUser(me);
+            else {
+              setVerifiedProfilePath(location.pathname === "/login" ? "/" : location.pathname);
+              setCurrentUser(me);
+            }
             setAuthStatus("ready");
           }
         })
@@ -281,12 +290,13 @@ export default function App() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [authStatus]);
+  }, [authStatus, location.pathname]);
 
   const doLogout = useCallback(() => {
     logout();
     setAuthStatus("ready");
     setCurrentUser(null);
+    setVerifiedProfilePath(null);
     setDrawer(null);
     setDossierId(null);
     navigate("/login");
@@ -347,6 +357,7 @@ export default function App() {
       logout();
       throw new Error("Очне тестування запускає психолог зі свого кабінету");
     }
+    setVerifiedProfilePath("/");
     setCurrentUser(me);
     navigate("/");
   }
@@ -1071,6 +1082,7 @@ export default function App() {
     location.pathname.replace(/\/$/, ""),
   );
   return loggedIn && currentUser.id && ["admin", "psychologist"].includes(role) && !publicPage
-    ? <WorkspaceGuide key={currentUser.id} user={currentUser} overlay={overlay}>{workspace}</WorkspaceGuide>
+    ? <WorkspaceGuide key={currentUser.id} user={currentUser} overlay={overlay}
+        initialVerified={verifiedProfilePath === location.pathname}>{workspace}</WorkspaceGuide>
     : workspace;
 }

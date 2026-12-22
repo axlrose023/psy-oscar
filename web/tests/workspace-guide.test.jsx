@@ -382,12 +382,14 @@ function AmbientSurface({ onTarget }) {
   const navigate = useNavigate();
   const [overlay, setOverlay] = useState(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   return <WorkspaceGuide user={first} overlay={overlay}>
     <GuideTrigger topbar />
     <button onClick={() => navigate("/profile")}>Відкрити профіль</button>
     <button onClick={() => setFormOpen(true)}>Відкрити форму</button>
-    <main>
-      <GuidanceHost />
+    <button onClick={() => setMenuOpen(!menuOpen)}>Мобільне меню</button>
+    <main inert={menuOpen} className="content">
+      <GuidanceHost obscured={menuOpen} />
       {pathname === "/respondents" && <section className="toolbar-actions">
         <GuideSlot ambient goals="people" action="Знайдіть людину за прізвищем." target="search" />
         <GuideSlot goals="work" action="Чужа настанова" priority={99} />
@@ -448,4 +450,19 @@ test("a drawer owns the single contextual row and closing it restores the page c
   expect(container.querySelector(".guidance-hint").closest("#oscar-guidance-page")).not.toBeNull();
   await act(() => new Promise(requestAnimationFrame));
   expect(pageHost.hasAttribute("data-reserved")).toBe(false);
+});
+
+test("mobile navigation preserves the page hint area while the background is inert", async () => {
+  await act(() => root.render(<MemoryRouter initialEntries={["/respondents"]}><AmbientSurface /></MemoryRouter>));
+  const pageHost = container.querySelector("#oscar-guidance-page");
+  vi.spyOn(pageHost, "getBoundingClientRect").mockReturnValue({ height: 91 });
+  observers.get(pageHost)();
+  await click(button("Мобільне меню"));
+  expect(pageHost.closest("main").hasAttribute("inert")).toBe(true);
+  expect(pageHost.style.getPropertyValue("--guidance-reserved-height")).toBe("91px");
+  await click(button("Мобільне меню"));
+  expect(pageHost.closest("main").hasAttribute("inert")).toBe(false);
+  await act(() => new Promise(requestAnimationFrame));
+  expect(pageHost.hasAttribute("data-reserved")).toBe(false);
+  expect(pageHost.querySelector(".guidance-hint")).not.toBeNull();
 });

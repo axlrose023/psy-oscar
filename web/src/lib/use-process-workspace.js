@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { users } from "../api/index.js";
 import { accountKey, useClinicalWorkflow } from "./clinical-workflow.jsx";
 
 const pendingProfiles = new Map();
+export const ProcessWorkspaceContext = createContext(null);
 function readCurrentProfile(id) {
   if (!pendingProfiles.has(id)) {
     pendingProfiles.set(id,users.me().finally(()=>pendingProfiles.delete(id)));
@@ -18,9 +19,14 @@ export function preferProcessWorkspace(enabled) {
 
 export function useProcessWorkspace(currentUser, options) {
   const { pathname } = useLocation();
+  const sharedProfile = useContext(ProcessWorkspaceContext);
+  const shared = !options?.ignorePreference && sharedProfile?.id === currentUser?.id ? sharedProfile : null;
   // Filters and tabs share the same workspace capability. Replacing search
   // parameters must not unmount the workspace while the profile is checked.
-  return useProcessCapability(currentUser, pathname, options);
+  const individual = useProcessCapability(shared ? null : currentUser, pathname, options);
+  if (!shared) return individual;
+  if (options?.withVerification) return shared;
+  return options?.retainNavigation ? shared.navigation : shared.current;
 }
 
 function processesEnabled(profile, ignorePreference) {
@@ -30,11 +36,17 @@ function processesEnabled(profile, ignorePreference) {
   catch { return false; }
 }
 
-export function useProcessCapability(currentUser, key, { ignorePreference = false, retainNavigation = false, withVerification = false } = {}) {
+export function useProcessCapability(currentUser, key, { ignorePreference = false, retainNavigation = false, withVerification = false, initialVerified = false } = {}) {
   const { enabled } = useClinicalWorkflow();
-  const [verified, setVerified] = useState(null);
   const id = currentUser?.id;
+  // App has just authenticated this exact route through /users/me.
+  const [verified, setVerified] = useState(() => initialVerified && enabled && id ? {
+    key, id, allowed: processesEnabled(currentUser, ignorePreference),
+  } : null);
+  const skipFirstCheck = useRef(!!verified);
   useEffect(() => {
+    const alreadyVerified = skipFirstCheck.current;
+    skipFirstCheck.current = false;
     if (!enabled || !id) return;
     let active = true;
     let order = 0;
@@ -49,18 +61,14 @@ export function useProcessCapability(currentUser, key, { ignorePreference = fals
         if (active && current === order) setVerified({key, id, allowed:false});
       }
     }
-    check();
+    if (!alreadyVerified) check();
     window.addEventListener("focus", check);
     window.addEventListener("oscar:process-preference", check);
     return () => { active = false; window.removeEventListener("focus", check); window.removeEventListener("oscar:process-preference", check); };
   }, [enabled, id, key, ignorePreference]);
-  if (withVerification) {
-    if (!enabled || !id) return { navigation: false, confirmed: false };
-    const confirmed = verified?.id === id ? verified.allowed : null;
-    return { navigation: confirmed ?? processesEnabled(currentUser, ignorePreference), confirmed };
-  }
-  if (!enabled || !id) return false;
-  if (verified?.id === id && (verified.key === key || retainNavigation)) return verified.allowed;
-  if (retainNavigation) return processesEnabled(currentUser, ignorePreference);
-  return currentUser.workspace_processes ? null : false;
+  if (!enabled || !id) return withVerification ? { navigation: false, confirmed: false, current: false } : false;
+  const confirmed = verified?.id === id ? verified.allowed : null;
+  const current = confirmed !== null && verified.key === key ? confirmed : currentUser.workspace_processes ? null : false;
+  const navigation = confirmed ?? processesEnabled(currentUser, ignorePreference);
+  return withVerification ? { navigation, confirmed, current } : retainNavigation ? navigation : current;
 }

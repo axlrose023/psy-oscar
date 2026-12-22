@@ -3,7 +3,7 @@ import { useLocation } from "react-router-dom";
 import Icon from "../components/Icon.jsx";
 import { FeedbackDashboardInvite } from "../components/ProductFeedback.jsx";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
-import { useProcessWorkspace } from "../lib/use-process-workspace.js";
+import { ProcessWorkspaceContext, useProcessWorkspace } from "../lib/use-process-workspace.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { GuideContext, useGuide } from "./guide-context.js";
 import { groupGuideItems, guideDirectionFor, guideTopicFor, searchArticles, visibleArticle } from "./guide-topics.js";
@@ -20,11 +20,12 @@ function wasIntroduced(key) {
   }
 }
 
-export function WorkspaceGuide({ user, overlay, children }) {
+export function WorkspaceGuide({ user, overlay, initialVerified = false, children }) {
   const { pathname, search, key } = useLocation();
   const { enabled: workspace } = useClinicalWorkflow();
   const { features } = useUiFeatures();
-  const { navigation, confirmed: processes } = useProcessWorkspace(user, { withVerification: true });
+  const processState = useProcessWorkspace(user, { withVerification: true, initialVerified });
+  const { navigation, confirmed: processes } = processState;
   const mode = !workspace ? "basic" : processes == null ? "pending" : processes ? "processes" : "workspace";
   const storageKey = `psy_workspace:${user.id}:guide-intro:v1`;
   const [intro, setIntro] = useState(() => ({ seen: wasIntroduced(storageKey), dismissedOn: null }));
@@ -82,18 +83,20 @@ export function WorkspaceGuide({ user, overlay, children }) {
   const topic = guideTopicFor(pathname, search);
 
   return (
-    <GuideContext.Provider value={context}>
-      <GuidanceProvider overlay={overlay} environment={context.environment} articleOpen={!!request}
-        ambient topic={topic} routeKey={`${pathname}:${topic}`}>
-      {children}
-      {request && !request.inline && (
-        <>
-          <div className="scrim guide-scrim" />
-          <GuidePanel />
-        </>
-      )}
-      </GuidanceProvider>
-    </GuideContext.Provider>
+    <ProcessWorkspaceContext.Provider value={{ id: user.id, ...processState }}>
+      <GuideContext.Provider value={context}>
+        <GuidanceProvider overlay={overlay} environment={context.environment} articleOpen={!!request}
+          ambient topic={topic} routeKey={`${pathname}:${topic}`}>
+          {children}
+          {request && !request.inline && (
+            <>
+              <div className="scrim guide-scrim" />
+              <GuidePanel />
+            </>
+          )}
+        </GuidanceProvider>
+      </GuideContext.Provider>
+    </ProcessWorkspaceContext.Provider>
   );
 }
 

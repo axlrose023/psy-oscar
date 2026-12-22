@@ -1,7 +1,7 @@
 .guidance-region:empty:not([data-reserved]),
 .guidance-slot[hidden],
-.content[inert] > .guidance-region,
 .guidance-button[hidden] { display: none; }
+.content[inert] > .guidance-region { visibility: hidden; }
 
 .guidance-region-page {
   margin: 14px clamp(16px, 2.7vw, 36px) 0;
