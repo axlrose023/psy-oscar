@@ -48,6 +48,26 @@ COOKIE = "psy_test_session"
 COOKIE_PATH = "/testing/handoff"
 CALENDAR_TTL = 24 * 60 * 60
 router = APIRouter(route_class=DishkaRoute, dependencies=[Depends(no_cache)])
+PUBLIC_ATTEMPT_FIELDS = frozenset(
+    {
+        "id",
+        "version_id",
+        "title",
+        "version",
+        "activity_type",
+        "status",
+        "revision",
+        "deadline_at",
+        "answered",
+        "total",
+        "created_at",
+        "submitted_at",
+        "norm_group",
+        "can_manage",
+        "content",
+        "answers",
+    }
+)
 
 
 class HandoffOrigin(BaseModel):
@@ -221,23 +241,29 @@ async def launch(
     return {"attempt_id": a.id}
 
 
+async def public_attempt(service, attempt_id, serialized):
+    data = {
+        field: value
+        for field, value in serialized.items()
+        if field in PUBLIC_ATTEMPT_FIELDS
+    }
+    if data.get("content") is not None:
+        data["content"] = {**data["content"], "requires_consent": True}
+        if data["status"] == "assigned":
+            data["content"]["questions"] = []
+    data["assessment_progress"] = await WorkflowService(service).public_progress(
+        attempt_id
+    )
+    return data
+
+
 @router.get("/handoff/current")
 async def current(request: Request, service: FromDishka[QuestionnaireService]):
     handoff, person = await session_context(request, service)
     data = await service.serialize(
         await service.get(handoff.attempt_id, person), person, True
     )
-    if data.get("content") is not None:
-        data["content"] = {**data["content"], "requires_consent": True}
-        if data["status"] == "assigned":
-            data["content"]["questions"] = []
-    data.pop("respondent_name", None)
-    data.pop("assigned_by_name", None)
-    data.pop("respondent_id", None)
-    data["assessment_progress"] = await WorkflowService(service).public_progress(
-        handoff.attempt_id
-    )
-    return data
+    return await public_attempt(service, handoff.attempt_id, data)
 
 
 def check_step(handoff, body):
@@ -300,10 +326,7 @@ async def submit(
     handoff, person = await session_context(request, service)
     check_step(handoff, body)
     data = await service.submit(handoff.attempt_id, body, person)
-    data["assessment_progress"] = await WorkflowService(service).public_progress(
-        handoff.attempt_id
-    )
-    return data
+    return await public_attempt(service, handoff.attempt_id, data)
 
 
 @router.post("/handoff/next")

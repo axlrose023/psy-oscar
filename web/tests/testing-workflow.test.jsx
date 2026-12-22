@@ -26,12 +26,13 @@ import {
   users,
   login,
   events,
+  handoffOrigin,
   workflow,
 } from "../src/api/index.js";
 
-vi.mock("../src/api/index.js", () => ({
+vi.mock("../src/api/index.js", async (importOriginal) => ({
   selection: { containing: async () => null },
-  visitCalendarOrigin: () => null,
+  handoffOrigin: (await importOriginal()).handoffOrigin,
   workflow: { attemptAssessment: vi.fn() },
   supervised: {
     current: vi.fn(),
@@ -549,6 +550,51 @@ const result = {
     scales: [{ id: "sum", label: "Контрольна шкала", raw: 0, t: null }],
   },
 };
+it("keeps list and calendar origins while leaving an opened screening drawer to the verified source", () => {
+  const drawer = { reopenEvent: { id: "screening", testPerson: "person" } };
+  expect(handoffOrigin({ returnTo: "/", returnState: drawer })).toEqual({});
+  expect(handoffOrigin({ returnTo: "/planning?activity=screening", returnState: drawer })).toEqual({});
+  expect(handoffOrigin({ returnTo: "/?queue_view=assigned" })).toEqual({ staff_return: "/?queue_view=assigned" });
+  expect(handoffOrigin({ returnTo: "/questionnaires?attempt_q=demo" })).toEqual({
+    staff_return: "/questionnaires?attempt_q=demo",
+  });
+  expect(handoffOrigin({
+    returnTo: "/care/visits/visit",
+    returnState: { fromEvent: true, returnTo: "/planning?activity=aid" },
+  }, "another-visit")).toEqual({});
+});
+
+it("hands over a member of an assessment with its parent's calendar origin", async () => {
+  const user = userEvent.setup();
+  questionnaires.detail.mockResolvedValue({
+    ...result, status: "assigned", calculation: null, care_visit_id: "visit",
+  });
+  workflow.attemptAssessment.mockResolvedValue({ id: "set", next_attempt_id: "attempt" });
+  supervised.launch.mockResolvedValueOnce(undefined);
+  const planningView = { cursor: "2026-12-22", search: "Демо" };
+  const router = createMemoryRouter(
+    [{ path: "/questionnaires/:id", element: <AttemptResultPage /> }],
+    { initialEntries: [{
+      pathname: "/questionnaires/attempt",
+      state: {
+        returnTo: "/assessments/set",
+        returnState: {
+          returnTo: "/care/visits/visit",
+          returnState: {
+            fromEvent: true, returnTo: "/planning?activity=aid", returnState: { planningView },
+          },
+        },
+      },
+    }] },
+  );
+  render(<RouterProvider router={router} />);
+  await user.click(await screen.findByRole("button", { name: "Передати екран респонденту" }));
+  await user.click(screen.getByRole("button", { name: "Передати екран", exact: true }));
+  expect(supervised.launch).toHaveBeenCalledWith("attempt", {
+    calendar_return: "/planning?activity=aid", planning_view: planningView,
+  });
+});
+
 it("rechecks the active method after a handoff conflict and preserves the filtered origin", async () => {
   const user = userEvent.setup();
   const origin = "/questionnaires?attempt_status=assigned&attempt_q=ДЕМО";

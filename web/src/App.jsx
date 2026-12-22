@@ -326,7 +326,8 @@ export default function App() {
       }
     };
     const protectRestoredPage = () => {
-      if (isHandoffActive() && window.location.pathname !== "/test-session")
+      const { pathname, search, hash } = window.location;
+      if (isHandoffActive() && (pathname !== "/test-session" || search || hash))
         window.location.replace("/test-session");
     };
     window.addEventListener("storage", changed);
@@ -456,6 +457,11 @@ export default function App() {
     });
   }, []);
 
+  const handoffActive = isHandoffActive();
+  if (handoffActive && (location.pathname !== "/test-session" || location.search || location.hash)) {
+    return <Navigate to="/test-session" replace />;
+  }
+
   if (authStatus === "checking")
     return (
       <div className="app-loading" role="status">
@@ -466,7 +472,7 @@ export default function App() {
   const role = currentUser?.role || "psychologist";
   const loggedIn = isLoggedIn() && !!currentUser;
 
-  if (isHandoffActive() || window.location.pathname === "/test-session") {
+  if (handoffActive || location.pathname === "/test-session") {
     return <SupervisedTestPage />;
   }
   if (authStatus === "unavailable")

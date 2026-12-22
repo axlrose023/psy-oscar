@@ -440,17 +440,22 @@ export const questionnaires = {
 const HANDOFF_MARKER = "psy_handoff_active";
 const HANDOFF_CALENDAR = "psy_handoff_calendar";
 
-export function visitCalendarOrigin(state, visitId) {
-  if (!visitId || state?.returnTo !== `/care/visits/${visitId}`) return null;
-  const visit = state.returnState;
-  return visit?.fromEvent && /^\/planning(?:[?#]|$)/.test(visit.returnTo)
-    && visit.returnTo.length <= 1000
-    ? { calendar_return: visit.returnTo, planning_view: visit.returnState?.planningView }
-    : null;
-}
-
 const worklistOrigin = (value) => typeof value === "string" && value.length <= 1000 &&
   /^\/(?:questionnaires|workspace\/caseload)?(?:[?#]|$)/.test(value);
+
+export function handoffOrigin(state, visitId) {
+  const { returnTo, returnState } = state || {};
+  // A screening drawer uses the verified source of the attempt after reauthentication.
+  if (returnState?.reopenEvent?.testPerson) return {};
+  if (
+    visitId && returnTo === `/care/visits/${visitId}` &&
+    returnState?.fromEvent && /^\/planning(?:[?#]|$)/.test(returnState.returnTo) &&
+    returnState.returnTo.length <= 1000
+  ) {
+    return { calendar_return: returnState.returnTo, planning_view: returnState.returnState?.planningView };
+  }
+  return worklistOrigin(returnTo) ? { staff_return: returnTo } : {};
+}
 
 export function takeHandoffOrigin(path) {
   try {
@@ -533,11 +538,9 @@ export const supervised = {
   answer: (questionId, body) =>
     handoffRequest("PUT", `answers/${questionId}`, body),
   submit: (body) => handoffRequest("POST", "submit", body),
-  async launch(id, calendarOrigin, returnTo) {
+  async launch(id, origin) {
     try {
-      await post(`/testing/attempts/${id}/handoff`,
-        calendarOrigin || (worklistOrigin(returnTo) ? { staff_return: returnTo } : {}),
-      );
+      await post(`/testing/attempts/${id}/handoff`, origin || {});
     } catch (error) {
       // Recover a successful handoff when its network response was lost.
       try {

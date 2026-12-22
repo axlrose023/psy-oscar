@@ -51,6 +51,13 @@ async def complete(device, prefix, headers=None):
         prefix + "/submit", headers=headers, json={"revision": revision}
     )
     assert result.status_code == 200, result.text
+    if prefix.endswith("/handoff"):
+        assert not {
+            "respondent_id", "respondent_name", "assigned_by_name",
+            "calculation", "staff_return", "calendar_return",
+        } & result.json().keys()
+        retry = await device.post(prefix + "/submit", json={"revision": revision})
+        assert retry.status_code == 200 and retry.json() == result.json()
     return result.json()
 
 

@@ -148,21 +148,20 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
             and current.headers["cache-control"] == "no-store"
         )
         assert current.json()["id"] == aid
-        assert (
-            not {
-                "calculation",
-                "scoring",
-                "respondent_id",
-                "respondent_name",
-                "event_id",
-                "screening_source",
-                "calendar_return",
-                "planning_view",
-                "care_visit_id",
-                "staff_return",
-            }
-            & current.json().keys()
-        )
+        private_fields = {
+            "calculation",
+            "scoring",
+            "respondent_id",
+            "respondent_name",
+            "assigned_by_name",
+            "event_id",
+            "screening_source",
+            "calendar_return",
+            "planning_view",
+            "care_visit_id",
+            "staff_return",
+        }
+        assert not private_fields & current.json().keys()
         assert current.json()["content"]["questions"] == []
         assert (await device.post("/testing/handoff/start")).status_code == 400
         started = (
@@ -183,8 +182,11 @@ async def test_supervised_session_revokes_staff_tokens_and_unlocks_only_with_pas
             "/testing/handoff/submit", json={"revision": revision}
         )
         assert submitted.status_code == 200 and submitted.json()["status"] == "scored"
-        assert "calculation" not in submitted.json()
-        assert "answers" not in (await device.get("/testing/handoff/current")).json()
+        assert not private_fields & submitted.json().keys()
+        replay = await device.post("/testing/handoff/submit", json={"revision": revision})
+        assert replay.status_code == 200 and replay.json() == submitted.json()
+        assert (await device.get("/testing/handoff/current")).json() == submitted.json()
+        assert "answers" not in submitted.json()
         wrong = await device.post(
             "/testing/handoff/return", json={"password": "not-the-password"}
         )

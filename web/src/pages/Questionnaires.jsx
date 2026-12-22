@@ -32,7 +32,7 @@ import {
   events,
   testing,
   supervised,
-  visitCalendarOrigin,
+  handoffOrigin,
   workflow,
   users,
 } from "../api/index.js";
@@ -1405,14 +1405,13 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
   async function launch() {
     setBusy(true);
     setError("");
+    const state = location.state;
+    const assessmentId = launchContext.assessment?.id;
+    const originState = assessmentId && state?.returnTo === `/assessments/${assessmentId}`
+      ? state.returnState
+      : state;
     try {
-      await supervised.launch(
-        id,
-        visitCalendarOrigin(location.state, data.care_visit_id),
-        location.state?.returnTo === `/assessments/${launchContext.assessment?.id}`
-          ? location.state?.returnState?.returnTo
-          : location.state?.returnTo,
-      );
+      await supervised.launch(id, handoffOrigin(originState, data.care_visit_id));
     } catch (e) {
       setLaunchConfirm(false);
       setError(e.message);

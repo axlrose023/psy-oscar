@@ -5,7 +5,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import CaseLink from "../components/CaseLink.jsx";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { supervised, testing, visitCalendarOrigin, workflow } from "../api/index.js";
+import { handoffOrigin, supervised, testing, workflow } from "../api/index.js";
 import { ACTIVITY_TYPES, PPV_VERDICTS } from "../data.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
 import { screeningReturn } from "../lib/planning-calendar.js";
@@ -130,8 +130,7 @@ export default function AssessmentPage({ actions }) {
     try {
       await supervised.launch(
         data.next_attempt_id,
-        visitCalendarOrigin(location.state, data.care_visit_id),
-        location.state?.returnTo,
+        handoffOrigin(location.state, data.care_visit_id),
       );
     } catch (e) {
       setError(e.message);
