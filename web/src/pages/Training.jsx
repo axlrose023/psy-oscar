@@ -174,7 +174,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           <p>Заняття, участь і виконання річного плану</p>
         </div>
         <div className="catalog-actions">
-          <GuideSlot goals="training" targetScope={trainingScope}
+          <GuideSlot ambient goals="training" targetScope={trainingScope}
             target={guidance?.run?.confirmed["event.complete"] ? "training.report"
               : guidance?.run?.confirmed["training.save"] || guidance?.run?.confirmed["event.plan"] ? "training.journal"
               : view.tab === "report" ? "training.journal" : "training.add"}

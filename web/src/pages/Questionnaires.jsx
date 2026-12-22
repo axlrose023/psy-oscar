@@ -615,7 +615,7 @@ export default function QuestionnairesPage({
           <Icon name="arrow" size={16} /> До заходу
         </button>
       )}
-      <GuideSlot goals="test" number={1} enabled={tab === "attempts" && !assigning && !guidance?.run?.goal.reviewExisting}
+      <GuideSlot ambient goals="test" number={1} enabled={tab === "attempts" && !assigning && !guidance?.run?.goal.reviewExisting}
         action="Натисніть «Призначити тестування» або відкрийте потрібний запис у списку." target="test.new" />
       <div className="qt-page-heading">
         <div>
@@ -952,7 +952,7 @@ export default function QuestionnairesPage({
           onClose={closeAssignment}
         >
           <form className="drawer-body" onSubmit={assign}>
-            <GuideSlot goals={eventId ? "visit screen test" : "test"} number={null}
+            <GuideSlot ambient goals={eventId ? "visit screen test" : "test"} number={null}
               person={person} visit={eventId} event={eventId} detailsTopic="assign"
               target={loading ? undefined : catalogError ? "assign.retry" : noEditions ? "assign.cancel"
                 : error || !person ? undefined : !versionId ? "assign.version"
@@ -1529,10 +1529,10 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
           data.reviewed_at ? { [data.screening_source?.event_id ? "screen.result" : "attempt.review"]: true } : {},
         )}>{data.reviewed_at ? "Продовжити настанову з повернення" : "Продовжити настанову з оцінки"}</button>
       )}
-      <GuideSlot goals="paper" number={4} enabled={data?.source_mode === "paper" && !!data.calculation}
+      <GuideSlot ambient goals="paper" number={4} enabled={data?.source_mode === "paper" && !!data.calculation}
         record="result" recordId={id} person={data?.respondent_id} target="attempt.back"
         action="Звірте людину й показники з бланком. Кнопка повернення відкриє попередній екран." />
-      <GuideSlot goals="visit screen" number={8} enabled={!!(data?.care_visit_id || data?.screening_source?.event_id) && !!data?.reviewed_at && !dirty}
+      <GuideSlot ambient goals="visit screen" number={8} enabled={!!(data?.care_visit_id || data?.screening_source?.event_id) && !!data?.reviewed_at && !dirty}
         visit={data?.care_visit_id} event={data?.screening_source?.event_id} record="attempt" recordId={id} target="attempt.back"
         action="Натисніть кнопку повернення над результатом." expected={data?.care_visit_id ? "Відкриється вихідний прийом." : "Відкриється вихідний захід."} />
       <button data-guide="attempt.back"
@@ -1732,7 +1732,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     action();
                   }}
                 >
-                  <GuideSlot goals="visit screen test" number={null} detailsTopic="results" enabled={!data.reviewed_at || dirty}
+                  <GuideSlot ambient goals="visit screen test" number={null} detailsTopic="results" enabled={!data.reviewed_at || dirty}
                     visit={data.care_visit_id} event={data.screening_source?.event_id} record="attempt" recordId={id} bindRecord
                     target={dirty && conclusion.trim() ? "review.save" : "review.text"}
                     action={dirty && conclusion.trim() ? "Натисніть «Зберегти оцінку»." : "Внесіть власний висновок у поле «Висновок психолога»."} />
@@ -1787,7 +1787,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                       {busy ? "Збереження…" : "Зберегти оцінку"}
                     </button>
                   </div>
-                  <GuideSlot goals="test" number={4} enabled={!!data.reviewed_at && !dirty}
+                  <GuideSlot ambient goals="test" number={4} enabled={!!data.reviewed_at && !dirty}
                     record="attempt" recordId={id} target="attempt.back" targetScope="questionnaire-result"
                     action="Оцінку збережено. Поверніться до списку або картки, з якої відкрили тест." />
                   {saved && (
@@ -1878,18 +1878,20 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                 </p>
               ) : assessment && !canLaunch ? (
                 <section className="qt-launch-panel">
+                  <GuideSlot ambient goals="test" detailsTopic="assign" number={null} target="attempt.bundle"
+                    action="Відкрийте набір, щоб перейти до доступної методики." />
                   <div>
                     <h2>{assessment.name}</h2>
                     <p>Методика {assessment.items.findIndex((item) => item.id === id) + 1} із {assessment.total}</p>
                     <p className="hint">Поточний крок і результати доступні в картці набору.</p>
-                    <button className="btn primary" onClick={openAssessment}>
+                    <button data-guide="attempt.bundle" className="btn primary" onClick={openAssessment}>
                       Відкрити набір
                     </button>
                   </div>
                 </section>
               ) : (
               <section className="qt-launch-panel">
-                <GuideSlot goals="visit screen test" number={null} enabled={!launchConfirm}
+                <GuideSlot ambient goals="visit screen test" number={null} enabled={!launchConfirm}
                   person={data.respondent_id} event={data.screening_source?.event_id}
                   visit={data.care_visit_id} record="attempt" recordId={id} bindRecord target="attempt.handoff"
                   step="handoff.launch" detailsTopic="handoff" />

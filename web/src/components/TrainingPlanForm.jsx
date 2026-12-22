@@ -61,7 +61,7 @@ export default function TrainingPlanForm({ unitListId, year, initial, onClose, o
             {error}
           </p>
         )}
-        <GuideSlot goals="training" number={2} action="Вкажіть рік, підрозділ, тему й навчальні години. Збережіть тему плану." />
+        <GuideSlot ambient goals="training" number={2} action="Вкажіть рік, підрозділ, тему й навчальні години. Збережіть тему плану." />
         <p className="hint">
           Внесіть підрозділ, тему та обсяг із програми підготовки.
         </p>

@@ -539,7 +539,7 @@ export default function PersonProcess({
                   <div className="person-work-actions" id={workScope}>
                     <div className="care-actions">
                       {full && <GuideTrigger topic="visit" capabilities={{ startVisit: data.can_start_visit }} />}
-                      <GuideSlot goals="visit plan" number={3} person={respondentId} enabled={!adding}
+                      <GuideSlot ambient goals="visit plan" number={3} person={respondentId} enabled={!adding}
                         record="person" recordId={respondentId} bindRecord targetScope={workScope}
                         target={data.can_start_visit ? "visit.new" : !data.can_view_care ? "person.access" : undefined}
                         detailsTopic={!data.can_view_care ? "people" : undefined}
@@ -555,7 +555,7 @@ export default function PersonProcess({
                       {data.can_start_visit && !adding && (
                         <button data-guide="visit.new" className="btn primary" onClick={() => setAdding(true)}>Новий прийом</button>
                       )}
-                      <GuideSlot goals="test" person={respondentId} enabled={data.can_assign_questionnaires}
+                      <GuideSlot ambient goals="test" person={respondentId} enabled={data.can_assign_questionnaires}
                         target="person.test" action="Натисніть «Призначити тестування» для цієї людини." />
                       {data.can_assign_questionnaires && (
                         <button data-guide="person.test" className={data.can_start_visit ? "btn" : "btn primary"} onClick={() => go(`/questionnaires?respondent=${respondentId}&new=1`)}>Призначити тестування</button>

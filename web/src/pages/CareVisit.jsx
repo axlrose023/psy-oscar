@@ -352,6 +352,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
   const canAssign = v.can_assign_tests && !closed && !v.occurred && v.status !== "completed";
   const readOnly = closed || (v.status === "completed" && !correct);
   const visitGuidance = guidance?.run?.goal.id === "visit";
+  const ambientVisit = guidance?.automatic;
   const testOnly = guidance?.run?.goal.testOnly;
   const visitTests = v.testing;
   const [testReview, setTestReview] = useState(null);
@@ -373,7 +374,8 @@ function CareEditor({ initial, user, onOpenEvent }) {
     return () => { active = false; };
   }, [visitGuidance, testOnly, visitTests]);
   const hasScoredTest = visitTests?.some(hasSavedResults);
-  const needsTesting = visitTests?.some((item) => item.can_continue || item.status === "assigned" || item.status === "in_progress") ||
+  const activeTests = visitTests?.some((item) => item.can_continue || item.status === "assigned" || item.status === "in_progress");
+  const needsTesting = activeTests ||
     (hasScoredTest && (testReview?.tests !== visitTests || !testReview.complete));
   const hasConclusion = !!notes.conclusion?.trim();
   const closeVisitHint = hasConclusion
@@ -382,7 +384,13 @@ function CareEditor({ initial, user, onOpenEvent }) {
   let visitGuideTarget;
   let visitGuideAction = "Перевірте доступний запис прийому.";
   let visitGuideExpected;
-  if (testOnly && visitTests?.length) {
+  if (ambientVisit && (v.occurred || readOnly)) {
+    visitGuideAction = v.occurred ? "Прийом завершено. Перевірте збережений запис." : "Перегляньте доступні дані прийому.";
+  } else if (ambientVisit && hasScoredTest && !activeTests) {
+    visitGuideTarget = "visit.tests";
+    visitGuideAction = "Результати доступні в розділі «Тестування цього прийому».";
+    visitGuideExpected = closeVisitHint;
+  } else if (testOnly && visitTests?.length) {
     visitGuideTarget = "visit.tests";
     const reviewedAttempt = guidance.run.confirmed["attempt.review"] &&
       visitTests.some((item) => item.id === guidance.run.records.attempt && item.status === "scored");
@@ -641,7 +649,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
       <form className="care-card" onSubmit={submitVisit}>
         <GuideSlot goals="plan" number={null} person={v.respondent_id} record="visit" recordId={v.event_id} bindRecord
           enabled={!v.revision && !readOnly && !repair} target="visit.save" step="plan.first-visit" />
-        <GuideSlot goals="visit" number={null} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
+        <GuideSlot ambient goals="visit" number={null} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
           person={v.respondent_id} enabled={!readOnly && guideNeedsSave && !repair}
           target={busy ? undefined : notes.place || notes.conclusion ? "visit.save" : "visit.service"}
           action={notes.place || notes.conclusion ? "Звірте висновок і натисніть «Зберегти запис»."
@@ -897,7 +905,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
         <p className="hint">{pendingSave}, щоб {blockedActions}.</p>
       )}
       <div className="care-actions">
-        <GuideSlot goals="visit" number={null} targetScope={visitScope + "-body"} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
+        <GuideSlot ambient goals="visit" number={null} targetScope={visitScope + "-body"} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
           person={v.respondent_id} enabled={v.revision > 0 && !planChanged && (!guideNeedsSave || readOnly)}
           target={visitGuideTarget} action={visitGuideAction} expected={visitGuideExpected} />
         {canAssign && (
@@ -969,7 +977,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
       )}
       {planOpen && (
         <form className="care-card" onSubmit={submitPlan}>
-          <GuideSlot goals="plan" number={null} priority={25} visit={v.event_id} enabled={!planLocked && (!v.plan || planChanged)}
+          <GuideSlot ambient goals="plan" number={null} priority={25} visit={v.event_id} enabled={!planLocked && (!v.plan || planChanged)}
             target={plan.consent === "given" && !plan.goals.trim() ? "plan.goals"
               : plan.consent === "given" && !plan.indicators.trim() ? "plan.indicators" : "plan.save"}
             action={plan.consent === "given" ? "За наявності згоди заповніть «Цілі» й «Ознаки змін». Натисніть «Зберегти план»."

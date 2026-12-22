@@ -198,7 +198,7 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
   }
   return (
     <form className="ef-block group-study" ref={formRef} onSubmit={save}>
-      <GuideSlot goals={event.participants?.length ? "group" : "group screen"} number={3} record="event" recordId={event.id} bindRecord detailsTopic="group"
+      <GuideSlot ambient goals={event.participants?.length ? "group" : "group screen"} number={3} record="event" recordId={event.id} bindRecord detailsTopic="group"
         target={!closed ? (value.revision > 0 ? "group.finish" : "group.save") : undefined}
         action={guidance?.run?.confirmed["group.finish"] ? "Протокол зафіксовано. Якщо захід проведено й кнопка «Виконано» доступна, підтвердьте проведення окремо."
           : closed ? "Перегляньте збережений протокол дослідження."
@@ -435,7 +435,7 @@ export default function GroupStudyProtocol({ event, sourceMethod }) {
   }, [open, event.id]);
   return (
     <div>
-    <GuideSlot goals={event.participants?.length ? "group" : "group screen"} priority={15} enabled={!open} record="event" recordId={event.id} target="group.open" detailsTopic="group"
+    <GuideSlot ambient goals={event.participants?.length ? "group" : "group screen"} priority={15} enabled={!open} record="event" recordId={event.id} target="group.open" detailsTopic="group"
       action="Відкрийте «Групові дослідження» у цьому заході." />
     <details
       className="ef-block"

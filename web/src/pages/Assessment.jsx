@@ -199,9 +199,12 @@ export default function AssessmentPage({ actions }) {
               goals.find((goal) => goal.id === "test"), { assessment: id, person: data.respondent_id },
             )}>Продовжити настанову з оцінки</button>
           )}
-          <GuideSlot goals="test" number={null} detailsTopic="handoff" enabled={!launch && !!data.next_attempt_id}
+          <GuideSlot ambient goals="test" number={null} detailsTopic="handoff" enabled={!launch && !!data.next_attempt_id}
             record="assessment" recordId={id} person={data.respondent_id} bindRecord target="assessment.launch"
             action="Звірте людину й перелік тестів. Відкрийте обстеження й підтвердьте «Передати екран». Віддайте пристрій після появи інструкції або запитання." />
+          <GuideSlot ambient goals="test" detailsTopic="results" number={null}
+            enabled={!completed && !data.next_attempt_id} record="assessment" recordId={id}
+            action={data.completed > 0 ? "Перегляньте збережені результати методик цього набору." : "Набір скасовано. Перегляньте його стан і склад."} />
           <div className="workspace-page-heading">
             <div>
               <span className="workspace-eyebrow">
@@ -379,9 +382,9 @@ export default function AssessmentPage({ actions }) {
               </p>
             </section>}
             <section className="workspace-panel">
-              <GuideSlot goals="test" number={5} enabled={completed} record="assessment" recordId={id}
+              <GuideSlot ambient goals="test" number={5} enabled={completed} record="assessment" recordId={id}
                 person={data.respondent_id} bindRecord target={dirty ? "assessment.save" : undefined}
-                action={saved ? "Підсумок збережено. За потреби відкрийте результати окремих методик."
+                action={!dirty && (data.conclusion || saved) ? "Підсумок збережено. За потреби відкрийте результати окремих методик."
                   : "Перевірте результати методик. Внесіть власний підсумок і натисніть «Зберегти»."} />
               <label className="field">
                 <span className="workspace-field-heading">

@@ -95,7 +95,7 @@ export default function AssessmentAssign({
       busy={busy}
     >
       <form className="drawer-body assessment-assign" onSubmit={assign}>
-        <GuideSlot goals="test" number={3} person={respondentId}
+        <GuideSlot ambient goals="test" number={3} person={respondentId}
           action={!person ? "Виберіть респондента." : "Звірте назву, порядок і норми методик. Натисніть «Призначити обстеження»."} />
         <UnsavedNavigationGuard when={!destination && busy} />
         <p className="hint">

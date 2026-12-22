@@ -46,7 +46,7 @@ export function AppointmentForm({
   }
   return (
     <form className="care-card" onSubmit={submit}>
-      <GuideSlot goals="visit plan" person={respondentId} number={4} priority={30} target="visit.when"
+      <GuideSlot ambient goals="visit plan" person={respondentId} number={4} priority={30} target="visit.when"
         action="Звірте дату й час. Натисніть «Створити прийом»." expected="Після збереження відкриється цей прийом." />
       <h3>{title || (control ? "Контрольний прийом" : previous ? "Наступний контакт" : "Новий прийом")}</h3>
       {control && (
@@ -139,7 +139,7 @@ export function CareHistory({ respondentId, onOpen }) {
     <section className="care-stack">
       <div className="dossier-section-heading">
         <h2>Супровід</h2>
-        <GuideSlot goals="visit plan" number={3} person={respondentId} enabled={!creating}
+        <GuideSlot ambient goals="visit plan" number={3} person={respondentId} enabled={!creating}
           record="person" recordId={respondentId} bindRecord target={page.can_write ? "visit.new" : undefined}
           action={page.can_write ? "Відкрийте наявний прийом або натисніть «Додати прийом»." : "Перевірте наявні прийоми й закріплення ПсС."} />
         <GuideTrigger topic="visit" capabilities={{ startVisit: page.can_write }} />

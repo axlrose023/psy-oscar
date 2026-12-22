@@ -174,7 +174,7 @@ export default function CarePlanPage() {
         <>
           {!editing && (
             <div className="care-card care-stack care-plan-summary">
-              <GuideSlot goals="plan" number={3} record="plan" recordId={id} person={row.respondent_id} bindRecord
+              <GuideSlot ambient goals="plan" number={3} record="plan" recordId={id} person={row.respondent_id} bindRecord
                 enabled={!scheduling} target={row.can_write ? "plan.appointment" : undefined}
                 action={row.can_write ? (active ? "Звірте чинний план. Для нової зустрічі натисніть «Запланувати прийом»." : "Якщо потрібна контрольна зустріч, натисніть «Контрольний прийом».")
                   : "Звірте стан плану й графік допомоги."} />
@@ -228,7 +228,7 @@ export default function CarePlanPage() {
           )}
           {editing && (
             <form className="care-card care-stack" onSubmit={save}>
-              <GuideSlot goals="plan" number={3} record="plan" recordId={id} person={row.respondent_id}
+              <GuideSlot ambient goals="plan" number={3} record="plan" recordId={id} person={row.respondent_id}
                 target={busy ? undefined : "plan.save"}
                 action="Перевірте «Запит», рішення щодо участі та цілі. Натисніть «Зберегти план»." />
               <DraftStatus

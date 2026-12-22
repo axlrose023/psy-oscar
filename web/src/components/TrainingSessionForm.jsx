@@ -123,7 +123,7 @@ export default function TrainingSessionForm({
     <AdaptiveDrawer title="Облік заняття ППсП" guideTopic="training" guideCapabilities={{ trainingWrite: Boolean(data && !readOnly && data.event_status !== "completed") }} onClose={close} busy={busy}>
       <UnsavedNavigationGuard when={dirty && !leaving} />
       <form className="drawer-body training-session-form" onSubmit={save}>
-        <GuideSlot goals="training" number={3} record="event" recordId={eventId} bindRecord enabled={!!data}
+        <GuideSlot ambient goals="training" number={3} record="event" recordId={eventId} bindRecord enabled={!!data}
           action={data?.event_status === "completed" || readOnly ? "Перегляньте раніше внесений облік."
             : data?.recorded && !dirty && !data.needs_update ? "Облік збережено. Якщо заняття проведено, виберіть «До завершення заняття»."
               : "Заповніть «Метод проведення», «Місце проведення» й «План заняття», відмітьте участь. Натисніть «Зберегти облік»."} />

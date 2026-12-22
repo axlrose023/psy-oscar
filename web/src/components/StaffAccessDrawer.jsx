@@ -49,7 +49,7 @@ export default function StaffAccessDrawer({
   return (
     <AdaptiveDrawer title="Доступ до Oscar" guideTopic="staff" busy={restoring} onClose={onClose}>
       <div className="drawer-body">
-        <GuideSlot goals="staff" number={2}
+        <GuideSlot ambient goals="staff" number={2}
           target={access?.suspended_at && !user.is_archived ? "staff.restore" : undefined}
           action={access?.suspended_at && !user.is_archived
             ? "Доступ призупинено через неактивність. Щоб дозволити вхід цьому працівнику, натисніть «Відновити доступ»."

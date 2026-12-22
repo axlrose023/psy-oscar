@@ -334,14 +334,14 @@ function TestResultFormFields({
         </div>
 
         <div className="drawer-body">
-          <GuideSlot goals="paper" number={2} enabled={isNew && !loading}
+          <GuideSlot ambient goals="paper" number={2} enabled={isNew && !loading}
             record="result" recordId={resultId} person={respondentId}
             action="Звірте людину й методику. Виберіть перенесення відповідей або готових показників." />
-          <GuideSlot goals="paper" number={4} enabled={!isNew && !loading && loadedResult === resultId}
+          <GuideSlot ambient goals="paper" number={4} enabled={!isNew && !loading && loadedResult === resultId}
             record="result" recordId={resultId} person={respondentId}
             target="paper.close" targetScope="test-result-drawer"
             action="Звірте людину, дату й збережені показники. Щоб повернутися до списку, натисніть «Закрити»." />
-          <GuideSlot goals="screen" number={4} enabled={!!sourceEvent?.id && canEdit && !loading}
+          <GuideSlot ambient goals="screen" number={4} enabled={!!sourceEvent?.id && canEdit && !loading}
             record="event" recordId={sourceEvent?.id}
             action="Звірте людину, методику й дату. Перенесіть дані з бланка та натисніть «Зберегти»." />
           <CaseLink kind="result" id={resultId} onOpen={() => onClose("navigate")} />

@@ -183,7 +183,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
       <div className="day-layout">
         <div className="day-main">
           <section className="care-card day-agenda">
-            <GuideSlot goals="work" number={2} target="day.period" action={state.error
+            <GuideSlot ambient goals="work" number={2} target="day.period" action={state.error
               ? "Перевірте повідомлення та повторіть завантаження."
               : state.data?.items.length ? "Звірте дату або виберіть «Тиждень». Відкрийте потрібний рядок."
               : state.data ? "У цій черзі немає записів. Виберіть іншу дату або «Тиждень»."

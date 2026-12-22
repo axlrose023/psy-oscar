@@ -180,7 +180,7 @@ export default function SubjectTransfer({ kind, subject, onChange, showUnavailab
     <details className="care-card">
       <summary>{isPlan ? "Передача плану" : "Передача відповідальності"}</summary>
       <div className="care-stack">
-        <GuideSlot goals="transfer" record="transfer" recordId={subject.id} bindRecord
+        <GuideSlot ambient goals="transfer" record="transfer" recordId={subject.id} bindRecord
           enabled={!preparing && (options.length > 0 || !!guidance?.run?.confirmed["transfer.confirm"])}
           action={guidance?.run?.confirmed["transfer.confirm"]
             ? "Доручення збережено. Звірте відповідального й дату."

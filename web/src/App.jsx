@@ -6,7 +6,7 @@ import {
   lazy,
   Suspense,
 } from "react";
-import { GuidanceFallback } from "./help/Guidance.jsx";
+import { GuidanceFallback, GuidanceHost } from "./help/Guidance.jsx";
 import { useGuide } from "./help/guide-context.js";
 import useOverlayAccessibility from "./hooks/useOverlayAccessibility.js";
 import useWorkspaceScroll from "./hooks/useWorkspaceScroll.js";
@@ -130,6 +130,7 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
         onDismiss={mobile && mobileOpen ? closeMenu : undefined}
       />
       <main ref={mainRef} id="main-content" className="content" tabIndex={-1} inert={mobile && mobileOpen}>
+        <GuidanceHost />
         {(!mobile || !mobileOpen) && <GuidanceFallback mode={guide?.environment.mode} navigationOpen={expanded} />}
         <Suspense fallback={<div className="app-loading" role="status">Завантаження сторінки…</div>}>
           {children}

@@ -1,11 +1,11 @@
 import { fireEvent } from "@testing-library/react";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, useNavigate } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { GuideDashboardInvite, GuideTrigger, WorkspaceGuide } from "../src/help/Guide.jsx";
 import { acceptGuidance, availableGoals, goals, guidanceText } from "../src/help/guidance.js";
-import { GuideSlot } from "../src/help/Guidance.jsx";
+import { GuideSlot, GuidanceHost } from "../src/help/Guidance.jsx";
 import { articles } from "../src/help/articles.js";
 import { guideTopicFor, searchArticles, visibleArticle } from "../src/help/guide-topics.js";
 import { workspaceNavigation } from "../src/lib/workspace-navigation.js";
@@ -271,4 +271,70 @@ test("a hidden slot cannot win and disabling a target removes the outline and re
   expect(target.getAttribute("aria-describedby")).toBe("previous");
   await click(button("Змінити доступність"));
   expect(target.classList.contains("guidance-target")).toBe(true);
+});
+
+function AmbientSurface({ onTarget }) {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const [overlay, setOverlay] = useState(null);
+  const [formOpen, setFormOpen] = useState(false);
+  return <WorkspaceGuide user={first} overlay={overlay}>
+    <GuideTrigger topbar />
+    <button onClick={() => navigate("/profile")}>Відкрити профіль</button>
+    <button onClick={() => setFormOpen(true)}>Відкрити форму</button>
+    <main>
+      <GuidanceHost />
+      {pathname === "/respondents" && <section className="toolbar-actions">
+        <GuideSlot ambient goals="people" action="Знайдіть людину за прізвищем." target="search" />
+        <GuideSlot goals="work" action="Чужа настанова" priority={99} />
+        <button data-guide="search" aria-describedby="original" onClick={onTarget}>Пошук</button>
+      </section>}
+      <section hidden><GuideSlot ambient goals="people" priority={99} action="Прихований крок" /></section>
+    </main>
+    {formOpen && <aside className="drawer" ref={setOverlay}>
+      <div className="drawer-head"><button onClick={() => setFormOpen(false)}>Закрити форму</button></div>
+      <div className="drawer-body">
+        <GuideSlot ambient goals="person-new" action="Заповніть анкету." />
+        <input aria-label="Прізвище" />
+      </div>
+    </aside>}
+  </WorkspaceGuide>;
+}
+
+test("ordinary contextual guidance is in a separate row, focuses only when requested and follows navigation", async () => {
+  const onTarget = vi.fn();
+  await act(() => root.render(<MemoryRouter initialEntries={["/respondents"]}><AmbientSurface onTarget={onTarget} /></MemoryRouter>));
+  expect(container.querySelectorAll(".guidance-hint")).toHaveLength(1);
+  const hint = container.querySelector(".guidance-hint");
+  expect(hint.closest("#oscar-guidance-page")).not.toBeNull();
+  expect(hint.textContent).toContain("Знайдіть людину за прізвищем");
+  expect(hint.textContent).not.toContain("Крок");
+  expect(container.querySelector(".toolbar-actions .guidance-hint")).toBeNull();
+  const target = button("Пошук");
+  expect(target.classList.contains("guidance-target")).toBe(false);
+  target.scrollIntoView = vi.fn();
+  await click(button("Показати на екрані"));
+  expect(document.activeElement).toBe(target);
+  expect(onTarget).not.toHaveBeenCalled();
+  expect(target.classList.contains("guidance-target")).toBe(true);
+  await click(container.querySelector('[aria-label="Згорнути підказку"]'));
+  expect(container.querySelector(".guidance-hint")).toBeNull();
+  expect(target.getAttribute("aria-describedby")).toBe("original");
+  await click(button("Відкрити профіль"));
+  expect(container.querySelector(".guidance-hint").textContent).toContain("облікового запису");
+});
+
+test("a drawer owns the single contextual row and closing it restores the page context", async () => {
+  await act(() => root.render(<MemoryRouter initialEntries={["/respondents"]}><AmbientSurface /></MemoryRouter>));
+  await act(async () => { button("Відкрити форму").click(); });
+  expect(container.querySelectorAll(".guidance-hint")).toHaveLength(1);
+  const hint = container.querySelector(".guidance-hint");
+  expect(hint.closest(".drawer-body > .guidance-region-drawer")).not.toBeNull();
+  expect(hint.textContent).toContain("Заповніть анкету");
+  const field = container.querySelector('input[aria-label="Прізвище"]');
+  fireEvent.change(field, { target: { value: "Навчальний" } });
+  expect(field.value).toBe("Навчальний");
+  await click(button("Закрити форму"));
+  expect(container.querySelectorAll(".guidance-hint")).toHaveLength(1);
+  expect(container.querySelector(".guidance-hint").closest("#oscar-guidance-page")).not.toBeNull();
 });

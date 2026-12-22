@@ -115,7 +115,7 @@ export default function ClimateCollection({ id }) {
   return (
     <section className="ef-block group-study">
       <h3>Взаємини та психологічна підтримка</h3>
-      <GuideSlot goals="group" number={3} record="event" recordId={id} priority={24} enabled={!!state}
+      <GuideSlot ambient goals="group" number={3} record="event" recordId={id} priority={24} enabled={!!state}
         action={state?.status === "closed" ? "Збір завершено. Перевірте доступний підсумок."
           : state?.can_issue ? "Вкажіть кількість і створіть окремі посилання. Скопіюйте їх перед закриттям."
           : state?.can_close ? "Коли збір завершено, виберіть «Завершити збір»." : "Перевірте повідомлення про стан збору."} />

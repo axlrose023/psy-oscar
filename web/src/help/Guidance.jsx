@@ -1,11 +1,47 @@
 import { useCallback, useContext, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import Icon from "../components/Icon.jsx";
 import { GuidanceContext, GuidanceDrawer, useGuidance } from "./guidance-context.js";
 import { useGuide } from "./guide-context.js";
-import { acceptGuidance, guidanceText, sameRecords } from "./guidance.js";
+import { acceptGuidance, goals as guideGoals, guidanceText, sameRecords } from "./guidance.js";
 import "./guidance.css";
 
 const layers = ".drawer:not(.dossier-full-page), .oscar-ready-drawer";
 const confirmations = ".confirm-dialog, .confirm-card, .test-modal";
+const pageHostId = "oscar-guidance-page";
+
+const ambientMessages = {
+  day: "Перевірте заплановану роботу на сьогодні. Відкрийте потрібний запис або знайдіть респондента.",
+  people: "Знайдіть людину за прізвищем, логіном або ІПН. Перед відкриттям картки звірте її дані.",
+  account: "Перегляньте дані свого облікового запису. Зверніться до адміністратора, якщо потрібні зміни доступу.",
+  staff: "Знайдіть працівника, щоб переглянути його картку та доступні повноваження.",
+  "feedback-inbox": "Відкрийте відгук, щоб переглянути повідомлення та його стан.",
+  visit: "Звірте людину, дату й стан прийому. Доступні наступні дії показані в записі.",
+  plan: "Перевірте стан плану допомоги та графік зустрічей.",
+  calendar: "Знайдіть захід за датою або напрямом роботи. Відкрийте його, щоб переглянути деталі.",
+  selection: "Знайдіть потрібну справу ППВ та перевірте її поточний етап.",
+  "selection-review": "Відкрийте справу, щоб звірити попередній висновок і доступні дії.",
+  "selection-materials": "Звірте людину, справу та реквізити перед відкриттям документа.",
+  adaptation: "Звірте період адаптації й відкрийте потрібний етап.",
+  screening: "Відкрийте захід скринінгу та звірте обраного учасника.",
+  group: "Відкрийте групове дослідження, щоб переглянути учасників і стан протоколу.",
+  training: "Виберіть період і підрозділ, щоб звірити заняття ППсП.",
+  "recovery-work": "Виберіть напрям роботи та відкрийте потрібний захід.",
+  tasks: "Перевірте строк і стан задачі, перш ніж відкрити її для роботи.",
+  reports: "Виберіть період і потрібні напрями, потім перевірте показники звіту.",
+  assign: "Знайдіть призначення, щоб продовжити тестування або переглянути результат.",
+  catalog: "Знайдіть потрібну методику й перевірте доступний спосіб роботи з нею.",
+  results: "Знайдіть результат за людиною або методикою та відкрийте його для перегляду.",
+  handoff: "Звірте людину й методику перед передачею екрана.",
+  registry: "Звірте реквізити документа та його поточний стан.",
+  transfer: "Звірте поточного відповідального та доступні дії перед передачою.",
+};
+
+export function GuidanceHost() {
+  const setPageHost = useGuidance()?.setPageHost;
+  const ref = useCallback((element) => setPageHost?.(element), [setPageHost]);
+  return <div ref={ref} id={pageHostId} className="guidance-region guidance-region-page" />;
+}
 
 function visibleSlot(element) {
   if (!element.isConnected || element.parentElement?.closest("[hidden], [inert]")) return false;
@@ -16,9 +52,12 @@ function visibleSlot(element) {
   return !!parent?.getClientRects().length;
 }
 
-export function GuidanceProvider({ children, overlay, environment, articleOpen }) {
+export function GuidanceProvider({ children, overlay, environment, articleOpen, ambient = false, topic, routeKey }) {
   const [run, setRun] = useState(null);
   const [points, setPoints] = useState([]);
+  const [ambientCollapse, setAmbientCollapse] = useState(null);
+  const [drawerRegion, setDrawerRegion] = useState(null);
+  const [pageRegion, setPageHost] = useState(null);
   const token = run?.token;
   const register = useCallback((point) => {
     setPoints((old) => [...old, point]);
@@ -36,17 +75,42 @@ export function GuidanceProvider({ children, overlay, environment, articleOpen }
   const allowed = run && (!run.goal.requires || environment.capabilities[run.goal.requires] === true);
   const top = overlay?.isConnected ? overlay : null;
   const blocked = top?.matches(confirmations);
-  const winner = allowed && !blocked && !articleOpen
+  const automatic = ambient && !run && !blocked && !articleOpen;
+  const ambientCollapsed = ambientCollapse?.key === routeKey && ambientCollapse?.layer === top;
+  const localTopic = top?.querySelector("[data-guide-topic]")?.dataset.guideTopic;
+  const activeTopic = top ? localTopic : topic;
+  useLayoutEffect(() => {
+    if (!top || blocked || articleOpen) return;
+    const body = top.querySelector(".oscar-ready-drawer-body, .drawer-body") || top;
+    const region = document.createElement("div");
+    region.className = "guidance-region guidance-region-drawer";
+    body.prepend(region);
+    queueMicrotask(() => { if (region.isConnected) setDrawerRegion({ layer: top, region }); });
+    return () => region.remove();
+  }, [top, blocked, articleOpen]);
+  const host = top ? drawerRegion?.layer === top && drawerRegion.region.isConnected ? drawerRegion.region : null
+    : pageRegion?.isConnected ? pageRegion : null;
+  const winner = (allowed || automatic) && !blocked && !articleOpen
     ? points.reduce((selected, point) => {
       if (!visibleSlot(point.element) ||
           (top && !top.contains(point.element)) ||
-          (!top && point.element.closest(layers)) ||
-          !sameRecords(run.records, point.records)) return selected;
-      return !selected || point.priority >= selected.priority ? point : selected;
+          (!top && point.element.closest(layers))) return selected;
+      if (run) {
+        if (!(point.goals === "*" || point.goals.split(" ").includes(run.goal.id)) ||
+            !sameRecords(run.records, point.records)) return selected;
+        return !selected || point.priority >= selected.priority ? point : selected;
+      }
+      if (!point.ambient) return selected;
+      const candidates = guideGoals.filter((goal) => point.goals.split(" ").includes(goal.id) &&
+        (!goal.requires || environment.capabilities[goal.requires] === true));
+      if (!candidates.length) return selected;
+      const relevant = point.topic === activeTopic || candidates.some((goal) => goal.topic === activeTopic);
+      const rank = point.priority + (relevant ? 1000 : 0);
+      return !selected || rank > selected.rank ? { ...point, rank } : selected;
     }, null) : null;
 
   const value = {
-    run, allowed, register, track, bind, active: winner?.id,
+    run, allowed, automatic, register, track, bind, active: winner?.id, host, topic: activeTopic, ambientCollapsed, setPageHost,
     selectStage(period, stage) {
       setRun((current) => {
         if (current?.goal.id !== "adapt" || !sameRecords(current.records, { period }) ||
@@ -57,44 +121,56 @@ export function GuidanceProvider({ children, overlay, environment, articleOpen }
       });
     },
     start(goal, records = {}, confirmed = {}) { setRun({ token: Symbol(), goal, records, confirmed, collapsed: false }); },
-    collapse(collapsed) { setRun((current) => current && { ...current, collapsed }); },
+    collapse(collapsed) {
+      if (run) setRun((current) => current && { ...current, collapsed });
+      else setAmbientCollapse(collapsed ? { key: routeKey, layer: top } : null);
+    },
     finish() { setRun(null); },
   };
 
-  return <GuidanceContext.Provider value={value}>{children}</GuidanceContext.Provider>;
+  return <GuidanceContext.Provider value={value}>{children}
+    {automatic && !winner && host && createPortal(<AmbientFallback topic={activeTopic} layer={top} />, host)}
+  </GuidanceContext.Provider>;
 }
 
 export function GuideSlot({
   goals, step, number = 1, action, expected, target, targetScope, priority = 10, enabled = true,
   record, recordId, person, visit, event, bindRecord = false, detailsTopic,
-  capabilities,
+  capabilities, ambient = false, inline = false,
 }) {
   const id = useId();
   const element = useRef(null);
   const hint = useRef(null);
   const focusButton = useRef(null);
+  const [highlighted, setHighlighted] = useState(null);
   const flow = useGuidance();
   const guide = useGuide();
   const drawer = useContext(GuidanceDrawer);
   const { register, bind } = flow || {};
   const run = flow?.run;
-  const matches = flow?.allowed && enabled && !drawer?.hidden && (goals === "*" || goals.split(" ").includes(run.goal.id));
-  const active = matches && id === flow.active;
-  const expanded = active && !run.collapsed;
   const text = guidanceText(step);
   const message = action || text?.[0];
+  const hasMessage = !!message;
+  const manual = !!run;
   const result = expected ?? (!action ? text?.[1] : undefined);
+  const matches = flow?.allowed && enabled && !drawer?.hidden && (goals === "*" || goals.split(" ").includes(run.goal.id));
+  const passive = flow?.automatic && ambient && enabled && !drawer?.hidden;
+  const active = (matches || passive) && id === flow.active;
+  const expanded = active && !(run ? run.collapsed : flow.ambientCollapsed);
+  const passiveTopic = detailsTopic || guideGoals.find((goal) => goals.split(" ").includes(goal.id) && goal.topic === flow?.topic)?.topic ||
+    guideGoals.find((goal) => goals.split(" ").includes(goal.id))?.topic || flow?.topic;
+  const host = inline ? null : flow?.host;
 
   useLayoutEffect(() => {
-    if (!matches || !register) return;
-    return register({ id, element: element.current, priority,
+    if ((!matches && !passive) || !register || !hasMessage) return;
+    return register({ id, element: element.current, priority, goals, ambient, topic: detailsTopic,
       records: { person, visit, event, ...(record ? { [record]: recordId } : {}) },
     });
-  }, [matches, register, id, priority, record, recordId, person, visit, event]);
+  }, [matches, passive, register, id, priority, goals, ambient, detailsTopic, hasMessage, record, recordId, person, visit, event]);
 
   useLayoutEffect(() => {
-    if (active && bindRecord) bind(record, recordId);
-  }, [active, bind, bindRecord, record, recordId]);
+    if (active && manual && bindRecord) bind(record, recordId);
+  }, [active, manual, bind, bindRecord, record, recordId]);
 
   function targetElement() {
     const wrapper = targetScope ? document.getElementById(targetScope) : element.current?.parentElement;
@@ -108,6 +184,7 @@ export function GuideSlot({
     const node = expanded ? targetElement() : null;
     if (focusButton.current) focusButton.current.hidden = !node;
     if (!node) return;
+    if (!run && highlighted !== node) return;
     node.classList.add("guidance-target");
     const descriptions = (node.getAttribute("aria-describedby") || "").split(/\s+/).filter(Boolean);
     node.setAttribute("aria-describedby", [...descriptions, id].join(" "));
@@ -133,6 +210,7 @@ export function GuideSlot({
   function focusTarget() {
     const node = targetElement();
     if (node) {
+      if (!run) setHighlighted(node);
       node.scrollIntoView({ block: "nearest", behavior: "instant" });
       node.focus({ preventScroll: true });
     } else {
@@ -140,38 +218,69 @@ export function GuideSlot({
     }
   }
 
-  return <div ref={element} className="guidance-slot" hidden={!active}>
-    {active && (expanded ? (
-      <aside id={id + "-hint"} className="guidance-hint" aria-label="Покрокова настанова" tabIndex={-1} ref={hint}>
-        <div id={id} role="status">
-          <div className="guidance-heading"><strong>{run.goal.title}</strong>{number !== null && <span>Крок {number}</span>}</div>
+  const panel = active && (expanded ? (
+      <aside id={id + "-hint"} className="guidance-hint" aria-label={run ? "Покрокова настанова" : "Підказка"} tabIndex={-1} ref={hint}>
+        <Icon name="help" size={18} />
+        <div id={id} className="guidance-copy" role={run ? "status" : undefined}>
+          {run && <div className="guidance-heading"><strong>{run.goal.title}</strong>{number !== null && <span>Крок {number}</span>}</div>}
           <p className="guidance-action">{message}</p>
-          {result && <p>{result}</p>}
+          {result && <p className="guidance-result">{result}</p>}
         </div>
         <div className="guidance-actions">
-          {target && <button ref={focusButton} hidden className="text-btn" type="button" onClick={focusTarget}>Показати на екрані</button>}
-          <button id={id + "-details"} className="text-btn" type="button" onClick={(event) => guide?.show(event.currentTarget, detailsTopic || run.goal.topic, capabilities, drawer?.id)}>Докладніше</button>
-          <button className="text-btn" type="button" onClick={() => { flow.collapse(true); focusControl(id + "-resume"); }}>Згорнути підказку</button>
-          <button className="text-btn" type="button" onClick={finish} title="Робочий запис залишиться відкритим">Завершити настанову</button>
+          {target && <button ref={focusButton} hidden className="guidance-button" type="button" onClick={focusTarget}>Показати на екрані</button>}
+          <button id={id + "-details"} className="guidance-button" type="button" onClick={(event) => guide?.show(event.currentTarget, run ? detailsTopic || run.goal.topic : passiveTopic, capabilities, drawer?.id)}>Докладніше</button>
+          <button className="guidance-icon-button" type="button" aria-label="Згорнути підказку" title="Згорнути підказку" aria-expanded="true" onClick={() => { flow.collapse(true); focusControl(id + "-resume"); }}><Icon name="chevron" size={16} /></button>
+          {run && <button className="guidance-icon-button" type="button" aria-label="Завершити настанову" onClick={finish} title="Завершити настанову · робочий запис залишиться відкритим"><Icon name="close" size={16} /></button>}
         </div>
       </aside>
-    ) : <button id={id + "-resume"} className="btn ghost small guidance-resume" type="button" onClick={() => { flow.collapse(false); focusControl(id + "-hint"); }}>Продовжити настанову</button>)}
-  </div>;
+    ) : <button id={id + "-resume"} className="guidance-resume" type="button" aria-expanded="false" onClick={() => { flow.collapse(false); focusControl(id + "-hint"); }}><Icon name="help" size={16} />{run ? "Продовжити настанову" : "Підказка"}</button>);
+  return <>
+    <div ref={element} className="guidance-slot" hidden={!active || !!host}>{!host && panel}</div>
+    {host && panel && createPortal(panel, host)}
+  </>;
+}
+
+function AmbientFallback({ topic, layer }) {
+  const flow = useGuidance();
+  const guide = useGuide();
+  const id = useId();
+  const trigger = layer?.querySelector("[data-guide-topic]");
+  const message = ambientMessages[topic] || "Звірте дані поточного запису. Якщо потрібне пояснення, відкрийте інструкцію.";
+  function details(event) {
+    if (trigger && visibleSlot(trigger)) trigger.click();
+    else guide?.show(event.currentTarget, topic);
+  }
+  function collapse(value, focus) {
+    flow.collapse(value);
+    requestAnimationFrame(() => document.getElementById(id + focus)?.focus({ preventScroll: true }));
+  }
+  return flow.ambientCollapsed ? <button id={id + "-resume"} className="guidance-resume" type="button" aria-expanded="false" onClick={() => collapse(false, "-hint")}><Icon name="help" size={16} />Підказка</button> : (
+    <aside id={id + "-hint"} className="guidance-hint" aria-label="Підказка" tabIndex={-1}>
+      <Icon name="help" size={18} />
+      <div className="guidance-copy"><p className="guidance-action">{message}</p></div>
+      <div className="guidance-actions">
+        <button className="guidance-button" type="button" onClick={details}>Докладніше</button>
+        <button className="guidance-icon-button" type="button" aria-label="Згорнути підказку" title="Згорнути підказку" aria-expanded="true" onClick={() => collapse(true, "-resume")}><Icon name="chevron" size={16} /></button>
+      </div>
+    </aside>
+  );
 }
 
 export function GuidanceFallback({ mode, navigationOpen, inMenu = false, openGroup }) {
   const guidance = useGuidance();
   const goal = guidance?.run?.goal;
   if (!goal) return null;
-  if (!guidance.allowed) return (
-    <aside className="guidance-hint" aria-label="Покрокова настанова">
-      <p>Поточний режим або доступ змінився. Оберіть інше завдання в «Інструкція».</p>
-      <button type="button" className="text-btn" title="Робочий запис залишиться відкритим" onClick={() => {
+  if (!guidance.allowed) {
+    const panel = <aside className="guidance-hint" aria-label="Покрокова настанова">
+      <Icon name="help" size={18} />
+      <div className="guidance-copy"><p>Поточний режим або доступ змінився. Оберіть інше завдання в «Інструкція».</p></div>
+      <button type="button" className="guidance-button" title="Робочий запис залишиться відкритим" onClick={() => {
         document.getElementById("workspace-guide-button")?.focus({ preventScroll: true });
         guidance.finish();
       }}>Завершити настанову</button>
-    </aside>
-  );
+    </aside>;
+    return guidance.host && !inMenu ? createPortal(panel, guidance.host) : panel;
+  }
   const people = ["people", "person-new", "visit", "plan", "person-report"].includes(goal.id);
   const paths = {
     test: "«Тестування» → «Призначені тестування»",
@@ -202,7 +311,7 @@ export function GuidanceFallback({ mode, navigationOpen, inMenu = false, openGro
   };
   const group = groups[goal.id] || (pathTarget === "/planning" && mode !== "processes" ? "Планування" : null);
   const target = !navigationOpen ? "navigation.toggle" : group && (!inMenu || openGroup !== group) ? group : pathTarget;
-  return <GuideSlot goals="*" priority={0} target={target}
+  return <GuideSlot goals="*" priority={0} target={target} inline={inMenu}
     targetScope={!navigationOpen ? "oscar-topbar" : "main-navigation"}
     action={!navigationOpen ? 'Відкрийте меню кнопкою «Розгорнути навігацію».' : `У меню виберіть ${path}.`}
     expected={Object.keys(guidance.run.records).length

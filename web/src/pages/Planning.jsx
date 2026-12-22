@@ -329,7 +329,7 @@ export default function PlanningPage({ onNewEvent, ...props }) {
       {notice && (
         <div className="planning-notice">
           {(guidance?.run?.confirmed["event.plan"] || guidance?.run?.confirmed["event.complete"] || guidance?.run?.confirmed["event.change"] || guidance?.run?.confirmed["recovery.save"] || guidance?.run?.confirmed["other.save"]) && (
-            <GuideSlot goals="event event-update screen recovery other training" number={3} record="event" recordId={notice.id}
+            <GuideSlot ambient goals="event event-update screen recovery other training" number={3} record="event" recordId={notice.id}
               priority={25} enabled={["planned", "completed", "postponed", "cancelled"].includes(notice.status)} target="planning.saved"
               action={guidance?.run?.confirmed["recovery.save"] || guidance?.run?.confirmed["other.save"] ? "Уточнення збережено. Звірте запис заходу."
                 : notice.status === "completed" ? "Виконання збережено. Звірте запис заходу."
@@ -567,7 +567,7 @@ function LegacyPlanningPage({
             />{" "}
             Архів
           </label>
-<GuideSlot goals="event-update" action="Знайдіть захід за датою або назвою та відкрийте його." />
+<GuideSlot ambient goals="event-update" action="Знайдіть захід за датою або назвою та відкрийте його." />
           <GuideSlot goals="work" number={3} action="Перевірте період у полях «Від» і «До». Відкрийте рядок потрібного заходу." />
           <GuideSlot goals="event screen recovery other" target="planning.new"
       action="Натисніть «Новий захід»." expected="Відкриється форма заходу." />

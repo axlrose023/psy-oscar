@@ -256,7 +256,7 @@ function RespondentFormFields({
           </button>
         </div>
         <form className="drawer-body" onSubmit={submit}>
-          <GuideSlot goals="person-new" enabled={isNew && (!!missingField || !!error || !!savedRespondent)} number={3}
+          <GuideSlot ambient goals="person-new" enabled={isNew && (!!missingField || !!error || !!savedRespondent)} number={3}
             target={!error && !savedRespondent ? missingField?.[0] : undefined}
             action={savedRespondent ? "Скористайтеся посиланням на збережену картку."
               : error ? "Перевірте повідомлення біля форми. Виправте лише помилкові поля."
@@ -504,7 +504,7 @@ function RespondentFormFields({
             </label>
           </div>
 
-          <GuideSlot goals="person-new" enabled={isNew && !missingField && !savedRespondent && !error && !saving && !readingPhoto} number={4}
+          <GuideSlot ambient goals="person-new" enabled={isNew && !missingField && !savedRespondent && !error && !saving && !readingPhoto} number={4}
             target="person.create" action="Звірте введені дані. Натисніть «Створити й відкрити досьє»." />
           <div className="drawer-footer">
             <div />
@@ -675,7 +675,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           </span>
         </div>
         <div className="toolbar-actions">
-          <GuideSlot goals="person-new people" enabled={!!search && !loading && !!data && !data.items.length && !actionErr}
+          <GuideSlot ambient goals="person-new people" enabled={!!search && !loading && !!data && !data.items.length && !actionErr}
             priority={15} number={2} target="person.new"
             action="Звірте фільтри й архів. Якщо потрібного запису немає, натисніть «Додати респондента»." />
           <button data-guide="person.new" className="btn primary" onClick={() => setEditUser(null)}>
@@ -687,7 +687,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
       <section className="directory-filters" aria-label="Фільтри особового складу">
         <div className="directory-filter-row">
           <div className="directory-search">
-            <GuideSlot goals="people person-new visit plan adapt person-report" step="people.search" target="people.search" number={2}
+            <GuideSlot ambient goals="people person-new visit plan adapt person-report" step="people.search" target="people.search" number={2}
               enabled={!search || loading || !!actionErr || !data?.items.length}
               action={actionErr ? "Не вдалося завантажити список. Скористайтеся повтором або змініть пошук."
                 : !loading && search && !data?.items.length ? "Звірте прізвище, категорію та інші фільтри." : undefined}
@@ -887,7 +887,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           </div>
         )}
         {!!search && !!data?.items.length && !loading && <>
-          <GuideSlot goals="people person-new visit plan adapt person-report" number={3} target="people.list"
+          <GuideSlot ambient goals="people person-new visit plan adapt person-report" number={3} target="people.list"
             action={location.state?.focusRespondent && guidance?.run?.records.person === location.state.focusRespondent
               ? "Ви повернулися до списку. Перевірте попередній відбір і завершіть настанову."
               : guidance?.run?.goal.id === "person-new" ? "Звірте імена в результатах. Якщо картка вже є, відкрийте її зі списку."

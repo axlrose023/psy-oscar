@@ -306,7 +306,7 @@ export default function TestingPage({
           )}
         </div>
         <div className="page-actions">
-          <GuideSlot goals="paper" enabled={tab === "results"} target="paper.new"
+          <GuideSlot ambient goals="paper" enabled={tab === "results"} target="paper.new"
             action="Натисніть «Внести результат вручну» або відкрийте наявний результат у списку." />
           {tab === "results" && (
             <button
@@ -463,7 +463,7 @@ export default function TestingPage({
 
       {tab === "results" && savedRecord?.id === guidance?.run?.records.result && !!savedRecord &&
         savedRecord.search === location.search && guidance?.run?.confirmed["paper.save"] && (
-          <GuideSlot goals="paper" number={3} priority={25} record="result" recordId={savedRecord.id}
+          <GuideSlot ambient goals="paper" number={3} priority={25} record="result" recordId={savedRecord.id}
             target="paper.open" action="Результат збережено. Натисніть «Відкрити запис», щоб його перевірити." />
       )}
       {savedRecord && savedRecord.search === location.search && (

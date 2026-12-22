@@ -182,7 +182,7 @@ export default function CalendarPlanning({
           <button data-guide="day.calendar" className="btn ghost" onClick={onUseLegacy}>
             Перелік за період
           </button>
-          <GuideSlot goals="event-update" action="Знайдіть захід за датою або назвою та відкрийте його." />
+          <GuideSlot ambient goals="event-update" action="Знайдіть захід за датою або назвою та відкрийте його." />
           <GuideSlot goals="work" number={3} target="day.calendar"
             action={filtered.length ? "Звірте показаний період або відкрийте рядок події." : "Змініть період або перевірте фільтри календаря."} />
           <GuideSlot goals="event screen recovery other" target="planning.new"

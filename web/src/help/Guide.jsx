@@ -79,10 +79,12 @@ export function WorkspaceGuide({ user, overlay, children }) {
     deferFeedback: intro.dismissedOn === key,
     finishIntro,
   };
+  const topic = guideTopicFor(pathname, search);
 
   return (
     <GuideContext.Provider value={context}>
-      <GuidanceProvider overlay={overlay} environment={context.environment} articleOpen={!!request}>
+      <GuidanceProvider overlay={overlay} environment={context.environment} articleOpen={!!request}
+        ambient topic={topic} routeKey={`${pathname}:${topic}`}>
       {children}
       {request && !request.inline && (
         <>
@@ -103,6 +105,7 @@ export function GuideTrigger({ topic, capabilities, topbar = false, inline = fal
       type="button"
       id={topbar ? "workspace-guide-button" : undefined}
       className={topbar ? "topbar-guide" : "guide-form-trigger"}
+      data-guide-topic={topic}
       aria-label="Інструкція"
       aria-haspopup={inline ? undefined : "dialog"}
       aria-expanded={inline ? guide.request?.inline === inline : undefined}
@@ -126,7 +129,7 @@ export function GuideDashboardInvite() {
         <h2>Почнімо роботу в Oscar</h2>
         <p>{guide.environment.mode === "processes"
           ? "Маєте заплановану зустріч? Відкрийте її в «Моя робота». Шукаєте людину? Натисніть «Знайти респондента»."
-          : "Оберіть робочу ціль. Oscar підкаже наступну дію біля потрібної кнопки або поля."}</p>
+          : "Oscar показує короткі підказки під час роботи. Для покрокової настанови оберіть робочу ціль."}</p>
       </div>
       <div className="guide-intro-actions">
         <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={(event) => {
@@ -192,7 +195,7 @@ export function GuidePanel({ inline = false }) {
           <div className="guidance-goals">
             {selected ? <>
               <h2 ref={heading} tabIndex={-1}>{selected.title}</h2>
-              <p>Ви працюєте у своєму кабінеті. Натискання «Зберегти» змінює робочі дані. Підказки можна закрити будь-коли.</p>
+              <p>Ви працюєте у своєму кабінеті. Натискання «Зберегти» змінює робочі дані. Настанову можна згорнути або завершити в будь-який момент.</p>
               <div className="guidance-actions">
                 <button type="button" className="btn primary" onClick={() => { flow.start(selected); dismiss(); }}>Почати покроково</button>
                 <button type="button" className="text-btn" onClick={() => { setSelected(null); setChoosing(true); }}>До робочих завдань</button>

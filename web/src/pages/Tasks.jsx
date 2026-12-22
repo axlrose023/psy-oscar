@@ -178,7 +178,7 @@ export default function TasksPage({
           )}
         </div>
         <div className="page-actions">
-          <GuideSlot goals="task" target="task.new" action="Відкрийте рядок задачі або натисніть «Нова задача»." />
+          <GuideSlot ambient goals="task" target="task.new" action="Відкрийте рядок задачі або натисніть «Нова задача»." />
           <div className="view-tabs">
             <button
               aria-pressed={view === "kanban"}

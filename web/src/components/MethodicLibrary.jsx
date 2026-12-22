@@ -290,7 +290,7 @@ export default function MethodicLibrary({
           {storageError}
         </p>
       )}
-      <GuideSlot goals="test" number={2}
+      <GuideSlot ambient goals="test" number={2}
         action={bundle ? "Позначте потрібні методики кнопкою «До набору». Потім виберіть «Призначити набір»."
           : "Знайдіть методику. Натисніть «Призначити» або оберіть кілька методик для набору."} />
       {bundle && <p className="hint">Позначте потрібні методики «До набору», потім натисніть «Призначити набір».</p>}

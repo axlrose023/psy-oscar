@@ -566,7 +566,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       ref={printPage}
       data-printable="false"
     >
-      <GuideSlot goals="person-report" number={5} person={id} enabled={!!person}
+      <GuideSlot ambient goals="person-report" number={5} person={id} enabled={!!person}
         action={printError ? "Перевірте повідомлення, перш ніж повторити підготовку до друку."
           : choosing ? "Позначте потрібні проходження, потім натисніть «Друк / PDF»."
           : available.length ? "Звірте період та результати й натисніть «Підготувати до друку»." : "За цим відбором немає проходжень для друку. Перевірте період або поверніться до досьє."}

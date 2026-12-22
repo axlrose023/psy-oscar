@@ -174,7 +174,7 @@ function Stage({
       {applicable && (
         <div className="care-stack">
 
-          <GuideSlot goals="adapt" number={3} enabled={guiding} priority={25}
+          <GuideSlot ambient goals="adapt" number={3} enabled={guiding} priority={25}
             record="stage" recordId={s.id} bindRecord
             target={locked || busy || (guidance?.run?.confirmed["stage.save"] && !dirty) ? undefined : "stage.save"}
             action={guidance?.run?.confirmed["stage.save"] && !dirty
@@ -586,7 +586,7 @@ function PeriodForm({ person, p, source, done, cancel }) {
         }
       }}
     >
-      <GuideSlot goals="adapt" number={2} priority={25} person={person} target="period.save"
+      <GuideSlot ambient goals="adapt" number={2} priority={25} person={person} target="period.save"
         action="Звірте дату зарахування й підставу. Натисніть «Зберегти період»." />
       <h3>{p ? "Реквізити періоду" : "Новий період адаптації"}</h3>
       <div className="care-fields">
@@ -771,7 +771,7 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
             <p>{data.items[0].person}</p>
           </div>
         ) : <h2>Адаптація</h2>}
-        <GuideSlot goals="adapt" number={2} person={respondentId} enabled={!editing} priority={15}
+        <GuideSlot ambient goals="adapt" number={2} person={respondentId} enabled={!editing} priority={15}
           record="period" recordId={periodId} bindRecord
           target={data.can_create && !data.items.some((p) => !p.closed) ? "period.new" : undefined}
           action={err ? "Перевірте повідомлення та повторіть завантаження."
@@ -916,7 +916,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
   }, [open, view, offset]);
   return (
     <div>
-    <GuideSlot goals="adapt" number={1} target={open ? undefined : "adapt.queue"}
+    <GuideSlot ambient goals="adapt" number={1} target={open ? undefined : "adapt.queue"}
       action={!open ? "Розкрийте «Строки адаптації»."
         : err ? "Перевірте завантаження черги."
         : data?.items.length ? "Виберіть рядок потрібної людини й етапу."

@@ -554,7 +554,7 @@ export function CaseJournal() {
         </Link>
       )}
       <Header title="Справи ППВ">
-        <GuideSlot goals="case review" enabled={!create}
+        <GuideSlot ambient goals="case review" enabled={!create}
           target={!review && list?.can_create ? "case.create" : undefined}
           action={review ? (!list ? "Дочекайтеся завантаження журналу справ."
             : list.items.length ? "Відкрийте потрібну справу у списку." : "За цим відбором справ немає. Перевірте фільтр «Повторне ППВ».")
@@ -592,7 +592,7 @@ export function CaseJournal() {
             {owner && <RelatedCases key={owner} person={owner} />}
             <p className="hint">Перевірка чинних висновків діє і без вибору попередньої справи.</p>
           </fieldset>
-          <GuideSlot goals="case" number={2} priority={25} target={owner && !requestError?.needsAssignment ? "case.save" : undefined}
+          <GuideSlot ambient goals="case" number={2} priority={25} target={owner && !requestError?.needsAssignment ? "case.save" : undefined}
             action={requestError?.needsAssignment ? "Перевірте повідомлення про закріплення ППВ."
               : pendingCreate ? "Натисніть «Повторити збереження», щоб підтвердити ту саму реєстрацію."
               : owner ? "Звірте реквізити направлення та натисніть «Зберегти справу»." : "Знайдіть і виберіть респондента у формі."}
@@ -1208,7 +1208,7 @@ export function CaseDetail({ actions: openMaterial }) {
         {backLabel()}
       </Link>
       <Header title={"Справа " + number(data)}>
-        <GuideSlot goals="case review" record="case" recordId={id} bindRecord number={3}
+        <GuideSlot ambient goals="case review" record="case" recordId={id} bindRecord number={3}
           enabled={!mode && (!editable || !nextStep || (guidance?.run?.goal.id === "review" && reviewWaiting && !canAttachReviewProtocol))}
           action={guidance?.run?.goal.id === "review" && reviewWaiting
             ? "Очікуйте підписаний протокол від відповідального психолога. Після його долучення зможете зафіксувати підставу."
@@ -1294,7 +1294,7 @@ export function CaseDetail({ actions: openMaterial }) {
         )}
         {editable && !mode && (allowed.length > 0 || nextStep || !data.review_only) && (
           <div className="care-actions">
-            <GuideSlot goals={reviewActions.includes(nextStep?.action) || canAttachReviewProtocol ? "case review" : "case"} number={3} record="case" recordId={id} bindRecord
+            <GuideSlot ambient goals={reviewActions.includes(nextStep?.action) || canAttachReviewProtocol ? "case review" : "case"} number={3} record="case" recordId={id} bindRecord
               enabled={!!nextStep} target="case.next"
               action={nextStep?.action === "annual_review" ? "Натисніть «Перевірити попередній висновок», щоб відкрити форму рішення."
                 : nextStep?.action === "repeat_basis" ? "Відкрийте «Зафіксувати підставу повтору» і звірте підписаний документ."
@@ -1766,7 +1766,7 @@ export function CaseDetail({ actions: openMaterial }) {
               </button>
             </section>
           )}
-          <GuideSlot goals="case review" number={4} record="case" recordId={id} priority={25} target={!conflict && !busy ? "case.commit" : undefined}
+          <GuideSlot ambient goals="case review" number={4} record="case" recordId={id} priority={25} target={!conflict && !busy ? "case.commit" : undefined}
             action={conflict ? "Запис змінився. Перегляньте повідомлення й завантажте актуальні дані."
               : "Заповніть реквізити обраної дії та натисніть «Зберегти запис»."} />
           {err && <p role="alert">{err}</p>}

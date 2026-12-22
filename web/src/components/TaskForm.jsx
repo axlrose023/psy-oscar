@@ -439,7 +439,7 @@ export default function TaskForm({ taskId, focusEvent, focusChild, backToParent,
         <div className="drawer-body">
           <GuideSlot goals="work" number={3} enabled={!!task && !loading}
             action="Ви відкрили задачу. Звірте строк і поточний статус." />
-          <GuideSlot goals="task" number={2} record="task" recordId={taskId} bindRecord
+          <GuideSlot ambient goals="task" number={2} record="task" recordId={taskId} bindRecord
             enabled={readReady && !loading}
             action={isNew ? "Введіть «Назва задачі», за потреби вкажіть строк. Натисніть «Створити»."
               : isAssignee && status === "assigned" ? "Звірте строк і натисніть «Взяти в роботу»."

@@ -883,13 +883,13 @@ export default function EventForm({
 
         {/* ── BODY ── */}
         <div className="drawer-body">
-          <GuideSlot goals="event-update event" number={2} enabled={!!eventData && !isNew} record="event" recordId={eventId}
+          <GuideSlot ambient goals="event-update event" number={2} enabled={!!eventData && !isNew} record="event" recordId={eventId}
             action={isActive && !isReadOnly && !eventData.is_archived
               ? "Щоб перенести захід, виберіть «Перенести» й укажіть новий час і причину. Для скасування заходу вкажіть причину й підтвердьте «Скасувати захід»."
               : "Звірте поточний статус. Дії залежать від стану заходу та ваших прав."} />
           <GuideSlot goals="work" number={3} enabled={!!eventData && !loading}
             action="Ви відкрили захід. Звірте дату й поточний статус." />
-          <GuideSlot goals="event screen group recovery other training" number={2} enabled={isNew && !loading && (!content.trim() || !!error || !!chooseActivity)}
+          <GuideSlot ambient goals="event screen group recovery other training" number={2} enabled={isNew && !loading && (!content.trim() || !!error || !!chooseActivity)}
             target={!error ? chooseActivity ? "event.type." + goalActivity : "event.content" : undefined}
             action={error ? "Виправте помилку, зазначену у формі, та повторіть ту саму дію."
               : chooseActivity ? `Оберіть вид заходу «${activityLabel}».`
@@ -942,7 +942,7 @@ export default function EventForm({
             ) : groupMethod && (eventData || error) ? (
               <p role="alert">Запис недоступний.</p>
             ) : null}
-          <GuideSlot goals="screen" number={3} record="event" recordId={eventId} bindRecord
+          <GuideSlot ambient goals="screen" number={3} record="event" recordId={eventId} bindRecord
             enabled={!!eventData && screening && !!(eventData.respondent_id || eventData.participants?.length) && !returnedScreenResult && !eventData.is_archived && eventData.status !== "cancelled"}
             detailsTopic="screening"
             target={confirmedScreenResult ? undefined : !testRespondent ? "screen.person" : "screen.assign"}
@@ -1443,7 +1443,7 @@ export default function EventForm({
               {/* ── Що внесено за цим заходом ── */}
               {!isNew && hasLinked && (
                   <div className="ef-block">
-                    <GuideSlot goals="screen" number={5} record="event" recordId={eventId}
+                    <GuideSlot ambient goals="screen" number={5} record="event" recordId={eventId}
                       enabled={!!returnedScreenResult} target="screen.saved"
                       action={isActive
                         ? "Перевірте результат і внесіть дані решти учасників. Після проведення заходу натисніть «Виконано» й укажіть фактичну кількість."
@@ -1688,7 +1688,7 @@ export default function EventForm({
               {/* Нова форма */}
               {isNew && (
                 <>
-                  <GuideSlot goals="event screen group recovery other training" number={2} enabled={!!content.trim() && !error && !saving && !chooseActivity} target="event.plan"
+                  <GuideSlot ambient goals="event screen group recovery other training" number={2} enabled={!!content.trim() && !error && !saving && !chooseActivity} target="event.plan"
                     action="Звірте дату, вид заходу й учасників. Натисніть «Запланувати»." />
                   <button
                     className="btn ghost"
@@ -1794,7 +1794,7 @@ export default function EventForm({
                   >
                     {saving ? "…" : "Зберегти"}
                   </button>
-                  <GuideSlot goals={isTraining ? "training" : isAdditional ? "other" : "recovery"} number={4}
+                  <GuideSlot ambient goals={isTraining ? "training" : isAdditional ? "other" : "recovery"} number={4}
                     enabled={!individualCare && (isTraining || isAdditional || isRecovery) && !calendarEntryOnly}
                     record="event" recordId={eventId} bindRecord
                     target={recoveryWaiting || additionalBlocker || (isRecovery && invalidMinutes) || saving ? undefined : "event.complete"}

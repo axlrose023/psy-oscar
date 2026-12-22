@@ -84,6 +84,9 @@ export default function AssignmentBlock({ respondentId, currentUser, workTabScop
     : scheduled ? "Звірте дату початку в рядку «Заплановано»."
     : isHead ? `${direction} За потреби оформіть закріплення для цієї картки.`
     : `${direction} Уточніть строк і напрям в уповноваженого керівника. Якщо закріплень ще немає, зверніться до керівника Центру.`;
+  const ambientAction = listError || list === null ? accessAction
+    : isHead && !active.length && !future.length ? "За потреби оформіть закріплення для цієї картки."
+    : "Звірте психолога, строк і напрями закріплення. Якщо потрібного доступу немає, зверніться до уповноваженого керівника.";
 
   function toggleScope(value) {
     setScopes((prev) =>
@@ -192,13 +195,13 @@ export default function AssignmentBlock({ respondentId, currentUser, workTabScop
 
   return (
     <div className="ef-block assignment-block">
-      <GuideSlot goals="visit plan adapt test" number={null} priority={20} person={respondentId}
+      <GuideSlot ambient goals="visit plan adapt test" number={null} priority={20} person={respondentId}
         record="person" recordId={respondentId} bindRecord detailsTopic="people" capabilities={{ assignmentWrite: isHead }}
-        target={listError ? "assignment.retry" : current && workTabScope ? returnTarget
-          : list && isHead && !current && !scheduled && !open && !ending ? "assignment.write" : undefined}
+        target={listError ? "assignment.retry" : goal && current && workTabScope ? returnTarget
+          : list && isHead && !open && !ending && (goal ? !current && !scheduled : !active.length && !future.length) ? "assignment.write" : undefined}
         targetScope={!listError && current ? workTabScope : undefined}
-        action={open || ending ? "Заповніть поля відкритої форми закріплення." : accessAction}
-        expected={list && !current && !open && !ending ? `Після оформлення поверніться до «${returnLabel}» у цій картці. Зараз можна завершити настанову.` : undefined} />
+        action={open || ending ? "Заповніть поля відкритої форми закріплення." : goal ? accessAction : ambientAction}
+        expected={goal && list && !current && !open && !ending ? `Після оформлення поверніться до «${returnLabel}» у цій картці. Зараз можна завершити настанову.` : undefined} />
       <div
         className="ef-block-label"
         style={{

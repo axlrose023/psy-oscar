@@ -865,7 +865,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           className="workspace-panel report-filters"
           aria-label="Параметри звіту"
         >
-          <GuideSlot goals={person ? "report person-report" : "report"} number={person ? 5 : 2}
+          <GuideSlot ambient goals={person ? "report person-report" : "report"} number={person ? 5 : 2}
             person={person || undefined} targetScope="workspace-reports"
             target={!error && matchingData && !refreshing && data.requestKey === requestKey
               ? "report.metric" : error || !valid ? undefined : "report.refresh"}
