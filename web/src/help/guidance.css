@@ -31,6 +31,10 @@
   font-size: 13px;
   line-height: 1.45;
 }
+.guidance-region-page > .guidance-hint {
+  /* The short action and its optional result should not shift the page controls. */
+  min-block-size: 56px;
+}
 .guidance-hint > svg { flex: 0 0 18px; color: #62734c; }
 .guidance-copy { flex: 1 1 240px; min-width: 0; }
 .guidance-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
