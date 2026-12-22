@@ -6,10 +6,10 @@ import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { GuideContext, useGuide } from "./guide-context.js";
-import { guideTopicFor, searchArticles, visibleArticle } from "./guide-topics.js";
+import { groupGuideItems, guideDirectionFor, guideTopicFor, searchArticles, visibleArticle } from "./guide-topics.js";
 import { GuidanceProvider } from "./Guidance.jsx";
 import { useGuidance } from "./guidance-context.js";
-import { availableGoals, goalGroups } from "./guidance.js";
+import { availableGoals } from "./guidance.js";
 import "./guide.css";
 
 function wasIntroduced(key) {
@@ -145,6 +145,42 @@ export function GuideDashboardInvite() {
   );
 }
 
+function IndexItem({ item, description, label = item.title, onOpen }) {
+  return <li><button type="button" data-guide-return={item.id} onClick={() => onOpen(item)}>
+    <span>{label}{description && <small>{description}</small>}</span>
+    <Icon name="chevron" size={16} />
+  </button></li>;
+}
+
+function DirectionIndex({ items, expanded, setExpanded, onOpen, countLabel }) {
+  const listId = useId();
+  return <ul className="guide-topic-list">
+    {groupGuideItems(items).map(({ id, title, summary, items }) => {
+      if (items.length === 1) {
+        return <IndexItem key={id} item={items[0]} label={title} description={summary ?? items[0].title} onOpen={onOpen} />;
+      }
+      const open = expanded.has(id);
+      const groupId = listId + id;
+      return <li key={id}>
+        <button type="button" aria-expanded={open} aria-controls={groupId} onClick={() => {
+          setExpanded((current) => {
+            const next = new Set(current);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          });
+        }}>
+          <span>{title}<small>{countLabel}: {items.length}</small></span>
+          <Icon name="chevron" size={16} />
+        </button>
+        <ul id={groupId} className="guide-topic-list guide-direction-items" hidden={!open}>
+          {items.map((item) => <IndexItem key={item.id} item={item} onOpen={onOpen} />)}
+        </ul>
+      </li>;
+    })}
+  </ul>;
+}
+
 export function GuidePanel({ inline = false }) {
   const { request, dismiss, environment } = useGuide();
   const [id, setId] = useState(() => visibleArticle(request.topic, environment)?.id ??
@@ -153,22 +189,58 @@ export function GuidePanel({ inline = false }) {
   const [choosing, setChoosing] = useState(request.topic === "goals");
   const [allGoals, setAllGoals] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [expandedTopics, setExpandedTopics] = useState(() => {
+    const direction = guideDirectionFor(id);
+    return new Set(direction ? [direction.id] : []);
+  });
+  const [expandedGoals, setExpandedGoals] = useState(() => new Set());
   const flow = useGuidance();
   const options = availableGoals(environment.capabilities, request.topic);
   const relevant = options.filter((goal) => goal.topic === id);
-  const sections = allGoals ? goalGroups.map(([title, ids]) => [title, options.filter((goal) => ids.includes(goal.id))])
-    : [["", options.filter((goal) => goal.primary)]];
   const heading = useRef(null);
   const search = useRef(null);
   const scroll = useRef(null);
+  const topicsOrigin = useRef(null);
+  const goalOrigin = useRef(null);
+  const returnTo = useRef(null);
   const dialogTitle = useId();
   const article = visibleArticle(id, environment);
-  const results = article ? [] : searchArticles(query, environment);
   const topic = article?.id;
+  const view = selected ? "preview" : choosing ? allGoals ? "allGoals" : "primary"
+    : topic ? "article:" + topic : "topics";
+  const searching = query.trim().length > 0;
+  const results = view === "topics" ? searchArticles(query, environment) : [];
+
   useLayoutEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-    if (scroll.current) scroll.current.scrollTop = 0;
-  }, [topic, choosing, selected]);
+    const saved = returnTo.current;
+    returnTo.current = null;
+    const opener = saved && [...scroll.current.querySelectorAll("[data-guide-return]")]
+      .find((button) => button.dataset.guideReturn === saved.id && !button.closest("[hidden]"));
+    scroll.current.scrollTop = opener ? saved.top : 0;
+    (opener || (saved && search.current) || heading.current)?.focus({ preventScroll: true });
+  }, [view]);
+
+  function showTopics() {
+    returnTo.current = topicsOrigin.current;
+    setChoosing(false);
+    setId(null);
+  }
+
+  function showGoals() {
+    if (view === "topics") topicsOrigin.current = { id: "show-goals", top: scroll.current.scrollTop };
+    setChoosing(true);
+    setAllGoals(true);
+  }
+
+  function openArticle(article) {
+    topicsOrigin.current = { id: article.id, top: scroll.current.scrollTop };
+    setId(article.id);
+  }
+
+  function preview(goal) {
+    goalOrigin.current = { id: goal.id, top: scroll.current.scrollTop };
+    setSelected(goal);
+  }
 
   return (
     <section
@@ -198,40 +270,41 @@ export function GuidePanel({ inline = false }) {
               <p>Ви працюєте у своєму кабінеті. Натискання «Зберегти» змінює робочі дані. Настанову можна згорнути або завершити в будь-який момент.</p>
               <div className="guidance-actions">
                 <button type="button" className="btn primary" onClick={() => { flow.start(selected); dismiss(); }}>Почати покроково</button>
-                <button type="button" className="text-btn" onClick={() => { setSelected(null); setChoosing(true); }}>До робочих завдань</button>
+                <button type="button" className="text-btn" onClick={() => {
+                  returnTo.current = goalOrigin.current;
+                  setSelected(null);
+                }}>{choosing ? "До робочих завдань" : "До теми"}</button>
               </div>
             </> : <>
-              <h2 ref={heading} tabIndex={-1}>Що хочете зробити?</h2>
-              {sections.filter(([, items]) => items.length).map(([title, items]) => (
-                <div key={title}>
-                  {title && <h3>{title}</h3>}
-                  <ul className="guide-topic-list">
-                    {items.map((goal) => <li key={goal.id}><button type="button" onClick={() => setSelected(goal)}>
-                      {goal.title}<Icon name="chevron" size={16} />
-                    </button></li>)}
-                  </ul>
-                </div>
-              ))}
+              <h2 ref={heading} tabIndex={-1}>{allGoals ? "Покрокові завдання" : "Що хочете зробити?"}</h2>
+              {allGoals ? (
+                <DirectionIndex items={options} expanded={expandedGoals} setExpanded={setExpandedGoals}
+                  onOpen={preview} countLabel="Завдань" />
+              ) : (
+                <ul className="guide-topic-list">
+                  {options.filter((goal) => goal.primary).map((goal) => <IndexItem key={goal.id} item={goal} onOpen={preview} />)}
+                </ul>
+              )}
               <div className="guidance-actions">
                 {!allGoals && <button type="button" className="text-btn" onClick={() => setAllGoals(true)}>Усі завдання</button>}
-                <button type="button" className="text-btn" onClick={() => { setChoosing(false); setId(null); }}>Усі теми</button>
+                <button type="button" className="text-btn" onClick={showTopics}>Усі теми</button>
               </div>
             </>}
           </div>
         ) : article ? (
           <article>
-            <button type="button" className="text-btn guide-all" onClick={() => setId(null)}>
+            <button type="button" className="text-btn guide-all" onClick={showTopics}>
               <Icon name="arrow" size={16} /> Усі теми
             </button>
             <h2 ref={heading} tabIndex={-1} data-dialog-initial-focus>{article.title}</h2>
             <div className="guidance-goals">
-              {relevant.map((goal) => <button key={goal.id} type="button" className="btn ghost small" onClick={() => setSelected(goal)}>{goal.title} · Покроково</button>)}
+              {relevant.map((goal) => <button key={goal.id} type="button" data-guide-return={goal.id} className="btn ghost small" onClick={() => preview(goal)}>{goal.title} · Покроково</button>)}
               {topic === "results" && environment.context.capabilities?.assessmentWrite !== false && (
-                <button type="button" className="btn ghost small" onClick={() => setSelected({
+                <button type="button" data-guide-return="test" className="btn ghost small" onClick={() => preview({
                   ...options.find((goal) => goal.id === "test"), title: "Оцінити результат", topic: "results", reviewExisting: true,
                 })}>Оцінити результат · Покроково</button>
               )}
-              <button type="button" className="text-btn" onClick={() => { setChoosing(true); setAllGoals(true); }}>Усі завдання</button>
+              <button type="button" className="text-btn" onClick={showGoals}>Усі завдання</button>
             </div>
             {article.entry && <p className="guide-entry">{article.entry}</p>}
             {article.steps.length > 0 && (
@@ -266,7 +339,7 @@ export function GuidePanel({ inline = false }) {
         ) : (
           <>
             <h2 ref={heading} tabIndex={-1} data-dialog-initial-focus>Усі теми</h2>
-            <button type="button" className="text-btn" onClick={() => { setChoosing(true); setAllGoals(true); }}>Усі завдання</button>
+            <button type="button" data-guide-return="show-goals" className="text-btn" onClick={showGoals}>Усі завдання</button>
             <div className="guide-search">
               <label>
                 <span>Пошук за темами</span>
@@ -274,17 +347,17 @@ export function GuidePanel({ inline = false }) {
               </label>
               {query && <button type="button" className="guide-clear" aria-label="Очистити пошук" onClick={() => {
                 setQuery("");
-                search.current?.focus();
+                search.current?.focus({ preventScroll: true });
               }}><Icon name="close" size={16} /></button>}
             </div>
-            <p className="guide-result-count" role="status">{results.length ? `Знайдено тем: ${results.length}` : "За цим запитом тем немає. Спробуйте інше слово."}</p>
-            <ul className="guide-topic-list">
-              {results.map(({ id, title }) => (
-                <li key={id}><button type="button" onClick={() => setId(id)}>
-                  {title}<Icon name="chevron" size={16} />
-                </button></li>
-              ))}
-            </ul>
+            {searching ? <>
+              <p role="status">{results.length ? `Знайдено тем: ${results.length}` : "За цим запитом тем немає. Спробуйте інше слово."}</p>
+              <ul className="guide-topic-list">
+                {results.map((item) => <IndexItem key={item.id} item={item}
+                  description={guideDirectionFor(item.id)?.title} onOpen={openArticle} />)}
+              </ul>
+            </> : <DirectionIndex items={results} expanded={expandedTopics} setExpanded={setExpandedTopics}
+              onOpen={openArticle} countLabel="Тем" />}
           </>
         )}
       </div>

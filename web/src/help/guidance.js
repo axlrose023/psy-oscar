@@ -26,16 +26,6 @@ export const goals = [
   { id: "transfer", topic: "transfer", title: "Оформити передачу відповідальності", contextOnly: true },
 ];
 
-export const goalGroups = [
-  ["Початок роботи", ["people", "person-new", "work"]],
-  ["Допомога та супровід", ["visit", "plan", "recovery"]],
-  ["Тестування", ["test", "paper"]],
-  ["ППВ та адаптація", ["case", "adapt", "review"]],
-  ["Заходи й облік роботи", ["event", "event-update", "screen", "group", "training", "other"]],
-  ["Задачі та звіти", ["task", "report", "person-report"]],
-  ["Службові дії", ["staff", "registry", "transfer"]],
-];
-
 export function availableGoals(capabilities, topic) {
   return goals.filter((goal) => (!goal.requires || capabilities[goal.requires] === true) &&
     (!goal.contextOnly || (goal.topic === topic && capabilities[goal.id + "Guidance"] === true)));

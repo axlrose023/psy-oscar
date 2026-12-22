@@ -281,6 +281,24 @@
   flex: none;
 }
 
+.guide-topic-list button[aria-expanded="true"] > svg {
+  transform: rotate(90deg);
+}
+
+.guide-topic-list small {
+  display: block;
+  color: var(--text-soft, var(--text));
+  font-weight: 400;
+}
+
+.guide-direction-items {
+  padding-inline-start: 14px;
+}
+
+.guide-direction-items[hidden] {
+  display: none;
+}
+
 .guide-related button {
   text-align: start;
   min-height: 32px;

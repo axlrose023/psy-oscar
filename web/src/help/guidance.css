@@ -1,4 +1,4 @@
-.guidance-region:empty,
+.guidance-region:empty:not([data-reserved]),
 .guidance-slot[hidden],
 .content[inert] > .guidance-region,
 .guidance-button[hidden] { display: none; }
@@ -6,6 +6,10 @@
 .guidance-region-page {
   margin: 14px clamp(16px, 2.7vw, 36px) 0;
   min-width: 0;
+}
+
+.guidance-region-page[data-reserved]:empty {
+  min-block-size: var(--guidance-reserved-height);
 }
 
 .guidance-region-drawer { margin-bottom: 12px; min-width: 0; }

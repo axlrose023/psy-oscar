@@ -2,6 +2,35 @@ import { workspaceNavigation } from "../lib/workspace-navigation.js";
 import { articles } from "./articles.js";
 
 const topicsById = new Map(articles.map((article) => [article.id, article]));
+
+export const guideDirections = [
+  { id: "planning", title: "Початок роботи й планування", topics: ["first", "day", "calendar", "tasks"] },
+  { id: "care", title: "Супровід · КПС і прийом", topics: ["people", "visit", "plan", "transfer"] },
+  { id: "testing", title: "Тестування й методики", topics: ["assign", "handoff", "results", "catalog"] },
+  { id: "selection", title: "ППВ · Справи й матеріали", topics: ["selection", "selection-materials", "selection-review"] },
+  { id: "adaptation", title: "Адаптація", topics: ["adaptation"] },
+  { id: "training", title: "ППсП", topics: ["training"] },
+  { id: "screening", title: "Скринінг і СПД", topics: ["screening", "group"] },
+  { id: "recovery", title: "Відновлення й додаткова робота", summary: "Індивідуальні й групові заходи", topics: ["recovery-work"] },
+  { id: "documents", title: "Звіти й документи", topics: ["reports", "registry"] },
+  { id: "account", title: "Кабінет і допомога", topics: ["account", "appearance", "recovery-help", "feedback-send", "feedback-inbox", "staff"] },
+];
+
+const directionByTopic = new Map(guideDirections.flatMap((direction) =>
+  direction.topics.map((topic) => [topic, direction])));
+
+export function guideDirectionFor(topic) {
+  return directionByTopic.get(topic);
+}
+
+export function groupGuideItems(items) {
+  return guideDirections.flatMap((direction) => {
+    const members = direction.topics.flatMap((topic) =>
+      items.filter((item) => (item.topic ?? item.id) === topic));
+    return members.length ? [{ ...direction, items: members }] : [];
+  });
+}
+
 export const dossierTopics = {
   care: "visit", adaptation: "adaptation", attempts: "assign", dynamics: "results",
   results: "results", interviews: "selection-materials", certificates: "selection-materials",
@@ -110,8 +139,8 @@ export function searchArticles(query, environment) {
   return articles
     .map(({ id }) => visibleArticle(id, environment))
     .filter(Boolean)
-    .filter(({ title, aliases, entry, steps, returnTo }) => {
-      const corpus = normalize([title, aliases, entry, returnTo,
+    .filter(({ id, title, aliases, entry, steps, returnTo }) => {
+      const corpus = normalize([title, aliases, guideDirectionFor(id)?.title, entry, returnTo,
         ...steps.flatMap(({ action, expected, recovery }) => [action, expected, recovery]),
       ].join(" "));
       return terms.every((term) => corpus.includes(term));

@@ -7,16 +7,23 @@ import { GuideDashboardInvite, GuideTrigger, WorkspaceGuide } from "../src/help/
 import { acceptGuidance, availableGoals, goals, guidanceText } from "../src/help/guidance.js";
 import { GuideSlot, GuidanceHost } from "../src/help/Guidance.jsx";
 import { articles } from "../src/help/articles.js";
-import { guideTopicFor, searchArticles, visibleArticle } from "../src/help/guide-topics.js";
+import { groupGuideItems, guideDirections, guideTopicFor, searchArticles, visibleArticle } from "../src/help/guide-topics.js";
 import { workspaceNavigation } from "../src/lib/workspace-navigation.js";
 import useOverlayAccessibility from "../src/hooks/useOverlayAccessibility.js";
 import { ProductFeedback } from "../src/components/ProductFeedback.jsx";
 
 let root;
 let container;
+let observers;
 
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  observers = new Map();
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(measure) { this.measure = measure; }
+    observe(element) { observers.set(element, this.measure); }
+    disconnect() {}
+  });
   const values = new Map();
   vi.stubGlobal("localStorage", {
     getItem: (key) => values.get(key) ?? null,
@@ -110,12 +117,52 @@ test("complete article graph, with all pilot routes mapped to real topics", () =
   expect(guideTopicFor("/test-session")).toBeNull();
 });
 
+test("one direction map covers each of the 28 articles and 23 goals exactly once", () => {
+  const topicIds = guideDirections.flatMap(({ topics }) => topics);
+  expect(topicIds).toHaveLength(28);
+  expect([...topicIds].sort()).toEqual(articles.map(({ id }) => id).sort());
+  const grouped = groupGuideItems(goals);
+  expect(grouped.flatMap(({ items }) => items)).toHaveLength(23);
+  expect(grouped.flatMap(({ items }) => items.map(({ id }) => id)).sort()).toEqual(goals.map(({ id }) => id).sort());
+  expect(grouped.find(({ id }) => id === "documents").items.map(({ id }) => id)).toEqual(["person-report", "report", "registry"]);
+  expect(grouped.find(({ id }) => id === "care").items.map(({ id }) => id)).toContain("transfer");
+  expect(goals.filter(({ primary }) => primary).map(({ id }) => id)).toEqual(["people", "visit", "event", "case", "adapt", "test"]);
+});
+
+test("group entries and counts use only available articles and goals", () => {
+  const list = (mode, capabilities) => groupGuideItems(searchArticles("", { mode, capabilities }))
+    .map(({ id, items }) => [id, items.map((item) => item.id)]);
+  const basic = new Map(list("basic", { fallback: true }));
+  const workspace = new Map(list("workspace", { workspace: true, fallback: true }));
+  const staff = new Map(list("processes", { workspace: true, processes: true, staff: true, selectionReview: true, feedbackInbox: true }));
+  expect(basic.has("training")).toBe(false);
+  expect(workspace.get("training")).toEqual(["training"]);
+  expect(workspace.get("selection")).toEqual(["selection", "selection-materials"]);
+  expect(staff.get("selection")).toContain("selection-review");
+  expect(staff.get("account")).toEqual(expect.arrayContaining(["staff", "feedback-inbox"]));
+  expect(staff.get("account")).not.toContain("feedback-send");
+  expect(basic.get("account")).toEqual(["account", "appearance", "recovery-help"]);
+  const options = (capabilities, topic) => groupGuideItems(availableGoals(capabilities, topic))
+    .flatMap(({ items }) => items.map(({ id }) => id));
+  const permissions = { workspace: true, registryGuidance: true, transferGuidance: true, staff: true };
+  for (const id of ["registry", "transfer", "staff"]) {
+    expect(options(permissions, "people")).not.toContain(id);
+  }
+  for (const id of ["registry", "transfer"]) {
+    expect(options(permissions, id)).toContain(id);
+    expect(options({}, id)).not.toContain(id);
+  }
+  expect(options({ admin: true, selectionReview: true })).toEqual(expect.arrayContaining(["staff", "review"]));
+  expect(options({ workspace: false })).not.toContain("training");
+});
+
 test("search, related links and steps honor mode and capabilities", () => {
   const basic = { capabilities: { fallback: true, listCalendar: true }, mode: "basic" };
   const full = { capabilities: { workspace: true, processes: true, calendar: true,
     selectionReview: true, selectionReviewWrite: true, feedback: true }, mode: "processes" };
   const ids = (query, env) => searchArticles(query, env).map(({ id }) => id);
   expect(ids("КПС", basic)).toContain("people");
+  expect(ids("СУПРОВІД", basic)).toEqual(expect.arrayContaining(["people", "visit", "plan", "transfer"]));
   for (const [phrase, topic] of [
     ["з чого почати", "first"], ["немає закріплення", "people"],
     ["немає доступу", "recovery-help"], ["не збереглося", "recovery-help"],
@@ -196,6 +243,63 @@ test("form topic takes precedence, retains the form and resets on account change
   expect(textarea.value).toBe("Синтетичний текст");
   await click(launch);
   await mount(second);
+  expect(container.querySelector(".guide-panel")).toBeNull();
+});
+
+test("topic index keeps its groups, query, position and opening button through related articles", async () => {
+  await mount();
+  await click(container.querySelector(".topbar-guide"));
+  const panel = container.querySelector(".guide-panel");
+  const body = panel.querySelector(".guide-panel-body");
+  await click(button("Усі теми", panel));
+  const group = (name) => [...panel.querySelectorAll("[aria-expanded]")].find((item) => item.textContent.startsWith(name));
+  expect(group("Початок роботи").getAttribute("aria-expanded")).toBe("true");
+  await click(group("Кабінет і допомога"));
+  body.scrollTop = 260;
+  await click(panel.querySelector('[data-guide-return="recovery-help"]'));
+  expect(body.scrollTop).toBe(0);
+  await click(button("Вхід, профіль і завершення роботи", panel));
+  await click(button("Усі теми", panel));
+  expect(body.scrollTop).toBe(260);
+  expect(document.activeElement.dataset.guideReturn).toBe("recovery-help");
+  const field = panel.querySelector("input");
+  await act(() => fireEvent.change(field, { target: { value: "супровід" } }));
+  expect(group("Кабінет і допомога")).toBeUndefined();
+  expect(panel.querySelector('[data-guide-return="transfer"] small').textContent).toBe("Супровід · КПС і прийом");
+  body.scrollTop = 86;
+  await click(panel.querySelector('[data-guide-return="transfer"]'));
+  await click(button("Усі теми", panel));
+  expect(body.scrollTop).toBe(86);
+  expect(field.isConnected).toBe(false);
+  expect(panel.querySelector("input").value).toBe("супровід");
+  expect(document.activeElement.dataset.guideReturn).toBe("transfer");
+  await click(panel.querySelector('[aria-label="Очистити пошук"]'));
+  expect(document.activeElement).toBe(panel.querySelector("input"));
+  expect(group("Кабінет і допомога").getAttribute("aria-expanded")).toBe("true");
+});
+
+test("returning from a goal preview restores the full goal list and the contextual article", async () => {
+  await mount();
+  await click(container.querySelector(".topbar-guide"));
+  const panel = container.querySelector(".guide-panel");
+  const body = panel.querySelector(".guide-panel-body");
+  await click(panel.querySelector('[data-guide-return="task"]'));
+  expect(document.activeElement.textContent).toBe("Створити або виконати задачу");
+  await click(button("До теми", panel));
+  expect(document.activeElement.dataset.guideReturn).toBe("task");
+  await click(button("Усі завдання", panel));
+  expect(panel.querySelector("h2").textContent).toBe("Покрокові завдання");
+  const planning = [...panel.querySelectorAll("button[aria-expanded]")].find((item) => item.textContent.startsWith("Початок роботи"));
+  await click(planning);
+  body.scrollTop = 194;
+  await click(panel.querySelector('[data-guide-return="task"]'));
+  expect(body.scrollTop).toBe(0);
+  await click(button("До робочих завдань", panel));
+  expect(body.scrollTop).toBe(194);
+  expect(document.activeElement.dataset.guideReturn).toBe("task");
+  expect(planning.isConnected).toBe(false);
+  expect(document.activeElement.closest("ul").hidden).toBe(false);
+  await act(() => fireEvent.keyDown(document.activeElement, { key: "Escape" }));
   expect(container.querySelector(".guide-panel")).toBeNull();
 });
 
@@ -326,7 +430,12 @@ test("ordinary contextual guidance is in a separate row, focuses only when reque
 
 test("a drawer owns the single contextual row and closing it restores the page context", async () => {
   await act(() => root.render(<MemoryRouter initialEntries={["/respondents"]}><AmbientSurface /></MemoryRouter>));
+  const pageHost = container.querySelector("#oscar-guidance-page");
+  vi.spyOn(pageHost, "getBoundingClientRect").mockReturnValue({ height: 68.5 });
+  observers.get(pageHost)();
   await act(async () => { button("Відкрити форму").click(); });
+  expect(pageHost.children).toHaveLength(0);
+  expect(pageHost.style.getPropertyValue("--guidance-reserved-height")).toBe("68.5px");
   expect(container.querySelectorAll(".guidance-hint")).toHaveLength(1);
   const hint = container.querySelector(".guidance-hint");
   expect(hint.closest(".drawer-body > .guidance-region-drawer")).not.toBeNull();
@@ -337,4 +446,6 @@ test("a drawer owns the single contextual row and closing it restores the page c
   await click(button("Закрити форму"));
   expect(container.querySelectorAll(".guidance-hint")).toHaveLength(1);
   expect(container.querySelector(".guidance-hint").closest("#oscar-guidance-page")).not.toBeNull();
+  await act(() => new Promise(requestAnimationFrame));
+  expect(pageHost.hasAttribute("data-reserved")).toBe(false);
 });

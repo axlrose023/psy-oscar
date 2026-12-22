@@ -38,8 +38,45 @@ const ambientMessages = {
 };
 
 export function GuidanceHost() {
-  const setPageHost = useGuidance()?.setPageHost;
-  const ref = useCallback((element) => setPageHost?.(element), [setPageHost]);
+  const { setPageHost, covered, routeKey } = useGuidance() || {};
+  const region = useRef(null);
+  const height = useRef(0);
+  const ref = useCallback((element) => {
+    region.current = element;
+    setPageHost?.(element);
+  }, [setPageHost]);
+
+  useLayoutEffect(() => {
+    const node = region.current;
+    height.current = 0;
+    delete node.dataset.reserved;
+    node.style.removeProperty("--guidance-reserved-height");
+    function measure() {
+      if (!node.firstElementChild) return;
+      const current = node.getBoundingClientRect().height;
+      if (current > 0) height.current = current;
+    }
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    measure();
+    return () => observer.disconnect();
+  }, [routeKey]);
+
+  useLayoutEffect(() => {
+    const node = region.current;
+    if (covered && height.current > 0) {
+      node.style.setProperty("--guidance-reserved-height", `${height.current}px`);
+      node.dataset.reserved = "";
+    }
+    if (covered || !Object.hasOwn(node.dataset, "reserved")) return;
+    // On close, keep the space until the page slot has had a chance to register again.
+    const frame = requestAnimationFrame(() => {
+      delete node.dataset.reserved;
+      node.style.removeProperty("--guidance-reserved-height");
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [covered, routeKey]);
+
   return <div ref={ref} id={pageHostId} className="guidance-region guidance-region-page" />;
 }
 
@@ -111,6 +148,7 @@ export function GuidanceProvider({ children, overlay, environment, articleOpen, 
 
   const value = {
     run, allowed, automatic, register, track, bind, active: winner?.id, host, topic: activeTopic, ambientCollapsed, setPageHost,
+    covered: !!top || articleOpen, routeKey,
     selectStage(period, stage) {
       setRun((current) => {
         if (current?.goal.id !== "adapt" || !sameRecords(current.records, { period }) ||
