@@ -122,8 +122,7 @@ function Downloads({ row, onError }) {
   );
 }
 function Issuance({ data, filters, refresh, refreshing }) {
-  const [past, setPast] = useState([]),
-    [loaded, setLoaded] = useState(false),
+  const [copies, setCopies] = useState(null),
     [open, setOpen] = useState(false),
     [busy, setBusy] = useState(false),
     [err, setError] = useState(""),
@@ -137,6 +136,10 @@ function Issuance({ data, filters, refresh, refreshing }) {
   const copiesHeading = useRef(null);
   const feedback = useRef(null);
   const serialized = JSON.stringify(filters);
+  const copyKey = JSON.stringify([serialized, revision, page]);
+  const currentCopies = copies?.key === copyKey ? copies : null;
+  const past = currentCopies?.items || [];
+  const loaded = !!currentCopies?.items;
   useEffect(() => {
     if (open) formHeading.current?.focus();
     else if (notice) feedback.current?.focus();
@@ -146,18 +149,15 @@ function Issuance({ data, filters, refresh, refreshing }) {
     reporting
       .copies(JSON.parse(serialized), page * 50)
       .then((v) => {
-        if (live) {
-          setPast(v);
-          setLoaded(true);
-        }
+        if (live) setCopies({ key: copyKey, items: v });
       })
       .catch((e) => {
-        if (live) setError(e.message);
+        if (live) setCopies({ key: copyKey, error: e.message });
       });
     return () => {
       live = false;
     };
-  }, [serialized, revision, page]);
+  }, [serialized, page, copyKey]);
   function begin(copy = null) {
     setPrevious(copy);
     setOpen(true);
@@ -327,7 +327,9 @@ function Issuance({ data, filters, refresh, refreshing }) {
           {notice}
         </p>
       )}
-      {!loaded && !err && (
+      <StableResults pending={!currentCopies}>
+      {currentCopies?.error && <p role="alert">{currentCopies.error}{" "}<button className="text-btn" onClick={() => reload(v => v + 1)}>Повторити</button></p>}
+      {!currentCopies && !err && (
         <p role="status" className="hint">
           Завантаження примірників…
         </p>
@@ -377,6 +379,7 @@ function Issuance({ data, filters, refresh, refreshing }) {
           </button>
         </div>
       )}
+      </StableResults>
     </section>
   );
 }
@@ -610,6 +613,7 @@ function Results({
             )}
           </div>
           <p key={detailKey} id="report-source-notice" role="status" />
+          <StableResults pending={!items && !error}>
           {error ? (
             <p role="alert">
               {error}{" "}
@@ -698,6 +702,7 @@ function Results({
               ))}
             </div>
           )}
+          </StableResults>
         </section>
       )}
       {admin && (

@@ -112,6 +112,12 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 }
 .stable-results { min-width: 0; display: flow-root; }
 .stable-results[aria-busy="true"] { min-height: 100px; }
+.stable-results.person-results { display: flex; flex-direction: column; gap: 20px; }
+.person-results > .btn { align-self: flex-start; }
+.stable-results.care-stack { display: grid; }
+@media print {
+  .respondent-report > .stable-results { display: block; min-height: 0 !important; }
+}
 .queue-results { min-height: 116px; }
 .queue-results > .workspace-empty,
 .queue-results > .results-loading {
@@ -827,6 +833,8 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   width: 100%;
   height: 300px;
 }
+.chart-loading, .dynamics-chart-loading { display: grid; place-items: center; color: var(--text-faint); }
+.dynamics-chart-loading { min-height: 338px; }
 .assessment-comparison th,
 .assessment-comparison td {
   vertical-align: top;

@@ -14,7 +14,7 @@ import { reportSourceLabel } from "../lib/report-presentation.js";
 import { manualDefinition } from "../lib/questionnaire-authoring.js";
 import { screeningReturn } from "../lib/planning-calendar.js";
 import UnsavedNavigationGuard from "../components/UnsavedNavigationGuard.jsx";
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useLayoutEffect, useState, useRef, useCallback } from "react";
 import {
   useNavigate,
   useParams,
@@ -367,6 +367,7 @@ export default function QuestionnairesPage({
     };
   }, [eventId]);
   function changeTab(value, bundle) {
+    if (busy || (tab === value && !bundle)) return;
     const next = new URLSearchParams(searchParams);
     next.set("tab", value);
     next.delete("new");
@@ -387,8 +388,10 @@ export default function QuestionnairesPage({
     [group, setGroup] = useState(""),
     [direction, setDirection] = useState(originState?.bundle?.direction || "ppv"),
     [previousChoices, setPreviousChoices] = useState({});
-  const [tab] = useState(initialTab === "catalog" ? "catalog" : "attempts"),
-    [refresh, setRefresh] = useState(0),
+  const tab = (searchParams.get("tab") || initialTab) === "catalog" ? "catalog" : "attempts";
+  const [tabContext, setTabContext] = useState({ tab, autoNew });
+  const [visitedAttempts, setVisitedAttempts] = useState(tab === "attempts");
+  const [refresh, setRefresh] = useState(0),
     [loading, setLoading] = useState(true);
   const [error, setError] = useState(""),
     [success, setSuccess] = useState(""),
@@ -406,6 +409,34 @@ export default function QuestionnairesPage({
   const [manualEnabled, setManualEnabled] = useState(false);
   const [editionNotice, setEditionNotice] = useState(null);
   const [statusError, setStatusError] = useState("");
+  const tabEpoch = useRef(0);
+  useLayoutEffect(() => { tabEpoch.current += 1; }, [tab]);
+  if (tabContext.tab !== tab || tabContext.autoNew !== autoNew) {
+    const changedTab = tabContext.tab !== tab;
+    setTabContext({ tab, autoNew });
+    if (changedTab || autoNew) {
+      setAssigning(!!autoNew);
+      setVersionId("");
+      setGroup("");
+      setDirection(originState?.bundle?.direction || "ppv");
+      setPreviousChoices({});
+      setPerson(respondentId || "");
+      setRequestId(crypto.randomUUID());
+      setError("");
+      setSuccess("");
+      setBusy(false);
+      setConfirm(null);
+      setEditor(null);
+      setEditionNotice(null);
+      setStatusError("");
+      if (changedTab) {
+        setSearch("");
+        setVersionFilter("");
+        setExpanded(null);
+      }
+    }
+  }
+  if (tab === "attempts" && !visitedAttempts) setVisitedAttempts(true);
   const isAdmin = currentUser.role === "admin",
     selected = catalog.find((v) => v.id === versionId);
   useEffect(() => {
@@ -415,7 +446,7 @@ export default function QuestionnairesPage({
       (settings) => {
         if (active) setManualEnabled(settings.enabled);
       },
-      () => {},
+      () => { if (active) setManualEnabled(false); },
     );
     return () => {
       active = false;
@@ -423,23 +454,16 @@ export default function QuestionnairesPage({
   }, [isAdmin, tab]);
   useEffect(() => {
     let active = true;
-    api.catalog()
-      .then((versions) => {
-        if (active) {
-          setCatalog(versions);
-          setCatalogError("");
-        }
-      })
-      .catch((e) => {
-        if (active) setCatalogError(e.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    testing.listMethodics().then(
-      (items) => { if (active) setMethodics(items); },
-      (e) => { if (active) setError(e.message); },
-    );
+    Promise.allSettled([api.catalog(), testing.listMethodics()]).then(([editions, methods]) => {
+      if (!active) return;
+      if (editions.status === "fulfilled") {
+        setCatalog(editions.value);
+        setCatalogError("");
+      } else setCatalogError(editions.reason.message);
+      if (methods.status === "fulfilled") setMethodics(methods.value);
+      else setError(methods.reason.message);
+      setLoading(false);
+    });
     return () => {
       active = false;
     };
@@ -499,6 +523,7 @@ export default function QuestionnairesPage({
     }
   }
   async function changeStatus() {
+    const epoch = tabEpoch.current;
     setBusy(true);
     setStatusError("");
     try {
@@ -507,21 +532,22 @@ export default function QuestionnairesPage({
         confirm.status === "published" ? "retired" : "published",
         confirm.checksum,
       );
+      setRefresh((x) => x + 1);
+      if (epoch !== tabEpoch.current) return;
       if (confirm.status !== "published") {
         setEditionNotice(confirm.id);
         setEditor(null);
       }
       setConfirm(null);
-      setRefresh((x) => x + 1);
       setSuccess(
         confirm.status === "published"
           ? "Редакцію архівовано."
           : "Редакцію активовано.",
       );
     } catch (e) {
-      setStatusError(e.message);
+      if (epoch === tabEpoch.current) setStatusError(e.message);
     } finally {
-      setBusy(false);
+      if (epoch === tabEpoch.current) setBusy(false);
     }
   }
   function confirmVersion(v) {
@@ -529,6 +555,7 @@ export default function QuestionnairesPage({
     setConfirm(v);
   }
   async function downloadDefinition(v) {
+    const epoch = tabEpoch.current;
     setBusy(true);
     setError("");
     try {
@@ -544,15 +571,16 @@ export default function QuestionnairesPage({
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
-      setError(e.message);
+      if (epoch === tabEpoch.current) setError(e.message);
     } finally {
-      setBusy(false);
+      if (epoch === tabEpoch.current) setBusy(false);
     }
   }
   async function importFile(e) {
     const file = e.target.files[0];
     e.target.value = "";
     if (!file) return;
+    const epoch = tabEpoch.current;
     setBusy(true);
     setError("");
     setSuccess("");
@@ -560,6 +588,7 @@ export default function QuestionnairesPage({
       if (file.size > 3_000_000)
         throw new Error("Розмір JSON повинен бути меншим за 3 МБ");
       const definition = JSON.parse(await file.text());
+      if (epoch !== tabEpoch.current) return;
       const methodic = methodics.find((m) => m.id === definition?.methodic_id);
       if (!methodic || methodic.manual_test_restriction)
         throw new Error(
@@ -568,17 +597,19 @@ export default function QuestionnairesPage({
         );
       setEditor({ manual: true, definition: manualDefinition(definition) });
     } catch (e) {
-      setError(e.message);
+      if (epoch === tabEpoch.current) setError(e.message);
     } finally {
-      setBusy(false);
+      if (epoch === tabEpoch.current) setBusy(false);
     }
   }
   async function duplicate(v) {
+    const epoch = tabEpoch.current;
     setBusy(true);
     setError("");
     try {
       if (v.authoring && v.status === "draft") {
         const draft = await api.manualDraft(v.id);
+        if (epoch !== tabEpoch.current) return;
         setEditor({
           manual: true,
           definition: draft.definition,
@@ -590,6 +621,7 @@ export default function QuestionnairesPage({
         return;
       }
       const d = await api.definition(v.id);
+      if (epoch !== tabEpoch.current) return;
       if (!["weighted_sum_v1", "weighted_sum_v2"].includes(d.scoring.engine))
         throw new Error(
           "Ця методика має спеціальний алгоритм. Нову редакцію потрібно готувати з її джерела та перевіреного адаптера, щоб зберегти норми й поправки.",
@@ -601,9 +633,9 @@ export default function QuestionnairesPage({
         checksum: v.checksum,
       });
     } catch (e) {
-      setError(e.message);
+      if (epoch === tabEpoch.current) setError(e.message);
     } finally {
-      setBusy(false);
+      if (epoch === tabEpoch.current) setBusy(false);
     }
   }
   const filtered = catalog.filter(
@@ -672,6 +704,7 @@ export default function QuestionnairesPage({
       <div className="tabbar">
         <button
           className={`tab ${tab === "attempts" ? "active" : ""}`}
+          disabled={busy}
           onClick={() => {
             changeTab("attempts");
             setSearch("");
@@ -681,6 +714,7 @@ export default function QuestionnairesPage({
         </button>
         <button
           className={`tab ${tab === "catalog" ? "active" : ""}`}
+          disabled={busy}
           onClick={() => {
             changeTab("catalog");
             setSearch("");
@@ -699,10 +733,10 @@ export default function QuestionnairesPage({
           {success}
         </p>
       )}
-      {tab === "attempts" && (
-        <>
+      {visitedAttempts && (
+        <div hidden={tab !== "attempts"}>
           <AttemptList respondentId={respondentId} refresh={refresh} />
-        </>
+        </div>
       )}
       {tab === "catalog" && workspaceEnabled && (
         <MethodicLibrary

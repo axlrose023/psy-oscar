@@ -1,3 +1,4 @@
+import StableResults from "./StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
@@ -115,7 +116,7 @@ export default function PersonProcess({
     ),
   );
   const [page, setPage] = useState(null),
-    [error, setError] = useState(""),
+    [failure, setFailure] = useState(null),
     [loadingMore, setLoadingMore] = useState(false);
   const [editingPerson, setEditingPerson] = useState(false),
     [history, setHistory] = useState(null);
@@ -170,12 +171,12 @@ export default function PersonProcess({
     fetch(respondentId, section === "history" ? filters : {})
       .then((v) => {
         if (live && current === run.current) {
-          setPage({ ...v, requestKey });
-          setError("");
+          setPage({ ...v, requestKey, respondentId });
+          setFailure(null);
         }
       })
       .catch((e) => {
-        if (live && current === run.current) setError(e.message);
+        if (live && current === run.current) setFailure({ key: requestKey, message: e.message });
       });
     return () => {
       live = false;
@@ -183,10 +184,19 @@ export default function PersonProcess({
   }, [section, filters, respondentId, requestKey]);
 
   const data = page?.requestKey === requestKey ? page : null;
+  const error = failure?.key === requestKey ? failure.message : "";
+  // Keep the action area in place while the same person's history is filtered.
+  const accessData = section !== "access" && (data || (!error && page?.respondentId === respondentId ? page : null));
   const caseReturnFocus = useRef(null);
+  const focusedCase = useRef(null);
   useEffect(() => {
-    if (data && location.state?.focusSelectionCase) caseReturnFocus.current?.focus();
-  }, [data, location.key, location.state]);
+    const id = location.state?.focusSelectionCase;
+    if (!id) focusedCase.current = null;
+    else if (data && focusedCase.current !== id && caseReturnFocus.current) {
+      caseReturnFocus.current.focus();
+      focusedCase.current = id;
+    }
+  }, [data, location.state]);
   async function more() {
     if (!data?.next || loadingMore) return;
     setLoadingMore(true);
@@ -197,9 +207,9 @@ export default function PersonProcess({
         { ...(section === "history" ? filters : {}), cursor: data.next },
       );
       if (current === run.current)
-        setPage({ ...v, requestKey, items: [...data.items, ...v.items] });
+        setPage({ ...v, requestKey, respondentId, items: [...data.items, ...v.items] });
     } catch (e) {
-      if (current === run.current) setError(e.message);
+      if (current === run.current) setFailure({ key: requestKey, message: e.message });
     } finally {
       setLoadingMore(false);
     }
@@ -214,7 +224,7 @@ export default function PersonProcess({
       });
       navigate(
         { pathname: location.pathname, search: p.toString() },
-        { replace: true, state: location.state },
+        { replace: true, preventScrollReset: true, state: location.state },
       );
     }
   }
@@ -347,41 +357,6 @@ export default function PersonProcess({
             </button>
           </div>
         </header>
-        {!!person && data && !data.can_view_summary && !data.can_view_testing_report && (
-          <GuideSlot goals="person-report" number={4} person={respondentId} bindRecord record="person" recordId={respondentId}
-            action="У цій картці звіт недоступний. Перевірте закріплення й доступ до даних людини." />
-        )}
-        {(data?.can_view_summary || data?.can_view_testing_report) && (
-          <nav className="care-actions" aria-label="Звіти про людину">
-            <GuideSlot goals="person-report" number={4} person={respondentId} bindRecord record="person" recordId={respondentId}
-              target={data.can_view_testing_report ? "report.testing" : "report.summary"}
-              action={data.can_view_testing_report && data.can_view_summary ? "Оберіть «Звіт за тестуванням» або «Зведений звіт респондента»."
-                : data.can_view_testing_report ? "Натисніть «Звіт за тестуванням»." : "Натисніть «Зведений звіт респондента»."} />
-            {data.can_view_summary && (
-              <button
-                data-guide="report.summary" className="text-btn"
-                onClick={() =>
-                  go("/respondents/" + respondentId + "/report/summary")
-                }
-              >
-                Зведений звіт респондента
-              </button>
-            )}
-            {data.can_view_testing_report && (
-              <button
-                data-guide="report.testing" className="text-btn"
-                onClick={() => go("/respondents/" + respondentId + "/report")}
-              >
-                Звіт за тестуванням
-              </button>
-            )}
-          </nav>
-        )}
-        {section === "work" && data?.can_open_selection && onOpenSelection && (
-          <div className="care-actions">
-            <SelectionJournalButton respondentId={respondentId} section={section} onOpen={onOpenSelection} />
-          </div>
-        )}
         {personError && <p role="alert">{personError}</p>}
         <nav id={workScope + "-tabs"} className="person-section-tabs" aria-label="Розділи КПС">
           {Object.entries(sections).map(([k, label]) => (
@@ -396,6 +371,41 @@ export default function PersonProcess({
             </button>
           ))}
         </nav>
+        {!!person && data && !data.can_view_summary && !data.can_view_testing_report && (
+          <GuideSlot goals="person-report" number={4} person={respondentId} bindRecord record="person" recordId={respondentId}
+            action="У цій картці звіт недоступний. Перевірте закріплення й доступ до даних людини." />
+        )}
+        {(accessData?.can_view_summary || accessData?.can_view_testing_report) && (
+          <nav className="care-actions" aria-label="Звіти про людину">
+            <GuideSlot goals="person-report" number={4} person={respondentId} bindRecord record="person" recordId={respondentId}
+              enabled={!!data} target={accessData.can_view_testing_report ? "report.testing" : "report.summary"}
+              action={accessData.can_view_testing_report && accessData.can_view_summary ? "Оберіть «Звіт за тестуванням» або «Зведений звіт респондента»."
+                : accessData.can_view_testing_report ? "Натисніть «Звіт за тестуванням»." : "Натисніть «Зведений звіт респондента»."} />
+            {accessData.can_view_summary && (
+              <button
+                data-guide="report.summary" className="text-btn" disabled={!data}
+                onClick={() =>
+                  go("/respondents/" + respondentId + "/report/summary")
+                }
+              >
+                Зведений звіт респондента
+              </button>
+            )}
+            {accessData.can_view_testing_report && (
+              <button
+                data-guide="report.testing" className="text-btn" disabled={!data}
+                onClick={() => go("/respondents/" + respondentId + "/report")}
+              >
+                Звіт за тестуванням
+              </button>
+            )}
+          </nav>
+        )}
+        {section === "work" && accessData?.can_open_selection && onOpenSelection && (
+          <div className="care-actions">
+            <SelectionJournalButton respondentId={respondentId} section={section} disabled={!data} onOpen={onOpenSelection} />
+          </div>
+        )}
         {section === "access" ? (
           <div className="care-stack">
             {person && (
@@ -475,9 +485,12 @@ export default function PersonProcess({
           <>
             {section === "history" && (
               <div className="person-filters">
+                <GuideSlot ambient goals="people" enabled={!guidance?.run} number={null}
+                  target="history.kind" action="Оберіть тип запису або період і відкрийте потрібний запис в історії." />
                 <label>
                   Тип запису
                   <select
+                    data-guide="history.kind"
                     className="select"
                     value={filters.kind || ""}
                     onChange={(e) => filter("kind", e.target.value)}
@@ -521,6 +534,7 @@ export default function PersonProcess({
                 </label>
               </div>
             )}
+            <StableResults className="person-results" pending={!data && !error}>
             {error && (
               <div className="ef-error" role="alert">
                 {error}{" "}
@@ -607,11 +621,12 @@ export default function PersonProcess({
                 Показати ще
               </button>
             )}
+            </StableResults>
           </>
         )}
-        {section !== "access" && data && (
+        {accessData && (
           <div>
-          <GuideSlot goals="adapt" person={respondentId} enabled={data.can_view_care} target="person.other"
+          <GuideSlot goals="adapt" person={respondentId} enabled={!!data?.can_view_care} target="person.other"
             action="Розкрийте «Документи та інші дії» й виберіть «Адаптація»." />
           <details className="person-other">
             <summary data-guide="person.other">Документи та інші дії</summary>
@@ -619,11 +634,11 @@ export default function PersonProcess({
               {Object.entries(tools)
                 .filter(
                   ([k]) =>
-                    !["adaptation", "care"].includes(k) || data.can_view_care,
+                    !["adaptation", "care"].includes(k) || accessData.can_view_care,
                 )
                 .map(([k, t]) => (
                   <button
-                    className="text-btn"
+                    className="text-btn" disabled={!data}
                     key={k}
                     onClick={() => openLegacy(k)}
                   >

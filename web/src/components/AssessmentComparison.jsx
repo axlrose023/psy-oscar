@@ -75,7 +75,7 @@ export default function AssessmentComparison({ attempts, unit, onOpen }) {
           </p>
           {features.charts && (
             <div className="comparison-chart-scroll qt-no-print">
-              <Suspense fallback={<p role="status">Завантаження профілів…</p>}>
+              <Suspense fallback={<div className="comparison-chart chart-loading" role="status">Завантаження профілів…</div>}>
                 <Chart
                   rows={rows}
                   firstLabel={date(first.submitted_at)}

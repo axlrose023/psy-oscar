@@ -1,4 +1,6 @@
 import { editionLabel } from "../lib/test-labels.js";
+import { GuideSlot } from "../help/Guidance.jsx";
+import { useGuidance } from "../help/guidance-context.js";
 import { useEffect, useState, lazy, Suspense } from "react";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
@@ -16,6 +18,7 @@ const validities = {
   invalid: "Ознаки недостовірності",
 };
 export default function DossierDynamics({ respondentId, onOpen }) {
+  const guidance = useGuidance();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const location = useLocation();
   const [params, setParams] = useSearchParams();
@@ -37,7 +40,7 @@ export default function DossierDynamics({ respondentId, onOpen }) {
           else next.delete("compare");
           return next;
         },
-        { replace: true },
+        { replace: true, preventScrollReset: true, state: location.state },
       );
   }
   const { features } = useUiFeatures();
@@ -140,9 +143,13 @@ export default function DossierDynamics({ respondentId, onOpen }) {
         достовірності зберігаються; відсутній показник не замінюється нулем.
       </p>
       <div className="qt-toolbar">
+        <GuideSlot ambient goals="test" enabled={!guidance?.run} detailsTopic="results" number={null}
+          target="dynamics.method" action={view === "comparison" ? "Оберіть методику й два завершені тестування для порівняння."
+            : "Оберіть методику, редакцію та шкалу, щоб переглянути зміни результатів."} />
         <label className="field">
           <span className="field-label">Методика, редакція та норми</span>
           <select
+            data-guide="dynamics.method"
             className="select"
             value={key(group)}
             onChange={(e) => {
@@ -216,7 +223,7 @@ export default function DossierDynamics({ respondentId, onOpen }) {
       ) : (
         <>
           {features.charts && (
-            <Suspense fallback={<p role="status">Завантаження графіка…</p>}>
+            <Suspense fallback={<div className="ready-dynamics-chart dynamics-chart-loading" role="status">Завантаження графіка…</div>}>
               <InteractiveDynamicsChart
                 points={points}
                 scaleLabel={scale.label}

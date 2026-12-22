@@ -13,7 +13,9 @@ export default function StableResults({ pending, className = "", children }) {
       return;
     }
     node.style.minHeight = "";
-    const measure = () => { height.current = node.getBoundingClientRect().height; };
+    const measure = () => {
+      if (node.getClientRects().length) height.current = node.getBoundingClientRect().height;
+    };
     measure();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measure);

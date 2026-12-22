@@ -1,3 +1,4 @@
+import StableResults from "./StableResults.jsx";
 import { useEffect, useRef, useState } from "react";
 import { validRecoveryAttendance } from "../lib/recovery.js";
 import { StatusBadge } from "./StatusBadge.jsx";
@@ -5,47 +6,54 @@ import { recovery } from "../api/index.js";
 import { formatPlanningDate } from "../lib/planning-calendar.js";
 import { fmtKyivDateTime, pickerLabel } from "../lib/people.js";
 
-export function RecoveryHistory({ person, id, onOpen, onNew }) {
+export function RecoveryHistory({ person, id, revision = 0, onOpen, onNew }) {
   const [state, setState] = useState(null);
   const [retry, setRetry] = useState(0);
   const [pages, setPages] = useState({ upcoming: 0, completed: 0 });
+  const key = JSON.stringify([id, pages, retry, revision]);
+  const current = state?.key === key ? state : null;
+  const known = current || (state?.id === id && !state.error ? state : null);
   useEffect(() => {
     let active = true;
     recovery.history(id, { limit: 20, upcoming_offset: pages.upcoming * 20, completed_offset: pages.completed * 20 }).then((value) => {
-      if (active) setState({ id, pages, ...value });
+      if (active) setState({ key, id, ...value });
     }).catch((e) => {
-      if (active) setState({ id, pages, error: e.message });
+      if (active) setState({ key, id, error: e.message });
     });
     return () => { active = false; };
-  }, [id, pages, retry]);
+  }, [id, pages, key]);
 
-  if (state?.id !== id || state.pages !== pages) return <p role="status">Завантаження зустрічей відновлення…</p>;
-  if (state.error) return <p role="alert">{state.error} <button type="button" className="text-btn" onClick={() => setRetry(n => n + 1)}>Повторити</button></p>;
 
   return (
     <section className="ef-block recovery-history">
       <div className="workspace-section-head">
         <h3>Відновлення</h3>
-        {state.can_create && onNew && <button className="btn small" onClick={() => onNew({
+        {known?.can_create && onNew && <button className="btn small" disabled={!current} onClick={() => onNew({
           id, label: pickerLabel(person), unit: person?.department, personnel_category: person?.personnel_category,
         })}>Запланувати відновлення</button>}
       </div>
-      {[[state.upcoming || [], "Заплановані та відкриті", "upcoming"], [state.items, "Підтверджена участь", "completed"]].map(([rows, title, group]) =>
+      <StableResults pending={!current}>
+      {!current && <p role="status">Завантаження зустрічей відновлення…</p>}
+      {current?.error && <p role="alert">{current.error} <button type="button" className="text-btn" onClick={() => setRetry(n => n + 1)}>Повторити</button></p>}
+      {current && !current.error && <>
+      {[[current.upcoming || [], "Заплановані та відкриті", "upcoming"], [current.items, "Підтверджена участь", "completed"]].map(([rows, title, group]) =>
         (rows.length > 0 || pages[group] > 0) && <div key={title}>
           <h4>{title}</h4>
           {rows.map(item => <button type="button" key={item.id} className="care-row recovery-row" onClick={() => onOpen(item.id)}>
             <span>{formatPlanningDate(item.date)}</span><strong>{item.label}</strong>{item.status && <StatusBadge status={item.status} />}
           </button>)}
-          {(pages[group] > 0 || state["more_" + group]) && (
+          {(pages[group] > 0 || current["more_" + group]) && (
             <nav className="catalog-actions" aria-label={title}>
               <button className="btn ghost small" disabled={!pages[group]} onClick={() => setPages({ ...pages, [group]: pages[group] - 1 })}>Назад</button>
               <span>Сторінка {pages[group] + 1}</span>
-              <button className="btn ghost small" disabled={!state["more_" + group]} onClick={() => setPages({ ...pages, [group]: pages[group] + 1 })}>Далі</button>
+              <button className="btn ghost small" disabled={!current["more_" + group]} onClick={() => setPages({ ...pages, [group]: pages[group] + 1 })}>Далі</button>
             </nav>
           )}
         </div>
       )}
-      {!state.items.length && !state.upcoming?.length && <p className="hint">Зустрічей відновлення поки немає.</p>}
+      {!current.items.length && !current.upcoming?.length && <p className="hint">Зустрічей відновлення поки немає.</p>}
+      </>}
+      </StableResults>
     </section>
   );
 }

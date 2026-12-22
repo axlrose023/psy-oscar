@@ -1,14 +1,15 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { feedbackSession, productFeedbackApi } from "../src/api/index.js";
 import { FeedbackButton, FeedbackDashboardInvite, ProductFeedback } from "../src/components/ProductFeedback.jsx";
+import FeedbackInbox from "../src/pages/FeedbackInbox.jsx";
 import useOverlayAccessibility from "../src/hooks/useOverlayAccessibility.js";
 
 vi.mock("../src/api/index.js", () => ({
   feedbackSession: vi.fn(),
-  productFeedbackApi: { submit: vi.fn() },
+  productFeedbackApi: { submit: vi.fn(), inbox: vi.fn() },
 }));
 
 beforeEach(() => {
@@ -40,6 +41,22 @@ function App({ binding = "owner-a", accountId = "psychologist-a", dashboard }) {
     <Harness binding={binding} accountId={accountId} dashboard={dashboard} />
   </MemoryRouter>;
 }
+
+it("keeps the inbox header in place and shows only the selected page of feedback", async () => {
+  let finish;
+  productFeedbackApi.inbox.mockResolvedValueOnce({ items: [{ id: "first", module: "calendar", message: "Перший відгук", created_at: "2026-12-10T10:00:00Z" }], next_cursor: "older" })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const user = userEvent.setup();
+  render(<FeedbackInbox />);
+  await screen.findByText("Перший відгук");
+  const heading = screen.getByRole("heading", { name: "Вхідні Oscar" });
+  await user.click(screen.getByRole("button", { name: "Наступна сторінка" }));
+  expect(screen.getByRole("heading", { name: "Вхідні Oscar" })).toBe(heading);
+  expect(screen.queryByText("Перший відгук")).toBeNull();
+  expect(screen.getByText("Завантажуємо відгуки…").closest("[aria-busy=true]")).toBeTruthy();
+  await act(async () => finish({ items: [], next_cursor: null }));
+  await screen.findByText("Відгуків поки немає.");
+});
 
 it("retains an uncertain draft, retries exactly and restores focus after success", async () => {
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{ width: 1, height: 1 }]);

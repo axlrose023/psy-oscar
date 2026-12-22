@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { useEffect, useState } from "react";
 import { productFeedbackApi } from "../api/index.js";
 import { feedbackModules } from "../lib/product-feedback.js";
@@ -42,6 +43,7 @@ export default function FeedbackInbox() {
       <header className="process-page-head">
         <h1>Вхідні Oscar</h1>
       </header>
+      <StableResults pending={!current}>
       {!current && <p role="status">Завантажуємо відгуки…</p>}
       {current?.error && (
         <>
@@ -87,6 +89,7 @@ export default function FeedbackInbox() {
           </button>
         </nav>
       )}
+      </StableResults>
     </div>
   );
 }

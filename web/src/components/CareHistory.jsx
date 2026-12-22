@@ -1,3 +1,4 @@
+import StableResults from "./StableResults.jsx";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
@@ -103,30 +104,28 @@ export function AppointmentForm({
     </form>
   );
 }
-export function CareHistory({ respondentId, onOpen }) {
+export function CareHistory({ respondentId, revision = 0, onOpen }) {
   const [offset, setOffset] = useState(0),
-    [page, setPage] = useState(null),
-    [err, setErr] = useState(""),
+    [response, setResponse] = useState(null),
     [creating, setCreating] = useState(false);
+  const key = `${respondentId}:${offset}:${revision}`;
+  const current = response?.key === key ? response : null;
+  const page = current?.data;
+  const known = page || (response?.respondentId === respondentId && !current?.error ? response?.data : null);
   useEffect(() => {
     let live = true;
     care
       .history(respondentId, offset)
       .then((v) => {
-        if (live) {
-          setPage(v);
-          setErr("");
-        }
+        if (live) setResponse({ key, respondentId, data: v });
       })
       .catch((e) => {
-        if (live) setErr(e.message);
+        if (live) setResponse({ key, respondentId, error: e.message });
       });
     return () => {
       live = false;
     };
-  }, [respondentId, offset]);
-  if (err) return <p role="alert">{err}</p>;
-  if (!page) return <p role="status">Завантаження прийомів…</p>;
+  }, [respondentId, offset, key]);
   const appointment = (r) => (
     <>
       <span>
@@ -139,27 +138,31 @@ export function CareHistory({ respondentId, onOpen }) {
     <section className="care-stack">
       <div className="dossier-section-heading">
         <h2>Супровід</h2>
-        <GuideSlot ambient goals="visit plan" number={3} person={respondentId} enabled={!creating}
-          record="person" recordId={respondentId} bindRecord target={page.can_write ? "visit.new" : undefined}
-          action={page.can_write ? "Відкрийте наявний прийом або натисніть «Додати прийом»." : "Перевірте наявні прийоми й закріплення ПсС."} />
-        <GuideTrigger topic="visit" capabilities={{ startVisit: page.can_write }} />
-        {page.can_write && !creating && (
+        <GuideSlot ambient goals="visit plan" number={3} person={respondentId} enabled={!creating && !!page}
+          record="person" recordId={respondentId} bindRecord target={page?.can_write ? "visit.new" : undefined}
+          action={page?.can_write ? "Відкрийте наявний прийом або натисніть «Додати прийом»." : "Перевірте наявні прийоми й закріплення ПсС."} />
+        <GuideTrigger topic="visit" capabilities={{ startVisit: page?.can_write }} />
+        {known?.can_write && !creating && (
           <button
             className="btn primary small"
-            data-guide="visit.new"
+            data-guide="visit.new" disabled={!page}
             onClick={() => setCreating(true)}
           >
             Додати прийом
           </button>
         )}
       </div>
-      {creating && (
+      {creating && known?.can_write && (
         <AppointmentForm
           respondentId={respondentId}
           onOpen={onOpen}
           onCancel={() => setCreating(false)}
         />
       )}
+      <StableResults className="care-stack" pending={!current}>
+      {current?.error && <p role="alert">{current.error}</p>}
+      {!current && <p role="status">Завантаження прийомів…</p>}
+      {page && <>
       {page.next && (
         <div className="care-card">
           <h3>Найближчий контакт</h3>
@@ -195,6 +198,8 @@ export function CareHistory({ respondentId, onOpen }) {
           </button>
         </div>
       )}
+      </>}
+      </StableResults>
     </section>
   );
 }

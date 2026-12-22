@@ -3,6 +3,7 @@ import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
+import StableResults from "./StableResults.jsx";
 import FilePicker from "./FilePicker.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import { DraftStatus } from "./ProfessionalDraft.jsx";
@@ -534,6 +535,7 @@ function StageRow({ stage, period, expanded, documentId, guiding, onGuideStage, 
           </>
         )}
       </summary>
+      <StableResults className="care-stack" pending={open && applicable && !ready && !err}>
       {err && <p role="alert">{err}</p>}
       {applicable &&
         (open || loaded) &&
@@ -549,6 +551,7 @@ function StageRow({ stage, period, expanded, documentId, guiding, onGuideStage, 
         ) : (
           <p role="status">Завантаження етапу…</p>
         ))}
+      </StableResults>
     </details>
   );
 }
@@ -689,7 +692,7 @@ function Extra({ p, done, cancel }) {
     </form>
   );
 }
-export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
+export function AdaptationSection({ respondentId, periodId, revision = 0, onOpenEvent }) {
   const [pickedStage, setPickedStage] = useState(null);
   const guidance = useGuidance();
   const [data, setData] = useState(null),
@@ -737,7 +740,7 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
       live = false;
       window.removeEventListener("oscar:day-updated", refresh);
     };
-  }, [load, retry]);
+  }, [load, retry, revision]);
   async function reload(updated) {
     if (updated?.id) {
       setData((d) => ({
@@ -893,8 +896,11 @@ export function AdaptationQueue({ initiallyOpen = false }) {
   const [open, setOpen] = useState(initiallyOpen || !!previous),
     [view, setView] = useState(previous?.view || "all"),
     [offset, setOffset] = useState(previous?.offset || 0),
-    [data, setData] = useState(null),
-    [err, setErr] = useState("");
+    [response, setResponse] = useState(null);
+  const key = `${view}:${offset}`;
+  const current = response?.key === key ? response : null;
+  const data = current?.data;
+  const err = current?.error;
   const navigate = useNavigate();
   useEffect(() => {
     if (!open) return;
@@ -902,26 +908,21 @@ export function AdaptationQueue({ initiallyOpen = false }) {
     adaptation
       .queue(view, offset)
       .then((v) => {
-        if (live) {
-          setData(v);
-          setErr("");
-        }
+        if (live) setResponse({ key, data: v });
       })
       .catch((e) => {
-        if (live) setErr(e.message);
+        if (live) setResponse({ key, error: e.message });
       });
     return () => {
       live = false;
     };
-  }, [open, view, offset]);
+  }, [open, view, offset, key]);
   return (
     <div>
     <GuideSlot ambient goals="adapt" number={1} target={open ? undefined : "adapt.queue"}
       action={!open ? "Розкрийте «Строки адаптації»."
         : err ? "Перевірте завантаження черги."
-        : data?.items.length ? "Виберіть рядок потрібної людини й етапу."
-        : data ? "У цьому відборі немає етапів. Змініть період або відкрийте «Адаптація» в досьє."
-        : "Зачекайте, поки відкриється список."} />
+        : "Оберіть період і відкрийте рядок потрібної людини й етапу."} />
     <details
       className="care-card"
       open={open}
@@ -936,7 +937,6 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           onChange={(e) => {
             setView(e.target.value);
             setOffset(0);
-            setData(null);
           }}
         >
           <option value="all">Усі відкриті етапи</option>
@@ -946,7 +946,9 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           <option value="overdue">Прострочені</option>
         </select>
       </label>
+      <StableResults className="care-stack" pending={open && !current}>
       {err && <p role="alert">{err}</p>}
+      {open && !current && <p role="status" className="hint">Завантаження черги…</p>}
       {data?.items.map((s) => (
         <button
           key={s.period_id + s.stage}
@@ -975,6 +977,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           </button>
         </div>
       )}
+      </StableResults>
     </details>
     </div>
   );

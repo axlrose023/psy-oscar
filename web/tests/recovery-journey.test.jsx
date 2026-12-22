@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { recovery } from "../src/api/index.js";
 import { RecoveryHistory, RecoveryFields } from "../src/components/Recovery.jsx";
 
@@ -26,6 +26,22 @@ it("retries the same dossier and opens a planned meeting from its own section", 
   expect(screen.getByRole("button", { name: /Особиста зустріч/ }).parentElement.querySelector("h4").textContent).toBe("Підтверджена участь");
   fireEvent.click(screen.getByRole("button", { name: "Запланувати відновлення" }));
   expect(onNew).toHaveBeenCalledWith(expect.objectContaining({ id: "person", unit: "Група", personnel_category: "contract" }));
+});
+
+it("retains the recovery heading during pagination and removes rows from the earlier page", async () => {
+  let finish;
+  vi.spyOn(recovery, "history").mockResolvedValueOnce({ can_create: true, more_upcoming: true, upcoming: [{ id: "first", date: "2026-09-10", label: "Перша зустріч" }], items: [] })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<RecoveryHistory id="person" onOpen={vi.fn()} onNew={vi.fn()} />);
+  await screen.findByRole("button", { name: /Перша зустріч/ });
+  const heading = screen.getByRole("heading", { name: "Відновлення" });
+  fireEvent.click(screen.getByRole("button", { name: "Далі" }));
+  expect(screen.getByRole("heading", { name: "Відновлення" })).toBe(heading);
+  expect(screen.queryByRole("button", { name: /Перша зустріч/ })).toBeNull();
+  expect(screen.getByText("Завантаження зустрічей відновлення…").closest("[aria-busy=true]")).toBeTruthy();
+  await act(async () => finish({ can_create: true, upcoming: [{ id: "second", date: "2026-09-20", label: "Наступна зустріч" }], items: [] }));
+  await screen.findByRole("button", { name: /Наступна зустріч/ });
+  expect(screen.getByText("Сторінка 2")).toBeTruthy();
 });
 
 it("allows a correction only with a reason and a count covering the confirmed group", () => {

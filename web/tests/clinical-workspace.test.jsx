@@ -50,7 +50,7 @@ vi.mock("../src/api/index.js", () => ({
     assign: vi.fn(),
     personAssessments: vi.fn(),
   },
-  questionnaires: { assign: vi.fn(), catalog: vi.fn() },
+  questionnaires: { assign: vi.fn(), catalog: vi.fn(), list: vi.fn() },
   testing: { dossier: vi.fn(), listMethodics: vi.fn() },
   users: { get: vi.fn() },
   supervised: { current: vi.fn(), next: vi.fn() },
@@ -194,6 +194,23 @@ it("switches from a single assignment already in the catalogue to the set with i
   expect(screen.getByLabelText("Напрям роботи").value).toBe("screening");
   expect(screen.getByLabelText("Таблиця норм", { exact: true }).value).toBe("men");
   expect(workflow.assign).not.toHaveBeenCalled();
+});
+
+it("keeps the testing tabs mounted and reuses the loaded catalogue and assignments", async () => {
+  questionnaires.catalog.mockResolvedValue([version]);
+  questionnaires.list.mockResolvedValue({ items: [], total: 0 });
+  testing.listMethodics.mockResolvedValue([methodic]);
+  const user = userEvent.setup();
+  page(<QuestionnairesPage currentUser={{ role: "psychologist" }} />);
+  const initial = await screen.findByText("Тестувань не знайдено");
+  const catalogTab = screen.getByRole("button", { name: "Каталог методик" });
+  await user.click(catalogTab);
+  await screen.findByText(methodic.name, { exact: true });
+  expect(screen.getByRole("button", { name: "Каталог методик" })).toBe(catalogTab);
+  await user.click(screen.getByRole("button", { name: "Призначення", exact: true }));
+  expect(screen.getByText("Тестувань не знайдено")).toBe(initial);
+  expect(questionnaires.catalog).toHaveBeenCalledTimes(1);
+  expect(questionnaires.list).toHaveBeenCalledTimes(1);
 });
 
 it("keeps other saved sets usable when an edition has been archived", async () => {

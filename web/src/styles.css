@@ -2348,8 +2348,8 @@ tr:hover .row-actions { opacity: 1; }
 .person-process-heading small, .person-data dt, .person-record small { display: block; color: var(--text-dim); font-size: 13px; }
 .person-process-heading small { margin-bottom: 4px; }
 .person-section-tabs { display: flex; flex-wrap: wrap; gap: 2px 8px; border-bottom: 1px solid var(--line); }
-.person-section-tabs button { font: inherit; background: transparent; padding: 8px 8px 9px; border: 0; border-bottom: 3px solid transparent; color: var(--text-dim); }
-.person-section-tabs button[aria-current] { border-bottom-color: var(--olive); color: var(--text-bright); font-weight: 600; }
+.person-section-tabs button { font: inherit; font-weight: 500; background: transparent; padding: 8px 8px 9px; border: 0; border-bottom: 3px solid transparent; color: var(--text-dim); }
+.person-section-tabs button[aria-current] { border-bottom-color: var(--olive); color: var(--text-bright); }
 .person-process button:focus-visible, .person-process summary:focus-visible, .person-record:focus-visible { outline: 2px solid var(--olive); outline-offset: 2px; }
 .person-records { padding: 0; margin: 0; list-style: none; }
 .person-record { width: 100%; display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) max-content 16px; gap: 12px; font: inherit; text-align: start; color: inherit; border: 0; border-bottom: 1px solid var(--line); background: transparent; padding: 12px 8px; text-decoration: none; }

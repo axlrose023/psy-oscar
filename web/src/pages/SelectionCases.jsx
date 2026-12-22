@@ -403,7 +403,7 @@ export function CaseJournal() {
   const ownerFilter = params.get("owner") || "";
   const review = params.get("review") || "";
   const query = params.toString();
-  const request = location.key + ":" + attempt;
+  const request = JSON.stringify([person, ownerFilter, state, since, until, offset, review, attempt]);
   const list = result?.request === request ? result.list : null;
   const err = result?.request === request ? result.error : "";
   const latestList = result?.latestList;

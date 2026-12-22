@@ -1,3 +1,4 @@
+import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { countedNoun, editionLabel } from "../lib/test-labels.js";
 import { useEffect, useRef, useState } from "react";
@@ -767,6 +768,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       <p className="report-print-instruction">
         Щоб надрукувати звіт, оберіть результати у формі «Підготувати до друку».
       </p>
+      <StableResults pending={!ready && !error && !detailError && !invalidPeriod}>
       {invalidPeriod && (
         <p role="alert" className="ef-error">
           Початок періоду має передувати завершенню.
@@ -824,6 +826,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           </footer>
         </>
       )}
+      </StableResults>
     </div>
   );
 }

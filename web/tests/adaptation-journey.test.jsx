@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { adaptation } from "../src/api/index.js";
 import { AdaptationQueue, AdaptationRegister } from "../src/components/Adaptation.jsx";
@@ -55,6 +55,23 @@ it("keeps the registered number visible after the clerk completes the final pack
   expect((await screen.findByRole("status")).textContent).toContain("А-12");
   expect(screen.queryByRole("button", { name: /Приклад/ })).toBeNull();
   expect(issue).toHaveBeenCalledWith("p1", "s1", expect.objectContaining({ scan_id: "packet", number: "А-12" }));
+});
+
+it("keeps the adaptation filter mounted while replacing rows for the selected period", async () => {
+  let finish;
+  vi.spyOn(adaptation, "queue").mockResolvedValueOnce({ items: [{ id: "s1", period_id: "p1", person: "Попередній етап", stage: 1, status: "due" }] })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const router = createMemoryRouter([{ path: "/", element: <AdaptationQueue initiallyOpen /> }]);
+  render(<RouterProvider router={router} />);
+  await screen.findByRole("button", { name: /Попередній етап/ });
+  const filter = screen.getByRole("combobox");
+  fireEvent.change(filter, { target: { value: "overdue" } });
+  expect(screen.getByRole("combobox")).toBe(filter);
+  expect(screen.queryByRole("button", { name: /Попередній етап/ })).toBeNull();
+  expect(screen.getByText("Завантаження черги…").closest("[aria-busy=true]")).toBeTruthy();
+  await act(async () => finish({ items: [] }));
+  await screen.findByText("Етапів за цим відбором немає.");
+  expect(filter.value).toBe("overdue");
 });
 
 it("labels an adaptation meeting with the name supplied by the calendar", () => {

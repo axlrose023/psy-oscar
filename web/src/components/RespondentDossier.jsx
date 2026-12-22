@@ -226,7 +226,7 @@ function LegacyDossier({
               )}
               {!data.can_assign_questionnaires && (
                 <div>
-                  <GuideSlot ambient goals="test" person={respondentId} enabled={tab !== "access"}
+                  <GuideSlot ambient={tab === "overview" || tab === "attempts"} goals="test" person={respondentId} enabled={tab !== "access"}
                     record="person" recordId={respondentId} bindRecord target="person.test-access" detailsTopic="people"
                     action="Відкрийте «Переглянути закріплення» і звірте чинний строк." />
                   <p className="hint">
@@ -273,7 +273,7 @@ function LegacyDossier({
               </dl>
             </aside>
             <div className="dossier-workspace">
-              <GuideSlot ambient goals="visit plan" number={3} person={respondentId} enabled={tab !== "care"}
+              <GuideSlot ambient={tab === "overview"} goals="visit plan" number={3} person={respondentId} enabled={tab !== "care"}
                 target="dossier.care" action="Відкрийте «Супровід» у досьє." />
               <GuideSlot goals="adapt" number={2} person={respondentId} enabled={tab !== "adaptation"}
                 target="dossier.adaptation" action="Відкрийте «Адаптація» у досьє." />
@@ -324,7 +324,8 @@ function LegacyDossier({
                   )}
                 {tab === "adaptation" && data.can_view_care && (
                   <AdaptationSection
-                    key={respondentId + calendarRevision}
+                    key={respondentId}
+                    revision={calendarRevision}
                     respondentId={respondentId}
                     onOpenEvent={onOpenEvent}
                   />
@@ -332,7 +333,8 @@ function LegacyDossier({
                 {tab === "care" && data.can_view_care && (
                   <>
                     <CareHistory
-                      key={respondentId + calendarRevision}
+                      key={respondentId}
+                      revision={calendarRevision}
                       respondentId={respondentId}
                       onOpen={(id, subject = "visits") => {
                         if (!fullPage) onClose();
@@ -345,7 +347,8 @@ function LegacyDossier({
                       }}
                     />
                     <RecoveryHistory
-                      key={"recovery" + respondentId + calendarRevision}
+                      key={"recovery" + respondentId}
+                      revision={calendarRevision}
                       person={p}
                       id={respondentId}
                       onOpen={onOpenEvent}

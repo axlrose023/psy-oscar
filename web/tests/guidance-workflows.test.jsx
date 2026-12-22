@@ -1,6 +1,6 @@
 import { useLayoutEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
@@ -113,6 +113,22 @@ it("offers retry for an unavailable assignment list before suggesting a manager"
   expect(hint().queryByText(/керівника/)).toBeNull();
   await user.click(button("Спробувати ще раз"));
   await hint().findByText(/уповноваженого керівника/);
+});
+
+it("keeps the person tabs and report controls mounted while loading filtered history", async () => {
+  let finish;
+  const history = { items: [], can_view_summary: true, can_view_testing_report: true };
+  vi.spyOn(testing, "history").mockResolvedValueOnce(history)
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const user = open(<PersonProcess respondentId="person" currentUser={psychologist} presentation="page" activeTab="history" />, "person-report");
+  const report = await screen.findByRole("button", { name: "Звіт за тестуванням" });
+  const tab = button("Історія");
+  await user.selectOptions(screen.getByLabelText("Тип запису"), "visit");
+  expect(button("Історія")).toBe(tab);
+  expect(button("Звіт за тестуванням")).toBe(report);
+  expect(report.disabled).toBe(true);
+  await act(async () => finish(history));
+  expect(report.disabled).toBe(false);
 });
 
 it("keeps the screening step on the named participants and uses the selected person", async () => {

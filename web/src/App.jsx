@@ -580,7 +580,7 @@ export default function App() {
               ) : (
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
                   <QuestionnairesPage
-                    key={`${params.get("respondent") || "all"}-${params.get("event") || ""}-${params.get("tab") || "attempts"}`}
+                    key={`${params.get("respondent") || "all"}-${params.get("event") || ""}`}
                     currentUser={currentUser}
                     respondentId={params.get("respondent") || undefined}
                     initialTab={params.get("tab")}
