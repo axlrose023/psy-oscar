@@ -457,11 +457,11 @@ export function RespondentForm({
             </label>
           </div>
 
+          <GuideSlot goals="person-new" enabled={isNew && !missingField && !savedRespondent && !error && !saving && !readingPhoto} number={4}
+            target="person.create" action="Звірте введені дані. Натисніть «Створити й відкрити досьє»." />
           <div className="drawer-footer">
             <div />
             <div className="actions">
-              <GuideSlot goals="person-new" enabled={isNew && !missingField && !savedRespondent && !error && !saving && !readingPhoto} number={4}
-                target="person.create" action="Звірте введені дані. Натисніть «Створити й відкрити досьє»." />
               <button
                 type="button"
                 className="btn ghost"

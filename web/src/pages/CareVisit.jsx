@@ -408,6 +408,11 @@ function CareEditor({ initial, user, onOpenEvent }) {
   }
   const guideCanComplete = visitGuideTarget === "visit.complete" || visitGuideTarget === "visit.conclusion";
   const guideNeedsSave = !v.revision || (dirty && !guideCanComplete && visitGuideTarget !== "visit.save");
+  const canScheduleContact = !closed && v.revision > 0 && !follow && !v.next_id;
+  const blockedActions = [canScheduleContact && "запланувати наступний контакт", canAssign && "призначити тестування"]
+    .filter(Boolean).join(" або ");
+  const pendingSave = dirty && planChanged ? "Збережіть запис прийому та план допомоги"
+    : dirty ? "Спочатку збережіть запис прийому" : "Збережіть план допомоги";
   const planEnded = v.plan && v.plan.notes.state !== "active";
   const planLocked = closed || (!!v.plan && v.plan.notes.state !== "active");
   const visitDraft = useProfessionalDraft(
@@ -882,8 +887,8 @@ function CareEditor({ initial, user, onOpenEvent }) {
           </ul>
         </section>
       )}
-      {canAssign && (dirty || planChanged) && (
-        <p className="hint">Збережіть зміни, щоб призначити тестування.</p>
+      {blockedActions && (dirty || planChanged) && (
+        <p className="hint">{pendingSave}, щоб {blockedActions}.</p>
       )}
       <div className="care-actions">
         <GuideSlot goals="visit" number={null} targetScope={visitScope + "-body"} visit={v.event_id} record="visit" recordId={v.event_id} bindRecord
@@ -926,9 +931,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
             Відкрити наступний контакт
           </button>
         ) : (
-          !closed &&
-          v.revision > 0 &&
-          !follow && (
+          canScheduleContact && (
             <button
               className="btn ghost"
               disabled={dirty || planChanged}

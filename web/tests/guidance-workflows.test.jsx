@@ -4,7 +4,10 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { assignments, care, events, questionnaires, testing, users, workspace } from "../src/api/index.js";
+import { adaptation, assignments, care, events, questionnaires, selection, testing, users, workspace } from "../src/api/index.js";
+import { AdaptationSection } from "../src/components/Adaptation.jsx";
+import { ResponsibilityPage } from "../src/components/SubjectTransfer.jsx";
+import { CaseJournal } from "../src/pages/SelectionCases.jsx";
 import EventForm from "../src/components/EventForm.jsx";
 import PersonProcess from "../src/components/PersonProcess.jsx";
 import CareVisit from "../src/pages/CareVisit.jsx";
@@ -265,4 +268,108 @@ it("focuses the first missing required field for a family record before suggesti
   await hint().findByText(/Заповніть поле «Підстава зміни»/);
   await user.type(screen.getByLabelText("Підстава зміни"), "Навчальна підстава");
   await hint().findByText(/Звірте введені дані/);
+  const create = button("Створити й відкрити досьє");
+  expect(create.closest(".drawer-footer").contains(hint().getByText(/Звірте введені дані/))).toBe(false);
+  await user.click(hint().getByRole("button", { name: "Показати на екрані" }));
+  expect(document.activeElement).toBe(create);
+  await user.click(hint().getByRole("button", { name: "Згорнути підказку" }));
+  expect(button("Продовжити настанову").closest(".drawer-footer")).toBeNull();
+});
+
+it.each([null, "2026-12-22"])("uses a neutral visit result title with reviewed_at=%s", async (reviewedAt) => {
+  vi.spyOn(questionnaires, "detail").mockResolvedValue({
+    id: "attempt", status: "scored", title: "Навчальна редакція", revision: 1,
+    respondent_id: "person", care_visit_id: "visit", reviewed_at: reviewedAt,
+    calculation: { validity: "not_evaluated", warnings: [] }, warnings: [],
+  });
+  const user = open(<AttemptResultPage currentUser={psychologist} />, "visit", {
+    path: "/questionnaires/:id", entry: "/questionnaires/attempt",
+  });
+  await user.click(await screen.findByRole("button", {
+    name: reviewedAt ? "Продовжити настанову з повернення" : "Продовжити настанову з оцінки",
+  }));
+  expect(await hint().findByText("Звірити результат тестування у прийомі")).toBeTruthy();
+});
+
+it("names and saves the two changed care records independently", async () => {
+  const plan = { id: "plan", revision: 1, notes: { state: "active", request: "Початковий запит", consent: "declined", consent_date: "2026-12-22" } };
+  const initial = { ...visitRecord, plan };
+  const notes = { ...initial.notes, conclusion: "Навчальний запис" };
+  vi.spyOn(care, "visit").mockResolvedValueOnce(initial).mockResolvedValue({ ...initial, revision: 2, notes });
+  const saveVisit = vi.spyOn(care, "save").mockResolvedValue({ revision: 2, notes });
+  const savePlan = vi.spyOn(care, "plan").mockResolvedValue({ ...plan, revision: 2, notes: { ...plan.notes, request: "Змінений запит" } });
+  const user = open(<CareVisit currentUser={psychologist} />, "visit", {
+    path: "/care/visits/:id", entry: "/care/visits/visit",
+  });
+  await user.type(await screen.findByLabelText("Висновок", { exact: true }), notes.conclusion);
+  expect(screen.getByText(/^Спочатку збережіть запис прийому/)).toBeTruthy();
+  const request = screen.getByLabelText("Запит", { exact: true });
+  await user.clear(request);
+  await user.type(request, "Змінений запит");
+  expect(screen.getByText(/^Збережіть запис прийому та план допомоги/)).toBeTruthy();
+  const assign = button("Призначити тестування");
+  const next = button("Запланувати наступний контакт");
+  expect(assign.disabled && next.disabled).toBe(true);
+  await user.click(button("Зберегти запис"));
+  await screen.findByText(/^Збережіть план допомоги, щоб запланувати наступний контакт або призначити тестування/);
+  expect(assign.disabled && next.disabled).toBe(true);
+  await user.click(button("Зберегти план"));
+  await screen.findByText("План збережено");
+  expect(saveVisit).toHaveBeenCalledTimes(1);
+  expect(savePlan).toHaveBeenCalledExactlyOnceWith("visit", expect.objectContaining({ revision: 1 }));
+  expect(assign.disabled || next.disabled).toBe(false);
+});
+
+it.each([false, true])("retains the selection registration key after the PPV denial, previously uncertain=%s", async (lost) => {
+  vi.spyOn(selection, "list").mockResolvedValue({ items: [], owners: [], can_create: true });
+  vi.spyOn(selection, "pending").mockResolvedValue([]);
+  const put = vi.spyOn(selection, "create");
+  if (lost) put.mockRejectedValueOnce(new TypeError("Втрата відповіді"));
+  put.mockRejectedValueOnce(Object.assign(new Error("Потрібне чинне закріплення за ППВ"), { status: 403 }));
+  put.mockImplementationOnce(() => new Promise(() => {}));
+  const user = open(<CaseJournal />, "case", { entry: "/selection?respondent=person" });
+  await user.click(button("Почати настанову"));
+  await user.click(await screen.findByRole("button", { name: "Зареєструвати справу" }));
+  await user.click(screen.getByRole("checkbox", { name: /телефон/i }));
+  await user.click(button("Зберегти справу"));
+  if (lost) await user.click(await screen.findByRole("button", { name: "Повторити збереження" }));
+  await screen.findByText(/Зверніться до уповноваженого керівника. Після оформлення збережіть справу в цій формі/);
+  expect(hint().queryByRole("button", { name: "Показати на екрані" })).toBeNull();
+  const phone = screen.getByRole("checkbox", { name: /телефон/i });
+  expect(phone.checked).toBe(true);
+  expect(phone.matches(":disabled")).toBe(lost);
+  await user.click(button(lost ? "Повторити збереження" : "Зберегти справу"));
+  for (const call of put.mock.calls) expect(call).toEqual(put.mock.calls[0]);
+});
+
+it.each([
+  [true, false, /Зверніться до адміністратора, який має право відкривати періоди адаптації/],
+  [false, false, /Створення періоду адаптації зараз вимкнено в налаштуваннях системи/],
+  [true, true, /Зареєстрованих періодів адаптації немає/],
+])("explains an empty adaptation list with writes=%s and create=%s", async (canWrite, canCreate, message) => {
+  vi.spyOn(adaptation, "list").mockResolvedValue({ items: [], can_write: canWrite, can_create: canCreate });
+  open(<AdaptationSection respondentId="person" />, "adapt");
+  expect(await screen.findByText(message)).toBeTruthy();
+  expect(!!screen.queryByRole("button", { name: "Додати період" })).toBe(canCreate);
+  if (!canWrite) expect(screen.queryByText(/Зверніться до адміністратора/)).toBeNull();
+});
+
+it.each(["empty", "option", "scheduled"])("explains the plan transfer state %s on its own page", async (state) => {
+  vi.spyOn(assignments, "mandateContext").mockResolvedValue({
+    id: "plan", person: "Навчальний приклад", responsible: "Психолог",
+    transfer_options: state === "option" ? [{ id: "staff", name: "Олена Мельник" }] : [],
+    mandate: state === "scheduled" ? { id: "mandate", start_date: "2026-12-23", end_date: "2026-12-30" } : null,
+  });
+  const user = open(<ResponsibilityPage />, "transfer", {
+    path: "/responsibility/:kind/:id", entry: "/responsibility/plans/plan",
+  });
+  await screen.findByText("Навчальний приклад · Психолог");
+  if (state === "empty") {
+    expect(screen.getByText(/немає доступних дій передачі/)).toBeTruthy();
+  } else {
+    await user.click(screen.getByText("Передача плану", { exact: true }));
+    expect(screen.queryByText(/немає доступних дій передачі/)).toBeNull();
+    if (state === "option") expect(screen.getByRole("option", { name: "Олена Мельник" })).toBeTruthy();
+    if (state === "scheduled") expect(screen.getByText(/Заплановано передачу · 23.12.2026 – 30.12.2026/)).toBeTruthy();
+  }
 });

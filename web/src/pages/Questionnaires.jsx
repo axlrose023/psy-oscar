@@ -1493,7 +1493,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
       {data?.calculation && !guidance?.run && guidance && (
         <button type="button" className="btn ghost small" onClick={() => guidance.start(
           data.care_visit_id
-            ? { ...goals.find((goal) => goal.id === "visit"), title: "Звірити оцінений тест у прийомі", testOnly: true }
+            ? { ...goals.find((goal) => goal.id === "visit"), title: "Звірити результат тестування у прийомі", testOnly: true }
             : goals.find((goal) => goal.id === (data.screening_source?.event_id ? "screen" : "test")),
           { visit: data.care_visit_id, event: data.screening_source?.event_id, person: data.respondent_id, attempt: id, result: id },
           data.reviewed_at ? { [data.screening_source?.event_id ? "screen.result" : "attempt.review"]: true } : {},

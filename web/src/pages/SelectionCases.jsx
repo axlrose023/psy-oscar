@@ -1,5 +1,6 @@
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
+import { selectionAssignmentHelp } from "../help/articles.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "../components/DateField.jsx";
@@ -410,7 +411,7 @@ export function CaseJournal() {
   const returnFrom = location.state?.selectionReturn;
   const unavailableReview = review && list?.can_review_selection === false;
   const emptyPage = list && !list.items.length && offset > 0 && !!returnFrom && !unavailableReview;
-  const [requestError, setRequestError] = useState("");
+  const [requestError, setRequestError] = useState(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [pendingCreate, setPendingCreate] = useState(null);
   const submitting = useRef(false);
@@ -493,7 +494,7 @@ export function CaseJournal() {
       referral: referral(form),
     };
     working(true);
-    setRequestError("");
+    setRequestError(null);
     try {
       const c = await selection.create(id, body);
       confirm({ case: c.id });
@@ -504,8 +505,14 @@ export function CaseJournal() {
       });
     } catch (x) {
       const uncertain = !x.status || x.status >= 500;
-      setPendingCreate(uncertain ? body : null);
-      setRequestError(uncertain ? "Результат збереження невідомий. Повторіть той самий запит." : x.message);
+      const needsAssignment = x.status === 403 && x.message === "Потрібне чинне закріплення за ППВ";
+      // This denial precedes the server's lookup by key, so it cannot resolve an earlier lost response.
+      setPendingCreate(uncertain ? body : needsAssignment ? pendingCreate : null);
+      setRequestError({
+        needsAssignment,
+        message: needsAssignment ? selectionAssignmentHelp
+          : uncertain ? "Результат збереження невідомий. Повторіть той самий запит." : x.message,
+      });
     } finally {
       submitting.current = false;
       working(false);
@@ -515,7 +522,7 @@ export function CaseJournal() {
     flushSync(() => {
       setId(crypto.randomUUID());
       setOwner(person);
-      setRequestError("");
+      setRequestError(null);
       setPendingCreate(null);
       show(true);
     });
@@ -524,6 +531,7 @@ export function CaseJournal() {
   function changeOwner(value) {
     flushSync(() => {
       setOwner(value);
+      setRequestError(null);
       mark(true);
     });
     if (value) {
@@ -583,11 +591,12 @@ export function CaseJournal() {
             {owner && <RelatedCases key={owner} person={owner} />}
             <p className="hint">Перевірка чинних висновків діє і без вибору попередньої справи.</p>
           </fieldset>
-          <GuideSlot goals="case" number={2} priority={25} target={owner ? "case.save" : undefined}
-            action={pendingCreate ? "Натисніть «Повторити збереження», щоб підтвердити ту саму реєстрацію."
+          <GuideSlot goals="case" number={2} priority={25} target={owner && !requestError?.needsAssignment ? "case.save" : undefined}
+            action={requestError?.needsAssignment ? "Перевірте повідомлення про закріплення ППВ."
+              : pendingCreate ? "Натисніть «Повторити збереження», щоб підтвердити ту саму реєстрацію."
               : owner ? "Звірте реквізити направлення та натисніть «Зберегти справу»." : "Знайдіть і виберіть респондента у формі."}
-            expected="Після підтвердження відкриється зареєстрована справа." />
-          {requestError && <p role="alert">{requestError}</p>}
+            expected={!requestError?.needsAssignment ? "Після підтвердження відкриється зареєстрована справа." : undefined} />
+          {requestError && <p role="alert">{requestError.message}</p>}
           <div className="care-actions">
             <button data-guide="case.save" className="btn primary" disabled={!owner || busy}>
               {pendingCreate ? "Повторити збереження" : "Зберегти справу"}

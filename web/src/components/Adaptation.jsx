@@ -751,6 +751,9 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
     </p>
   );
   if (!data) return errorNotice || <p role="status">Завантаження…</p>;
+  const emptyPeriodHelp = !data.can_write ? "Зареєстрованих періодів адаптації немає. Створення періоду адаптації зараз вимкнено в налаштуваннях системи."
+    : data.can_create ? "Зареєстрованих періодів адаптації немає."
+    : "Період ще не відкрито. Зверніться до адміністратора, який має право відкривати періоди адаптації. Після відкриття поверніться до «Адаптація» в досьє цієї людини.";
   const selectedStage = periodId && data.items[0].stages.find((s) => s.id === selected);
   return (
     <section className="care-stack">
@@ -772,7 +775,7 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
           target={data.can_create && !data.items.some((p) => !p.closed) ? "period.new" : undefined}
           action={err ? "Перевірте повідомлення та повторіть завантаження."
             : data.items.length ? "Звірте період і розкрийте потрібний етап."
-            : data.can_create ? "Скористайтеся кнопкою відкриття періоду." : "Періоду немає. Перевірте закріплення та право на його створення."}
+            : data.can_create ? "Скористайтеся кнопкою відкриття періоду." : "Перевірте повідомлення про доступ до періоду нижче."}
           expected={guidance?.run?.confirmed["period.create"] && data.items.some((p) => p.id === guidance.run.records.period) ? "Період збережено." : undefined} />
         <GuideTrigger topic="adaptation" capabilities={{
           adaptationCreate: data.can_create && !data.items.some((p) => !p.closed),
@@ -798,7 +801,7 @@ export function AdaptationSection({ respondentId, periodId, onOpenEvent }) {
         />
       )}
       {!data.items.length && !editing && (
-        <p>Зареєстрованих періодів адаптації немає.</p>
+        <p>{emptyPeriodHelp}</p>
       )}
       {data.items.map((p) => (
         <div className="care-stack adaptation-period" key={p.id}>

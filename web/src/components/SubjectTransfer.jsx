@@ -76,6 +76,7 @@ export function ResponsibilityPage() {
             kind={kind}
             subject={record}
             onChange={reload}
+            showUnavailable={kind === "plans"}
           />
         </>
       ) : (
@@ -85,7 +86,7 @@ export function ResponsibilityPage() {
   );
 }
 
-export default function SubjectTransfer({ kind, subject, onChange }) {
+export default function SubjectTransfer({ kind, subject, onChange, showUnavailable = false }) {
   const guidanceAction = useGuidanceAction();
   const guidance = useGuidance();
   const [recipient, setRecipient] = useState(""),
@@ -102,7 +103,9 @@ export default function SubjectTransfer({ kind, subject, onChange }) {
   const [mode, switchMode] = useState(options.length ? "transfer" : "prepare");
   const isPlan = kind === "plans";
   const mandate = subject.mandate;
-  if (!options.length && !prepare.length && !(isPlan && mandate)) return null;
+  if (!options.length && !prepare.length && !(isPlan && mandate)) return showUnavailable
+    ? <p className="hint">Для цього плану немає доступних дій передачі. Уточніть повноваження та доступних отримувачів у керівника.</p>
+    : null;
   const preparing = prepare.length > 0 && (mode === "prepare" || !options.length);
   const candidates = preparing ? prepare : options;
   const handoverStatus = options.find((option) => option.id === recipient)?.handover_status;
