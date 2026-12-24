@@ -1,4 +1,4 @@
-import { fireEvent } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
@@ -361,7 +361,11 @@ test("a hidden slot cannot win and disabling a target removes the outline and re
   await click(button("Показати, куди натискати"));
   await click(button("Знайти людину"));
   await click(button("Почати покроково"));
-  const hint = container.querySelector(".guidance-hint");
+  const hint = within(container).getByRole("complementary", { name: "Покрокова настанова" });
+  const status = within(hint).getByRole("status");
+  expect(status.textContent).toContain("Знайти людину");
+  expect(status.textContent).toContain("Крок 1");
+  expect(within(hint).queryByText("Підказка ·")).toBeNull();
   expect(hint.textContent).toContain("Відкрийте список.");
   expect(hint.textContent).not.toContain("Прихований крок");
   expect(hint.textContent).not.toContain("Відкриється картка вибраної людини");
@@ -411,8 +415,9 @@ test("ordinary contextual guidance is in a separate row, focuses only when reque
   const onTarget = vi.fn();
   await act(() => root.render(<MemoryRouter initialEntries={["/respondents"]}><AmbientSurface onTarget={onTarget} /></MemoryRouter>));
   expect(container.querySelectorAll(".guidance-hint")).toHaveLength(1);
-  const hint = container.querySelector(".guidance-hint");
+  const hint = within(container).getByRole("complementary", { name: "Підказка" });
   expect(hint.closest("#oscar-guidance-page")).not.toBeNull();
+  expect(within(hint).getByText("Підказка ·").getAttribute("aria-hidden")).toBe("true");
   expect(hint.textContent).toContain("Знайдіть людину за прізвищем");
   expect(hint.textContent).not.toContain("Крок");
   expect(container.querySelector(".toolbar-actions .guidance-hint")).toBeNull();
@@ -423,11 +428,16 @@ test("ordinary contextual guidance is in a separate row, focuses only when reque
   expect(document.activeElement).toBe(target);
   expect(onTarget).not.toHaveBeenCalled();
   expect(target.classList.contains("guidance-target")).toBe(true);
+  expect(within(container).getByRole("button", { name: "Пошук", description: "Знайдіть людину за прізвищем." })).toBe(target);
   await click(container.querySelector('[aria-label="Згорнути підказку"]'));
   expect(container.querySelector(".guidance-hint")).toBeNull();
+  expect(within(container).getByRole("button", { name: "Підказка", expanded: false })).toBeTruthy();
   expect(target.getAttribute("aria-describedby")).toBe("original");
   await click(button("Відкрити профіль"));
-  expect(container.querySelector(".guidance-hint").textContent).toContain("облікового запису");
+  const fallback = within(container).getByRole("complementary", { name: "Підказка" });
+  expect(within(fallback).getByText("Підказка ·").getAttribute("aria-hidden")).toBe("true");
+  expect(fallback.textContent).toContain("облікового запису");
+  expect(within(fallback).queryByRole("button", { name: "Показати на екрані" })).toBeNull();
 });
 
 test("a drawer owns the single contextual row and closing it restores the page context", async () => {

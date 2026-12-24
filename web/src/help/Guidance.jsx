@@ -259,20 +259,22 @@ export function GuideSlot({
 
   const panel = active && (expanded ? (
       <aside id={id + "-hint"} className="guidance-hint" aria-label={run ? "Покрокова настанова" : "Підказка"} tabIndex={-1} ref={hint}>
-        <Icon name="help" size={18} />
+        <Icon name="book" size={18} />
         <div id={id} className="guidance-copy" role={run ? "status" : undefined}>
           {run && <div className="guidance-heading"><strong>{run.goal.title}</strong>{number !== null && <span>Крок {number}</span>}</div>}
-          <p className="guidance-action">{message}</p>
+          <p className="guidance-action">
+            {!run && <span className="guidance-label" aria-hidden="true">Підказка&nbsp;· </span>}{message}
+          </p>
           {result && <p className="guidance-result">{result}</p>}
         </div>
         <div className="guidance-actions">
-          {target && <button ref={focusButton} hidden className="guidance-button" type="button" onClick={focusTarget}>Показати на екрані</button>}
+          {target && <button ref={focusButton} hidden className="guidance-button guidance-focus-button" type="button" onClick={focusTarget}>Показати на екрані</button>}
           <button id={id + "-details"} className="guidance-button" type="button" onClick={(event) => guide?.show(event.currentTarget, run ? detailsTopic || run.goal.topic : passiveTopic, capabilities, drawer?.id)}>Докладніше</button>
           <button className="guidance-icon-button" type="button" aria-label="Згорнути підказку" title="Згорнути підказку" aria-expanded="true" onClick={() => { flow.collapse(true); focusControl(id + "-resume"); }}><Icon name="chevron" size={16} /></button>
           {run && <button className="guidance-icon-button" type="button" aria-label="Завершити настанову" onClick={finish} title="Завершити настанову · робочий запис залишиться відкритим"><Icon name="close" size={16} /></button>}
         </div>
       </aside>
-    ) : <button id={id + "-resume"} className="guidance-resume" type="button" aria-expanded="false" onClick={() => { flow.collapse(false); focusControl(id + "-hint"); }}><Icon name="help" size={16} />{run ? "Продовжити настанову" : "Підказка"}</button>);
+    ) : <button id={id + "-resume"} className="guidance-resume" type="button" aria-expanded="false" onClick={() => { flow.collapse(false); focusControl(id + "-hint"); }}><Icon name="book" size={16} />{run ? "Продовжити настанову" : "Підказка"}</button>);
   return <>
     <div ref={element} className="guidance-slot" hidden={!active || !!host}>{!host && panel}</div>
     {host && panel && createPortal(panel, host)}
@@ -293,10 +295,12 @@ function AmbientFallback({ topic, layer }) {
     flow.collapse(value);
     requestAnimationFrame(() => document.getElementById(id + focus)?.focus({ preventScroll: true }));
   }
-  return flow.ambientCollapsed ? <button id={id + "-resume"} className="guidance-resume" type="button" aria-expanded="false" onClick={() => collapse(false, "-hint")}><Icon name="help" size={16} />Підказка</button> : (
+  return flow.ambientCollapsed ? <button id={id + "-resume"} className="guidance-resume" type="button" aria-expanded="false" onClick={() => collapse(false, "-hint")}><Icon name="book" size={16} />Підказка</button> : (
     <aside id={id + "-hint"} className="guidance-hint" aria-label="Підказка" tabIndex={-1}>
-      <Icon name="help" size={18} />
-      <div className="guidance-copy"><p className="guidance-action">{message}</p></div>
+      <Icon name="book" size={18} />
+      <div className="guidance-copy">
+        <p className="guidance-action"><span className="guidance-label" aria-hidden="true">Підказка&nbsp;· </span>{message}</p>
+      </div>
       <div className="guidance-actions">
         <button className="guidance-button" type="button" onClick={details}>Докладніше</button>
         <button className="guidance-icon-button" type="button" aria-label="Згорнути підказку" title="Згорнути підказку" aria-expanded="true" onClick={() => collapse(true, "-resume")}><Icon name="chevron" size={16} /></button>
@@ -311,8 +315,8 @@ export function GuidanceFallback({ mode, navigationOpen, inMenu = false, openGro
   if (!goal) return null;
   if (!guidance.allowed) {
     const panel = <aside className="guidance-hint" aria-label="Покрокова настанова">
-      <Icon name="help" size={18} />
-      <div className="guidance-copy"><p>Поточний режим або доступ змінився. Оберіть інше завдання в «Інструкція».</p></div>
+      <Icon name="book" size={18} />
+      <div className="guidance-copy"><p className="guidance-action">Поточний режим або доступ змінився. Оберіть інше завдання в «Інструкція».</p></div>
       <button type="button" className="guidance-button" title="Робочий запис залишиться відкритим" onClick={() => {
         document.getElementById("workspace-guide-button")?.focus({ preventScroll: true });
         guidance.finish();
