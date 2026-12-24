@@ -1,4 +1,5 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { focusElsewhere } from "../lib/focus.js";
 
 const controls = "a, button, input, select, textarea, summary, label";
 
@@ -102,9 +103,7 @@ export default function StableResults({ pending, className = "", label, holdScro
     if (!settled || !control) return;
     turnedBy.current = null;
     const node = region.current;
-    const active = document.activeElement;
-    // A removed or disabled button leaves the focus on the page around the region.
-    if (active && active !== control && !active.contains(node)) return;
+    if (focusElsewhere(node, control)) return;
     const heading = control.getAttribute("data-results-nav");
     const start = node.querySelector(`[id="${heading}"]`) || node;
     start.focus({ preventScroll: true });

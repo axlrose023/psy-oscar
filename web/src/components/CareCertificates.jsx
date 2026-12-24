@@ -3,12 +3,16 @@ import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
+import StableResults from "./StableResults.jsx";
+import LoadError from "./LoadError.jsx";
 import FilePicker from "./FilePicker.jsx";
 import { encodeScan } from "../lib/scans.js";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { careCertificates } from "../api/index.js";
 import { downloadBase64 } from "../lib/downloads.js";
+import { focusElsewhere } from "../lib/focus.js";
+import useRetryLoad from "../lib/use-retry-load.js";
 import { certificateTime, fmtDate, todayLocal } from "../lib/people.js";
 
 export default function CareCertificates({ visit, onIssued, disabled, registryReturn }) {
@@ -246,33 +250,23 @@ export default function CareCertificates({ visit, onIssued, disabled, registryRe
   );
 }
 
+const pendingCertificates = () => careCertificates.pending();
 export function CareRegistrationQueue() {
   const location = useLocation();
   const queue = useRef(null);
-  const [rows, setRows] = useState([]),
-    [error, setError] = useState("");
+  const { data, error, loading, retried, retry } = useRetryLoad(pendingCertificates);
+  const rows = data || [];
   useEffect(() => {
-    let active = true;
-    careCertificates
-      .pending()
-      .then((r) => {
-        if (active) setRows(r);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  useEffect(() => {
-    if (location.hash === "#care-registration") queue.current?.focus();
-  }, [location.hash, rows]);
-  if (!rows.length && !error && location.hash !== "#care-registration") return null;
+    if (location.hash === "#care-registration" && !focusElsewhere(queue.current)) queue.current.focus();
+  }, [location.hash, data]);
+  if (!rows.length && !error && !retried && location.hash !== "#care-registration") return null;
   return (
     <section className="care-card care-stack" id="care-registration" ref={queue} tabIndex={-1}>
       <h2>Довідки Г.IX до реєстрації</h2>
-      {!rows.length && !error && <p>Довідок до реєстрації немає.</p>}
+      <StableResults label="Довідки Г.IX до реєстрації" className="care-stack" pending={loading}>
+      {error && <LoadError message={error} onRetry={retry} />}
+      {loading && <p role="status">Завантаження довідок…</p>}
+      {data && !rows.length && <p>Довідок до реєстрації немає.</p>}
       {rows.map((r) => (
         <Link
           className="care-row"
@@ -288,7 +282,7 @@ export function CareRegistrationQueue() {
           ))}
         </Link>
       ))}
-      {error && <p role="alert">{error}</p>}
+      </StableResults>
     </section>
   );
 }

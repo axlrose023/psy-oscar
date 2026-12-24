@@ -4,6 +4,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { respondentPassword } from "../lib/passwords.js";
 import { useUiFeatures } from "../lib/ui-features.js";
+import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
 import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
@@ -528,8 +529,10 @@ function RespondentFormFields({
 
 export default function RespondentsPage({ currentUser, onOpenDossier: openDossier }) {
   const guidance = useGuidance();
+  const [openedRespondent, rememberOpened] = useOpenedRow();
   function onOpenDossier(id) {
     if (["people", "visit", "plan", "adapt"].includes(guidance?.run?.goal.id)) guidance.bind("person", id);
+    rememberOpened(id);
     openDossier(id);
   }
   const { features } = useUiFeatures();
@@ -577,19 +580,20 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   useLastAvailablePage(page, data?.total, 20, setView);
   const focusedReturn = useRef(null);
   useEffect(() => {
-    const id = location.state?.focusRespondent;
+    const id = openedRespondent || location.state?.focusRespondent;
     if (!id || new URLSearchParams(location.search).has("dossier")) {
       focusedReturn.current = null;
       return;
     }
-    if (!data || focusedReturn.current === id) return;
+    if (!data || focusedReturn.current) return;
+    focusedReturn.current = id;
+    if (focusElsewhere(searchField.current)) return;
     const buttons = document.querySelectorAll("[data-respondent-dossier]");
     const target = Array.from(buttons).find((button) =>
       button.dataset.respondentDossier === id && button.getClientRects().length
     );
     (target || searchField.current)?.focus();
-    focusedReturn.current = id;
-  }, [data, location.search, location.state]);
+  }, [data, location.search, location.state, openedRespondent]);
   useEffect(() => {
     let active = true;
     users
@@ -690,9 +694,8 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           <div className="directory-search">
             <GuideSlot ambient goals="people person-new visit plan adapt person-report" step="people.search" target="people.search" number={2}
               enabled={!search || loading || !!actionErr || !data?.items.length}
-              action={actionErr ? "Не вдалося завантажити список. Скористайтеся повтором або змініть пошук."
-                : !loading && search && !data?.items.length ? "Звірте прізвище, категорію та інші фільтри." : undefined}
-              expected={actionErr ? "Перевірте, чи з’явився список." : undefined} />
+              action={actionErr ? "Список не завантажився. Натисніть «Повторити» або змініть пошук."
+                : !loading && search && !data?.items.length ? "Звірте прізвище, категорію та інші фільтри." : undefined} />
             <label htmlFor={searchId} className="directory-filter-label">
               Пошук
             </label>

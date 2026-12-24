@@ -1,10 +1,12 @@
 import StableResults from "./StableResults.jsx";
+import LoadError from "./LoadError.jsx";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import { useEffect, useState } from "react";
 import { care } from "../api/index.js";
+import { accessUnchanged } from "../lib/request-errors.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
 import { StatusBadge } from "./StatusBadge.jsx";
 
@@ -106,12 +108,13 @@ export function AppointmentForm({
 }
 export function CareHistory({ respondentId, revision = 0, onOpen }) {
   const [offset, setOffset] = useState(0),
+    [retry, setRetry] = useState(0),
     [response, setResponse] = useState(null),
     [creating, setCreating] = useState(false);
-  const key = `${respondentId}:${offset}:${revision}`;
+  const key = `${respondentId}:${offset}:${revision}:${retry}`;
   const current = response?.key === key ? response : null;
-  const page = current?.data;
-  const known = page || (response?.respondentId === respondentId && !current?.error ? response?.data : null);
+  const page = current && !current.error ? current.data : null;
+  const known = response?.respondentId === respondentId ? response.data : null;
   useEffect(() => {
     let live = true;
     care
@@ -120,7 +123,10 @@ export function CareHistory({ respondentId, revision = 0, onOpen }) {
         if (live) setResponse({ key, respondentId, data: v });
       })
       .catch((e) => {
-        if (live) setResponse({ key, respondentId, error: e.message });
+        if (live) setResponse((old) => ({
+          key, respondentId, error: e.message,
+          data: accessUnchanged(e) && old?.respondentId === respondentId ? old.data : null,
+        }));
       });
     return () => {
       live = false;
@@ -160,7 +166,7 @@ export function CareHistory({ respondentId, revision = 0, onOpen }) {
         />
       )}
       <StableResults label="Прийоми" className="care-stack" pending={!current}>
-      {current?.error && <p role="alert">{current.error}</p>}
+      {current?.error && <LoadError message={current.error} onRetry={() => setRetry(retry + 1)} />}
       {!current && <p role="status">Завантаження прийомів…</p>}
       {page && <>
       {page.next && (

@@ -6,8 +6,10 @@ import { DraftStatus } from "../components/ProfessionalDraft.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import BasisFields from "../components/BasisFields.jsx";
 import Icon from "../components/Icon.jsx";
+import StableResults from "../components/StableResults.jsx";
+import LoadError from "../components/LoadError.jsx";
 import DateField from "../components/DateField.jsx";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { care, careCertificates, questionnaires, workflow } from "../api/index.js";
 import CareCertificates from "../components/CareCertificates.jsx";
@@ -16,6 +18,8 @@ import UnsavedNavigationGuard from "../components/UnsavedNavigationGuard.jsx";
 import { StatusBadge } from "../components/StatusBadge.jsx";
 import { certificateTime, fmtDate, todayLocal, visitBasisLabels } from "../lib/people.js";
 import { downloadBase64 } from "../lib/downloads.js";
+import { useRetryFocus } from "../lib/focus.js";
+import useRetryLoad from "../lib/use-retry-load.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 
@@ -81,26 +85,13 @@ function Note({
 }
 
 function CareChangeLog({ id }) {
-  const [page, setPage] = useState(null),
-    [offset, setOffset] = useState(0),
-    [error, setError] = useState("");
-  useEffect(() => {
-    let live = true;
-    care
-      .changes(id, offset)
-      .then((r) => {
-        if (live) setPage(r);
-      })
-      .catch((e) => {
-        if (live) setError(e.message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [id, offset]);
+  const [offset, setOffset] = useState(0);
+  const load = useCallback(() => care.changes(id, offset), [id, offset]);
+  const { data: page, error, loading, retry } = useRetryLoad(load);
   return (
-    <div className="care-stack">
-      {error && <p role="alert">{error}</p>}
+    <StableResults label="Історія змін" className="care-stack" pending={loading}>
+      {error && <LoadError message={error} onRetry={retry} />}
+      {loading && <p role="status">Завантаження змін…</p>}
       {page?.items.map((r) => (
         <p key={r.kind + r.revision}>
           {fmtDate(r.at)} · {r.author} · {r.reason} (ред. {r.revision})
@@ -109,15 +100,15 @@ function CareChangeLog({ id }) {
       {page?.items.length === 0 && <p>Змін поки немає.</p>}
       {(offset > 0 || page?.more) && (
         <div className="care-actions">
-          <button type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
             Назад
           </button>
-          <button type="button" className="btn ghost small" disabled={!page?.more} onClick={() => setOffset(offset + 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!page?.more} onClick={() => setOffset(offset + 20)}>
             Далі
           </button>
         </div>
       )}
-    </div>
+    </StableResults>
   );
 }
 export function PlanFields({ plan, disabled, change, results }) {
@@ -1114,7 +1105,9 @@ export default function CareVisitPage({ currentUser, onOpenEvent }) {
   const { id } = useParams(),
     [record, setRecord] = useState(null),
     [registry, setRegistry] = useState(null),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [attempt, setAttempt] = useState(0);
+  const focusAfterRetry = useRetryFocus(!!(record || registry || error), () => document.getElementById("main-content"));
   const location = useLocation();
   const navigate = useNavigate();
   const registryRevision = new URLSearchParams(location.search).get("registration");
@@ -1147,11 +1140,11 @@ export default function CareVisitPage({ currentUser, onOpenEvent }) {
     return () => {
       alive = false;
     };
-  }, [id, registryRevision, fromPlanSchedule]);
+  }, [id, registryRevision, fromPlanSchedule, attempt]);
   if (error)
     return (
       <div className="page care-page care-stack">
-        <p role="alert">{error}</p>
+        <LoadError message={error} onRetry={() => { focusAfterRetry(); setError(""); setAttempt(attempt + 1); }} />
         {registryRevision !== null && (
           <Link className="btn ghost small care-back" to={registryReturn}>До робочого столу</Link>
         )}

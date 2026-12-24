@@ -26,6 +26,9 @@ function readView(key) {
     return {};
   }
 }
+// The columns are rebuilt on every render. As a component, a new cell function would replace the
+// buttons in the row and take the focus from them, so call it as a plain function.
+const renderCell = (cell) => cell.column.columnDef.cell(cell.getContext());
 export default function ReadyDataTable(props) {
   const storageKey = `psy_table_view_v1:${accountScope()}:${props.id}`;
   return <TableView key={storageKey} {...props} storageKey={storageKey} />;
@@ -187,7 +190,7 @@ function TableView({
                     key={cell.id}
                     className={cell.column.columnDef.meta?.className}
                   >
-                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                    {renderCell(cell)}
                   </td>
                 ))}
               </tr>
@@ -215,7 +218,7 @@ function TableView({
                     cell.column.columnDef.header}
                 </small>
                 <div>
-                  {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                  {renderCell(cell)}
                 </div>
               </div>
             ))}

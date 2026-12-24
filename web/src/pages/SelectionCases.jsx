@@ -1,4 +1,5 @@
 import StableResults from "../components/StableResults.jsx";
+import LoadError from "../components/LoadError.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { selectionAssignmentHelp } from "../help/articles.js";
@@ -20,6 +21,8 @@ import {
 import { selection } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
 import { accessUnchanged } from "../lib/request-errors.js";
+import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
+import useRetryLoad from "../lib/use-retry-load.js";
 import { encodeScan } from "../lib/scans.js";
 import { downloadBase64 } from "../lib/downloads.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
@@ -206,29 +209,17 @@ function repeatStatus({ phase, has_basis_document, redecision }) {
   return null;
 }
 
+const pendingCertificates = () => selection.pending();
 function CaseRegistrations() {
   const guidanceAction = useGuidanceAction();
-  const [items, load] = useState([]),
-    [chosen, choose] = useState(null),
+  const { data, error: loadError, loading, retried, retry, update } = useRetryLoad(pendingCertificates);
+  const items = data || [];
+  const [chosen, choose] = useState(null),
     [key, newKey] = useState(""),
     [registeredNumber, setRegisteredNumber] = useState(""),
     [err, error] = useState(""),
     [busy, working] = useState(false);
-  useEffect(() => {
-    let live = true;
-    selection
-      .pending()
-      .then((r) => {
-        if (live) load(r);
-      })
-      .catch((e) => {
-        if (live) error(e.message);
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
-  if (!items.length && !err && !registeredNumber) return null;
+  if (!items.length && !loadError && !retried && !err && !registeredNumber) return null;
   return (
     <section className="care-card care-stack">
       <h2>Довідки до реєстрації</h2>
@@ -239,6 +230,10 @@ function CaseRegistrations() {
       {registeredNumber && (
         <p role="status">Довідку зареєстровано за № {registeredNumber}.</p>
       )}
+      <StableResults label="Довідки до реєстрації" className="care-stack" pending={loading}>
+      {loadError && <LoadError message={loadError} onRetry={retry} />}
+      {loading && <p role="status">Завантаження довідок…</p>}
+      {data && !items.length && !registeredNumber && <p>Довідок до реєстрації немає.</p>}
       {items.map((r) => (
         <button
           className="care-row"
@@ -254,6 +249,7 @@ function CaseRegistrations() {
           {formTitle(r)} · {r.recipient} · {fmtDate(r.issued)}
         </button>
       ))}
+      </StableResults>
       {err && <p role="alert">{err}</p>}
       {chosen && (
         <form
@@ -271,7 +267,7 @@ function CaseRegistrations() {
                 request_id: key,
               });
               confirm({ certificate: chosen.id });
-              load((old) => old.filter((r) => r.id !== chosen.id));
+              update((old) => old.filter((r) => r.id !== chosen.id));
               choose(null);
               setRegisteredNumber(fields.number.trim());
             } catch (x) {
@@ -412,7 +408,8 @@ export function CaseJournal() {
   const listSection = useRef(null);
   const listTitle = useRef(null);
   const focusedReturn = useRef(false);
-  const returnFrom = location.state?.selectionReturn;
+  const [openedCase, rememberOpened] = useOpenedRow();
+  const returnFrom = openedCase || location.state?.selectionReturn;
   const unavailableReview = review && list?.can_review_selection === false;
   const emptyPage = list && !list.items.length && offset > 0 && !!returnFrom && !unavailableReview;
   const [requestError, setRequestError] = useState(null);
@@ -468,12 +465,13 @@ export function CaseJournal() {
   }, [emptyPage, offset, query, setParams, location.state, returnFrom]);
   useEffect(() => {
     if (!list || emptyPage || !returnFrom || focusedReturn.current) return;
+    focusedReturn.current = true;
+    if (focusElsewhere(listSection.current)) return;
     const rows = Array.from(listSection.current.querySelectorAll(".case-list-link"));
     const target = rows.find((row) => row.dataset.caseId === returnFrom.id)
       || rows[returnFrom.index]
       || listTitle.current;
     target.focus();
-    focusedReturn.current = true;
   }, [list, emptyPage, returnFrom]);
   function filter(key, value) {
     const next = new URLSearchParams(params);
@@ -507,6 +505,7 @@ export function CaseJournal() {
       confirm({ case: c.id });
       mark(false);
       show(false);
+      rememberOpened({ id: c.id, index: 0 });
       navigate("/selection/" + c.id, {
         state: journalState(),
       });
@@ -564,8 +563,9 @@ export function CaseJournal() {
           target={!review && canCreate ? "case.create" : undefined}
           action={review ? (!list ? "Дочекайтеся завантаження журналу справ."
             : list.items.length ? "Відкрийте потрібну справу у списку." : "За цим відбором справ немає. Перевірте фільтр «Повторне ППВ».")
+            : !latestList && !err ? "Дочекайтеся завантаження журналу справ."
             : canCreate ? "Натисніть «Зареєструвати справу» або відкрийте наявну зі списку."
-            : "Перевірте справи у списку. Якщо реєстрація недоступна, звірте закріплення ППВ та права."} />
+            : "Перевірте список. Якщо реєстрація недоступна, звірте закріплення ППВ та права."} />
         <GuideTrigger topic={review ? "selection-review" : "selection"} capabilities={{ selectionCreate: list?.can_create && latestList?.writes_enabled !== false }} />
         {canCreate && !create && (
           <button data-guide="case.create" className="btn primary" ref={registerButton} disabled={!list?.can_create} onClick={begin}>
@@ -717,6 +717,7 @@ export function CaseJournal() {
                   className="case-list-link"
                   to={"/selection/" + c.id}
                   state={journalState(index)}
+                  onClick={() => rememberOpened({ id: c.id, index })}
                   data-case-id={c.id}
                 >
                   <span className="case-list-person">

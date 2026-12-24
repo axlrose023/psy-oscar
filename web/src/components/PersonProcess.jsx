@@ -1,11 +1,14 @@
 import StableResults from "./StableResults.jsx";
+import LoadError from "./LoadError.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
-import { useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { testing, users } from "../api/index.js";
 import { fmtDate, fullName } from "../lib/people.js";
+import { focusElsewhere, useOpenedRow, useRetryFocus } from "../lib/focus.js";
+import { accessUnchanged } from "../lib/request-errors.js";
 import PersonPortrait from "./PersonPortrait.jsx";
 import { adaptationStagePath } from "../lib/clinical-workflow.jsx";
 import { PERSONNEL_CATEGORIES } from "../data.js";
@@ -80,6 +83,8 @@ function group(direction) {
   return ["ppv", "ppsp"].includes(direction) ? direction : "pss";
 }
 
+const recordKey = (row) => row.kind + row.id;
+
 export default function PersonProcess({
   respondentId,
   currentUser,
@@ -117,10 +122,12 @@ export default function PersonProcess({
   );
   const [page, setPage] = useState(null),
     [failure, setFailure] = useState(null),
+    [moreError, setMoreError] = useState(null),
     [loadingMore, setLoadingMore] = useState(false);
   const [editingPerson, setEditingPerson] = useState(false),
     [history, setHistory] = useState(null);
   const facts = history?.person === respondentId ? history.rows : [];
+  const factsError = section === "access" && history?.person === respondentId ? history.error : "";
   useEffect(() => {
     if (section !== "access") return;
     let live = true;
@@ -130,7 +137,7 @@ export default function PersonProcess({
         if (live) setHistory({ person: respondentId, rows: v });
       })
       .catch((e) => {
-        if (live) setPersonError(e.message);
+        if (live) setHistory({ person: respondentId, rows: [], error: e.message });
       });
     return () => {
       live = false;
@@ -154,10 +161,14 @@ export default function PersonProcess({
     users
       .get(respondentId)
       .then((p) => {
-        if (active) setPerson(p);
+        if (!active) return;
+        setPerson(p);
+        setPersonError("");
       })
       .catch((e) => {
-        if (active) setPersonError(e.message);
+        if (!active) return;
+        if (!accessUnchanged(e)) setPerson(null);
+        setPersonError(e.message);
       });
     return () => {
       active = false;
@@ -187,29 +198,57 @@ export default function PersonProcess({
   const error = failure?.key === requestKey ? failure.message : "";
   // Keep the action area in place while the same person's history is filtered.
   const accessData = section !== "access" && (data || (!error && page?.respondentId === respondentId ? page : null));
-  const caseReturnFocus = useRef(null);
-  const focusedCase = useRef(null);
+  const workspace = useRef(null);
+  const heading = useRef(null);
+  const focusAfterRetry = useRetryFocus(!!person && !personError && !factsError, () => heading.current);
+  const [openedRecord, rememberOpened] = useOpenedRow();
+  const returnedCase = location.state?.focusSelectionCase;
+  const returnedTo = openedRecord || (returnedCase && "case" + returnedCase);
+  const focusedRecord = useRef(null);
+  const focusRecord = useCallback((keys, control) => {
+    const results = workspace.current?.querySelector(".person-results");
+    if (!results || focusElsewhere(results, control)) return;
+    const row = Array.from(results.querySelectorAll("[data-record]")).find((node) => keys.includes(node.dataset.record));
+    if (row) row.focus();
+    else results.focus({ preventScroll: true });
+  }, []);
   useEffect(() => {
-    const id = location.state?.focusSelectionCase;
-    if (!id) focusedCase.current = null;
-    else if (data && focusedCase.current !== id && caseReturnFocus.current) {
-      caseReturnFocus.current.focus();
-      focusedCase.current = id;
+    if (!returnedTo) focusedRecord.current = null;
+    else if (data && !focusedRecord.current) {
+      focusedRecord.current = returnedTo;
+      focusRecord([returnedTo]);
     }
-  }, [data, location.state]);
+  }, [data, returnedTo, focusRecord]);
+  // The last portion takes its button away, so go on from the first record it has brought.
+  const moreButton = useRef(null);
+  const lastPortion = useRef(null);
+  useLayoutEffect(() => {
+    if (!lastPortion.current) return;
+    focusRecord(lastPortion.current.keys, lastPortion.current.button);
+    lastPortion.current = null;
+  }, [page, focusRecord]);
   async function more() {
     if (!data?.next || loadingMore) return;
     setLoadingMore(true);
+    setMoreError(null);
     const current = run.current;
     try {
       const v = await (section === "history" ? testing.history : testing.work)(
         respondentId,
         { ...(section === "history" ? filters : {}), cursor: data.next },
       );
-      if (current === run.current)
+      if (current === run.current) {
+        if (!v.next) lastPortion.current = { keys: v.items.map(recordKey), button: moreButton.current };
         setPage({ ...v, requestKey, respondentId, items: [...data.items, ...v.items] });
+      }
     } catch (e) {
-      if (current === run.current) setFailure({ key: requestKey, message: e.message });
+      if (current !== run.current) return;
+      if (accessUnchanged(e)) setMoreError({ key: requestKey, message: e.message });
+      else {
+        lastPortion.current = { keys: [], button: moreButton.current };
+        setPage(null);
+        setFailure({ key: requestKey, message: e.message });
+      }
     } finally {
       setLoadingMore(false);
     }
@@ -291,7 +330,7 @@ export default function PersonProcess({
             </>
           );
           return (
-            <li key={row.kind + row.id}>
+            <li key={recordKey(row)}>
               {path ? (
                 <Link
                   className="person-record"
@@ -300,14 +339,15 @@ export default function PersonProcess({
                     returnTo: caseBack,
                     returnState: { ...location.state, focusSelectionCase: row.id },
                   } : { returnTo: back, returnState: location.state }}
-                  ref={location.state?.focusSelectionCase === row.id ? caseReturnFocus : null}
-                  onClick={full ? undefined : onClose}
+                  data-record={recordKey(row)}
+                  onClick={full ? () => rememberOpened(recordKey(row)) : onClose}
                 >
                   {content}
                 </Link>
               ) : (
                 <button
                   className="person-record"
+                  data-record={recordKey(row)}
                   type="button"
                   onClick={() => drawers[row.kind]?.(row.id)}
                 >
@@ -324,6 +364,7 @@ export default function PersonProcess({
     <>
       {!full && <div className="scrim" onClick={onClose} />}
       <section
+        ref={workspace}
         className={
           full ? "page person-process" : "drawer dossier-drawer person-process"
         }
@@ -340,7 +381,7 @@ export default function PersonProcess({
             {person && <PersonPortrait person={person} />}
             <div>
             <small>Картка психологічного супроводу</small>
-            <h1>{person ? fullName(person) || person.username : "КПС"}</h1>
+            <h1 ref={heading} tabIndex={-1}>{person ? fullName(person) || person.username : "КПС"}</h1>
             {person && <div className="person-heading-facts">
               {person.military_rank && <span>{person.military_rank}</span>}
               {person.department && <span>{person.department}</span>}
@@ -357,7 +398,7 @@ export default function PersonProcess({
             </button>
           </div>
         </header>
-        {personError && <p role="alert">{personError}</p>}
+        {(personError || factsError) && <LoadError message={personError || factsError} onRetry={() => { focusAfterRetry(); setRefresh((n) => n + 1); }} />}
         <nav id={workScope + "-tabs"} className="person-section-tabs" aria-label="Розділи КПС">
           {Object.entries(sections).map(([k, label]) => (
             <button
@@ -612,8 +653,10 @@ export default function PersonProcess({
               ) : (
                 <p>За обраними умовами записів немає.</p>
               ))}
+            {data?.next && moreError?.key === requestKey && <p className="ef-error" role="alert">{moreError.message}</p>}
             {data?.next && (
               <button
+                ref={moreButton}
                 className="btn ghost small"
                 aria-disabled={loadingMore || undefined}
                 onClick={more}

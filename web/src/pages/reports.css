@@ -100,12 +100,6 @@
   padding-inline: 10px 48px;
 }
 
-.report-direction-pills {
-  gap: 4px;
-  /* The input already reserves space for the clear button and chevron. */
-  padding-inline-end: 0 !important;
-}
-
 .report-direction-pills .mantine-MultiSelect-pill {
   background: #e9ebdf;
   color: #343c27;

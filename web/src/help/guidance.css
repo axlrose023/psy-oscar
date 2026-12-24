@@ -121,7 +121,8 @@
   .guidance-copy { flex-basis: calc(100% - 28px); }
   /* Most hints take one or two lines here. Equal room keeps the page below still when the hint changes. */
   .guidance-region-page .guidance-copy { min-height: 2lh; }
-  .guidance-hint > .guidance-actions { margin-inline-start: 26px; }
+  /* The first button depends on the hint. Aligned to the end, the others stay where they are. */
+  .guidance-hint > .guidance-actions { flex-basis: 100%; justify-content: flex-end; }
   .oscar-ready-drawer-body > .guidance-region-drawer { margin-inline: 16px; }
 }
 

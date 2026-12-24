@@ -4,6 +4,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import StableResults from "./StableResults.jsx";
+import LoadError from "./LoadError.jsx";
 import FilePicker from "./FilePicker.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
 import { DraftStatus } from "./ProfessionalDraft.jsx";
@@ -16,6 +17,8 @@ import { adaptationStagePath } from "../lib/clinical-workflow.jsx";
 import { StatusBadge } from "./StatusBadge.jsx";
 import { adaptation } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
+import { useRetryFocus } from "../lib/focus.js";
+import useRetryLoad from "../lib/use-retry-load.js";
 import { downloadBase64 } from "../lib/downloads.js";
 
 const verdicts = [
@@ -479,7 +482,8 @@ function Stage({
 function StageRow({ stage, period, expanded, documentId, guiding, onGuideStage, ...props }) {
   const [open, setOpen] = useState(!!expanded),
     [loaded, setLoaded] = useState(null),
-    [err, setError] = useState("");
+    [err, setError] = useState(""),
+    [retry, setRetry] = useState(0);
   const heading = useRef(null);
   useEffect(() => {
     if (expanded && heading.current) {
@@ -514,7 +518,7 @@ function StageRow({ stage, period, expanded, documentId, guiding, onGuideStage, 
     return () => {
       live = false;
     };
-  }, [open, period.id, stage.id, stage.revision]);
+  }, [open, period.id, stage.id, stage.revision, retry]);
   const applicable =
     period.first_contract || stage.ordinal > 2 || stage.completed;
   return (
@@ -535,8 +539,8 @@ function StageRow({ stage, period, expanded, documentId, guiding, onGuideStage, 
           </>
         )}
       </summary>
-      <StableResults className="care-stack" pending={open && applicable && !ready && !err}>
-      {err && <p role="alert">{err}</p>}
+      <StableResults label={title(stage.ordinal)} className="care-stack" pending={open && applicable && !ready && !err}>
+      {err && <LoadError message={err} onRetry={() => { setError(""); setRetry((v) => v + 1); }} />}
       {applicable &&
         (open || loaded) &&
         (ready ? (
@@ -548,7 +552,7 @@ function StageRow({ stage, period, expanded, documentId, guiding, onGuideStage, 
             guiding={open && guiding}
             {...props}
           />
-        ) : (
+        ) : !err && (
           <p role="status">Завантаження етапу…</p>
         ))}
       </StableResults>
@@ -749,9 +753,11 @@ export function AdaptationSection({ respondentId, periodId, revision = 0, onOpen
       }));
     } else setData(await load());
   }
+  const heading = useRef(null);
+  const focusAfterRetry = useRetryFocus(!!data && !err, () => heading.current);
   const errorNotice = err && (
     <p role="alert">{err}{" "}
-      <button className="text-btn" onClick={() => setRetry((v) => v + 1)}>Повторити</button>
+      <button className="text-btn" onClick={() => { focusAfterRetry(); setRetry((v) => v + 1); }}>Повторити</button>
     </p>
   );
   if (!data) return errorNotice || <p role="status">Завантаження…</p>;
@@ -770,10 +776,10 @@ export function AdaptationSection({ respondentId, periodId, revision = 0, onOpen
       <div className="care-heading">
         {periodId ? (
           <div>
-            <h1 className="list-h1">Період адаптації</h1>
+            <h1 className="list-h1" ref={heading} tabIndex={-1}>Період адаптації</h1>
             <p>{data.items[0].person}</p>
           </div>
-        ) : <h2>Адаптація</h2>}
+        ) : <h2 ref={heading} tabIndex={-1}>Адаптація</h2>}
         <GuideSlot ambient goals="adapt" number={2} person={respondentId} enabled={!editing} priority={15}
           record="period" recordId={periodId} bindRecord
           target={data.can_create && !data.items.some((p) => !p.closed) ? "period.new" : undefined}
@@ -896,8 +902,9 @@ export function AdaptationQueue({ initiallyOpen = false }) {
   const [open, setOpen] = useState(initiallyOpen || !!previous),
     [view, setView] = useState(previous?.view || "all"),
     [offset, setOffset] = useState(previous?.offset || 0),
+    [retry, setRetry] = useState(0),
     [response, setResponse] = useState(null);
-  const key = `${view}:${offset}`;
+  const key = `${view}:${offset}:${retry}`;
   const current = response?.key === key ? response : null;
   const data = current?.data;
   const err = current?.error;
@@ -921,7 +928,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
     <div>
     <GuideSlot ambient goals="adapt" number={1} target={open ? undefined : "adapt.queue"}
       action={!open ? "Розкрийте «Строки адаптації»."
-        : err ? "Перевірте завантаження черги."
+        : err ? "Натисніть «Повторити», щоб завантажити чергу."
         : "Оберіть період і відкрийте рядок потрібної людини й етапу."} />
     <details
       className="care-card"
@@ -947,7 +954,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
         </select>
       </label>
       <StableResults label="Етапи адаптації" holdScroll={initiallyOpen} className="care-stack" pending={open && !current}>
-      {err && <p role="alert">{err}</p>}
+      {err && <LoadError message={err} onRetry={() => setRetry(retry + 1)} />}
       {open && !current && <p role="status" className="hint">Завантаження черги…</p>}
       {data?.items.map((s) => (
         <button
@@ -983,29 +990,17 @@ export function AdaptationQueue({ initiallyOpen = false }) {
   );
 }
 
+const pendingCertificates = () => adaptation.pending();
 export function AdaptationRegister() {
   const guidanceAction = useGuidanceAction();
-  const [list, setList] = useState([]),
-    [err, setError] = useState(""),
+  const { data, error: loadError, loading, retried, retry, update } = useRetryLoad(pendingCertificates);
+  const list = data || [];
+  const [err, setError] = useState(""),
     [registered, setRegistered] = useState(""),
     [item, choose] = useState(null),
     [key, setKey] = useState(null),
     [busy, saving] = useState(false);
-  useEffect(() => {
-    let live = true;
-    adaptation
-      .pending()
-      .then((r) => {
-        if (live) setList(r);
-      })
-      .catch((e) => {
-        if (live) setError(e.message);
-      });
-    return () => {
-      live = false;
-    };
-  }, []);
-  if (!list.length && !err && !registered) return null;
+  if (!list.length && !loadError && !retried && !err && !registered) return null;
   return (
     <section className="care-card">
       <h3>Реєстрація довідок адаптації</h3>
@@ -1015,6 +1010,10 @@ export function AdaptationRegister() {
           : "Перевірте підписаний скан. Вкажіть дату й номер та підтвердьте реєстрацію."} />
       {registered && <p role="status">Довідку зареєстровано за № {registered}.</p>}
       {err && <p role="alert">{err}</p>}
+      <StableResults label="Довідки адаптації до реєстрації" pending={loading}>
+      {loadError && <LoadError message={loadError} onRetry={retry} />}
+      {loading && <p role="status">Завантаження довідок…</p>}
+      {data && !list.length && !registered && <p>Довідок до реєстрації немає.</p>}
       {list.map((r) => (
         <button
           className="care-row"
@@ -1030,6 +1029,7 @@ export function AdaptationRegister() {
           {r.last_name} {r.first_name} · {r.recipient}
         </button>
       ))}
+      </StableResults>
       {item && (
         <form
           key={item.id}
@@ -1048,7 +1048,7 @@ export function AdaptationRegister() {
                 ...Object.fromEntries(data),
               });
               confirm({ certificate: item.id });
-              setList((old) => old.filter((r) => r.id !== item.id));
+              update((old) => old.filter((r) => r.id !== item.id));
               setRegistered(String(data.get("number")).trim());
               choose(null);
               setError("");

@@ -86,7 +86,7 @@ export default function AssignmentBlock({ respondentId, currentUser, workTabScop
     : `${direction} Уточніть строк і напрям в уповноваженого керівника. Якщо закріплень ще немає, зверніться до керівника Центру.`;
   const ambientAction = listError || list === null ? accessAction
     : isHead && !active.length && !future.length ? "За потреби оформіть закріплення для цієї картки."
-    : "Звірте психолога, строк і напрями закріплення. Якщо потрібного доступу немає, зверніться до уповноваженого керівника.";
+    : "Звірте психолога, строк і напрями. Доступ оформлює уповноважений керівник.";
 
   function toggleScope(value) {
     setScopes((prev) =>
