@@ -570,7 +570,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       <GuideSlot ambient goals="person-report" number={5} person={id} enabled={!!person}
         action={printError ? "Перевірте повідомлення, перш ніж повторити підготовку до друку."
           : choosing ? "Позначте потрібні проходження, потім натисніть «Друк / PDF»."
-          : available.length ? "Звірте період та результати й натисніть «Підготувати до друку»." : "За цим відбором немає проходжень для друку. Перевірте період або поверніться до досьє."}
+          : !loaded || available.length ? "Звірте період та результати й натисніть «Підготувати до друку»." : "За цим відбором немає проходжень для друку. Перевірте період або поверніться до досьє."}
         target={choosing && !selected.length ? "report.pick" : "report.print"} />
       <div className="respondent-report-toolbar qt-no-print">
         <Link
@@ -689,6 +689,10 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           Оновити
         </button>
       </div>
+      <p className="report-print-instruction">
+        Щоб надрукувати звіт, оберіть результати у формі «Підготувати до друку».
+      </p>
+      <StableResults className={generatedAt ? "report-results" : ""} pending={!ready && !error && !detailError && !invalidPeriod}>
       {loaded && pages > 1 && !invalidPeriod && (
         <nav className="catalog-actions qt-no-print" aria-label="Сторінки результатів">
           <button className="btn ghost small" disabled={page === 1} onClick={() => setView({ page: page - 1 })}>Новіші</button>
@@ -765,10 +769,6 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           </div>
         </section>
       )}
-      <p className="report-print-instruction">
-        Щоб надрукувати звіт, оберіть результати у формі «Підготувати до друку».
-      </p>
-      <StableResults pending={!ready && !error && !detailError && !invalidPeriod}>
       {invalidPeriod && (
         <p role="alert" className="ef-error">
           Початок періоду має передувати завершенню.

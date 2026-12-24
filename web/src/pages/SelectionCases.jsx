@@ -407,6 +407,7 @@ export function CaseJournal() {
   const list = result?.request === request ? result.list : null;
   const err = result?.request === request ? result.error : "";
   const latestList = result?.latestList;
+  const canCreate = list?.can_create ?? (!err && result?.latestPerson === person && latestList?.can_create);
   const listSection = useRef(null);
   const listTitle = useRef(null);
   const focusedReturn = useRef(false);
@@ -441,10 +442,10 @@ export function CaseJournal() {
         review: review || undefined,
       })
       .then((list) => {
-        if (live) setResult({ request, list, latestList: list });
+        if (live) setResult({ request, list, latestList: list, latestPerson: person });
       })
       .catch((e) => {
-        if (live) setResult((old) => ({ request, error: e.message, latestList: old?.latestList }));
+        if (live) setResult((old) => ({ ...old, request, list: null, error: e.message }));
       });
     return () => {
       live = false;
@@ -556,13 +557,13 @@ export function CaseJournal() {
       )}
       <Header title="Справи ППВ">
         <GuideSlot ambient goals="case review" enabled={!create}
-          target={!review && list?.can_create ? "case.create" : undefined}
+          target={!review && canCreate ? "case.create" : undefined}
           action={review ? (!list ? "Дочекайтеся завантаження журналу справ."
             : list.items.length ? "Відкрийте потрібну справу у списку." : "За цим відбором справ немає. Перевірте фільтр «Повторне ППВ».")
-            : list?.can_create ? "Натисніть «Зареєструвати справу» або відкрийте наявну зі списку."
+            : canCreate ? "Натисніть «Зареєструвати справу» або відкрийте наявну зі списку."
             : "Перевірте справи у списку. Якщо реєстрація недоступна, звірте закріплення ППВ та права."} />
         <GuideTrigger topic={review ? "selection-review" : "selection"} capabilities={{ selectionCreate: list?.can_create && latestList?.writes_enabled !== false }} />
-        {(list?.can_create ?? (!err && latestList?.can_create)) && !create && (
+        {canCreate && !create && (
           <button data-guide="case.create" className="btn primary" ref={registerButton} disabled={!list?.can_create} onClick={begin}>
             Зареєструвати справу
           </button>

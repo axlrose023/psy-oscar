@@ -1,7 +1,7 @@
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   Link,
   useLocation,
@@ -60,19 +60,40 @@ function range(period) {
   }
   return [start, end].map((d) => d.toISOString().slice(0, 10));
 }
-function PersonalPrint({ filters, version }) {
-  const [busy, setBusy] = useState(""),
-    [error, setError] = useState("");
+const accessDenied = (error) => [401, 403, 404].includes(error.status);
+
+function neutralReport(filters) {
+  return {
+    pending: true,
+    title: "Звіт за вибраними параметрами",
+    counts: Object.fromEntries(filters.sections.map((key) => [key, null])),
+    rows: {},
+  };
+}
+function defaultSection(counts) {
+  const visible = Object.keys(sections).filter((key) => Object.hasOwn(counts, key));
+  return visible.find((key) => counts[key] > 0) || visible[0];
+}
+function PersonalPrint({ filters, version, activePrintRef }) {
+  const [job, setJob] = useState(null);
+  const { busy, error } = job || {};
+  useLayoutEffect(() => () => {
+    activePrintRef.current = null;
+  }, [activePrintRef]);
   async function save(format) {
-    setError("");
-    setBusy(format);
+    const token = { version };
+    activePrintRef.current = token;
+    setJob({ busy: format });
     try {
       const file = await reporting.printPerson(format, filters, version);
-      downloadBase64(file.data, file.mime, file.filename);
+      if (activePrintRef.current === token) {
+        downloadBase64(file.data, file.mime, file.filename);
+        setJob(null);
+      }
     } catch (e) {
-      setError(e.message);
+      if (activePrintRef.current === token) setJob({ error: e.message });
     } finally {
-      setBusy("");
+      if (activePrintRef.current === token) activePrintRef.current = null;
     }
   }
   return (
@@ -354,7 +375,7 @@ function Issuance({ data, filters, refresh, refreshing }) {
           <div className="report-copy-actions">
             <Downloads row={row} onError={setError} />
             {data.can_issue && !open && !row.superseded && (
-              <button className="text-btn" onClick={() => begin(row)}>
+              <button className="text-btn" disabled={refreshing} onClick={() => begin(row)}>
                 Нова редакція
               </button>
             )}
@@ -389,6 +410,9 @@ function Results({
   admin,
   refresh,
   refreshing,
+  status,
+  activePrintRef,
+  onPreviewFailure,
   onOpenRecord,
   params,
   patch,
@@ -399,7 +423,7 @@ function Results({
   );
   const section = Object.hasOwn(data.counts, sectionParam)
     ? sectionParam
-    : visibleSections.find((key) => data.counts[key] > 0) || visibleSections[0];
+    : defaultSection(data.counts);
   const last = Math.max(0, Math.ceil(data.counts[section] / 50) - 1);
   const requestedPage = Number(params.get("page"));
   const page =
@@ -407,6 +431,7 @@ function Results({
       ? Math.max(0, Math.min(last, requestedPage - 1))
       : 0;
   const [detail, setDetail] = useState(null);
+  if (data.pending && detail) setDetail(null);
   const location = useLocation();
   const version = data.version;
   const serialized = JSON.stringify(filters);
@@ -423,6 +448,7 @@ function Results({
     rowsHeading.current?.focus({ preventScroll: true });
     rowsHeading.current?.scrollIntoView({ block: "start" });
   }
+  const denyDetail = useEffectEvent(onPreviewFailure);
   useEffect(() => {
     let live = true;
     if (!section || !page) return;
@@ -436,7 +462,9 @@ function Results({
         }
       })
       .catch((e) => {
-        if (live) setDetail({ key: detailKey, error: e.message });
+        if (!live) return;
+        if (accessDenied(e)) denyDetail(e);
+        else setDetail({ key: detailKey, error: e.message });
       });
     return () => {
       live = false;
@@ -454,6 +482,7 @@ function Results({
         className="workspace-panel report-overview"
         aria-label="Підсумки звіту"
       >
+        <StableResults pending={!!data.pending} className="report-overview-head">
         <div className="workspace-section-head">
           <div>
             <h2>{data.title}</h2>
@@ -462,12 +491,18 @@ function Results({
             )}
             <p>
               {fmtDate(filters.start)} — {fmtDate(filters.end)}
+              <span aria-hidden="true">{status && ` · ${status}`}</span>
             </p>
           </div>
-          {filters.scope === "person" && (
-            <PersonalPrint filters={filters} version={version} />
+          {!data.pending && filters.scope === "person" && (
+            <PersonalPrint
+              key={JSON.stringify([serialized, version])}
+              filters={filters}
+              version={version}
+              activePrintRef={activePrintRef}
+            />
           )}
-          {admin && (
+          {admin && !data.pending && (
             <a
               className="btn ghost small"
               href="#report-copies"
@@ -482,8 +517,9 @@ function Results({
             </a>
           )}
         </div>
+        </StableResults>
         <div className="report-total">
-          <strong>{data.people}</strong>
+          <strong>{data.pending ? "…" : data.people}</strong>
           <span>Підтверджено осіб за період</span>
         </div>
         <div className="report-metrics">
@@ -493,11 +529,12 @@ function Results({
               className="report-metric"
               key={k}
               aria-pressed={section === k}
+              disabled={data.pending}
               data-guide={k === visibleSections.find((key) => data.counts[key] > 0) ? "report.metric" : undefined}
               aria-controls="report-records"
               onClick={() => showRows(k)}
             >
-              <span>{sections[k]}</span> <strong>{data.counts[k]}</strong>
+              <span>{sections[k]}</span> <strong>{data.counts[k] ?? "…"}</strong>
             </button>
           ))}
         </div>
@@ -506,10 +543,11 @@ function Results({
         )}
         <small className="sub">
           Станом на{" "}
-          {new Date(data.as_of).toLocaleString("uk-UA", {
+          {data.pending ? "…" : new Date(data.as_of).toLocaleString("uk-UA", {
             timeZone: "Europe/Kyiv",
           })}
         </small>
+        <StableResults pending={!!data.pending}>
         {data.workload && (
           <details className="report-extra">
             <summary>
@@ -532,7 +570,7 @@ function Results({
             </p>
           </details>
         )}
-        {filters.scope === "psychologist" &&
+        {!data.pending && filters.scope === "psychologist" &&
           !data.workload &&
           (filters.start.slice(5) !== "01-01" ||
             filters.end !== filters.start.slice(0, 4) + "-12-31") && (
@@ -549,8 +587,8 @@ function Results({
               Переглянути річну роботу
             </button>
           )}
-        {(events ||
-          data.recovery_attendance ||
+        {!data.pending && (Object.hasOwn(data.counts, "events") ||
+          Object.hasOwn(data.counts, "recovery") ||
           Object.keys(data.training_hours || {}).length > 0 ||
           data.named_screening > 0) && (
           <details className="report-extra">
@@ -593,8 +631,9 @@ function Results({
             )}
           </details>
         )}
+        </StableResults>
       </section>
-      {section && (
+      {section && !data.pending && (
         <section
           id="report-records"
           className="workspace-panel report-records"
@@ -705,8 +744,9 @@ function Results({
           </StableResults>
         </section>
       )}
-      {admin && (
+      {admin && !data.pending && (
         <Issuance
+          key={serialized}
           data={data}
           filters={filters}
           refresh={refresh}
@@ -722,10 +762,14 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     [params, setParams] = useSearchParams();
   const [optionState, setOptionState] = useState(null);
   const [data, setData] = useState(null);
+  const [hasPreview, setHasPreview] = useState(false);
   const [failure, setFailure] = useState(null);
   const [optionRetry, retryOptions] = useState(0);
   const [retry, again] = useState(0);
   const [sectionsOpen, setSectionsOpen] = useState(false);
+  const refreshButton = useRef(null);
+  const pageHeading = useRef(null);
+  const activePrintRef = useRef(null);
   const options = optionState?.id === id ? optionState?.value : null;
   const [defaultStart, defaultEnd] = range("year");
   const scope = id
@@ -769,16 +813,24 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     sections: selected,
   };
   const serialized = JSON.stringify(filters);
+  if (data && data.serialized !== serialized) setData(null);
   const requestKey = JSON.stringify([serialized, retry, sourceRevision]);
   const needsUnit = scope === "unit" && !unknown && !unit.trim();
   const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+  const invalidDate = !datePattern.test(start) ? "report.from"
+    : !datePattern.test(end) || start > end ? "report.to" : null;
   const valid =
-    datePattern.test(start) &&
-    datePattern.test(end) &&
-    start <= end &&
+    !invalidDate &&
     !needsUnit &&
     (!id || options?.personal?.can_view_summary);
   const refresh = () => again((n) => n + 1);
+  const previewFailed = useCallback((error, failedFilters, failedRequest) => {
+    if (accessDenied(error)) {
+      activePrintRef.current = null;
+      setData((current) => current?.serialized === failedFilters ? null : current);
+    }
+    setFailure({ key: failedRequest, error });
+  }, []);
   function patch(values) {
     setParams(
       (previous) => {
@@ -816,26 +868,35 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     reporting.preview(JSON.parse(serialized)).then(
       (value) => {
         if (live) {
+          if (activePrintRef.current && activePrintRef.current.version !== value.version) {
+            activePrintRef.current = null;
+          }
           setData({ serialized, requestKey, value });
+          setHasPreview(true);
           setFailure(null);
         }
       },
       (error) => {
-        if (live) setFailure({ key: requestKey, error });
+        if (live) previewFailed(error, serialized, requestKey);
       },
     );
     return () => {
       live = false;
     };
-  }, [serialized, valid, options, requestKey]);
+  }, [serialized, valid, options, requestKey, previewFailed]);
   const error =
     (id && options && !options.personal.can_view_summary
       ? { status: 403, message: "Зведений звіт цієї людини недоступний" }
       : null) ||
     (optionState?.id === id && optionState?.error) ||
     (failure?.key === requestKey ? failure.error : null);
-  const matchingData = valid && data?.serialized === serialized && options;
+  const matchingData = !!(valid && options && data?.serialized === serialized &&
+    (!error || !accessDenied(error)));
   const refreshing = !!matchingData && data.requestKey !== requestKey && !error;
+  const pending = !error && valid && !!options && !matchingData;
+  const report = matchingData ? data.value : valid && options && hasPreview ? neutralReport(filters) : null;
+  const status = pending ? "Формування…" : refreshing ? "Оновлення…" : "";
+  const hasRecords = !error && !!matchingData && Object.values(data.value.counts).some((count) => count > 0);
   const origin = safeReturn(location.state?.returnTo, `/respondents/${id}`);
   const originPath = origin.split("?")[0];
   return (
@@ -856,7 +917,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           </Link>
         )}
         <div className="report-heading-title">
-          <h1>{person ? "Зведений звіт респондента" : "Звіти"}</h1>
+          <h1 ref={pageHeading} tabIndex={-1}>{person ? "Зведений звіт респондента" : "Звіти"}</h1>
           <GuideTrigger topic="reports" capabilities={{
             summaryReport: Boolean(person && options?.personal?.can_view_summary),
             issueReport: Boolean(matchingData && data?.value?.can_issue),
@@ -873,13 +934,10 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
         >
           <GuideSlot ambient goals={person ? "report person-report" : "report"} number={person ? 5 : 2}
             person={person || undefined} targetScope="workspace-reports"
-            target={!error && matchingData && !refreshing && data.requestKey === requestKey
-              ? "report.metric" : error || !valid ? undefined : "report.refresh"}
-            action={error ? "Перевірте повідомлення і повторіть оновлення звіту."
-              : matchingData && !refreshing && data.requestKey === requestKey
-              ? person ? "Зведений звіт відкрито. Звірте розділи та скористайтеся «Друк КПС» або поверніться до картки."
-                : "Звіт за вибраними параметрами відкрито. Якщо є показник із записами, відкрийте його джерело."
-              : "Виберіть період та доступну область. Натисніть «Оновити звіт»."} />
+            target={invalidDate || (needsUnit && options.head ? "report.unit"
+              : hasRecords ? "report.metric" : refreshing ? "report.from" : "report.refresh")}
+            action={person ? "Виберіть період. Після оновлення звірте розділи та за потреби скористайтеся «Друк КПС»."
+              : "Виберіть період та область. Після оновлення звірте показники й відкрийте потрібний розділ."} />
           <div className="report-filter-grid">
             {!person && options?.head && (
               <label className="field">
@@ -931,6 +989,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
                   <select
                     className="select"
                     aria-label="Підрозділ на дату запису"
+                    data-guide="report.unit"
                     value={unknown ? "unknown" : unit ? `unit:${unit}` : ""}
                     onChange={(e) => {
                       const value = e.target.value;
@@ -961,6 +1020,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
                 <label className="field-label" htmlFor="summary-report-from">Від</label>
                 <DateField
                   id="summary-report-from"
+                  data-guide="report.from"
                   value={start}
                   onChange={(value) => patch({ from: value })}
                 />
@@ -969,6 +1029,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
                 <label className="field-label" htmlFor="summary-report-to">До</label>
                 <DateField
                   id="summary-report-to"
+                  data-guide="report.to"
                   value={end}
                   onChange={(value) => patch({ to: value })}
                 />
@@ -985,6 +1046,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
               clearLabel="Очистити напрями роботи"
             />
             <button data-guide="report.refresh"
+              ref={refreshButton}
               type="button"
               className="btn ghost small report-refresh"
               disabled={!valid || refreshing}
@@ -1063,6 +1125,8 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
               type="button"
               className="btn ghost small"
               onClick={() => {
+                (matchingData ? pageHeading.current : refreshButton.current || pageHeading.current)
+                  ?.focus({ preventScroll: true });
                 if (optionState?.error) {
                   setOptionState(null);
                   retryOptions((n) => n + 1);
@@ -1086,22 +1150,23 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           </p>
         )
       )}
-      <StableResults pending={!error && !!valid && !!options && !matchingData}>
-      {!error && valid && options && (!matchingData || refreshing) && (
-        <p role="status" className="hint">
-          {refreshing ? "Оновлення звіту…" : "Формування звіту…"}
-        </p>
-      )}
-      {matchingData && (!error || ![403, 404].includes(error.status)) && (
+      <span className="sr-only" role="status">
+        {pending ? "Формування звіту…" : refreshing ? "Оновлення звіту…" : ""}
+      </span>
+      <StableResults pending={pending} className={hasPreview ? "report-results" : ""}>
+      {pending && !report && <p aria-hidden="true" className="hint">Формування звіту…</p>}
+      {report && (
         <Results
-          key={serialized}
-          data={data.value}
+          data={report}
           filters={filters}
           admin={options.head}
           params={params}
           patch={patch}
           refresh={refresh}
-          refreshing={refreshing || !!error}
+          refreshing={pending || refreshing || !!error}
+          status={status}
+          activePrintRef={activePrintRef}
+          onPreviewFailure={(error) => previewFailed(error, serialized, requestKey)}
           onOpenRecord={onOpenRecord}
         />
       )}

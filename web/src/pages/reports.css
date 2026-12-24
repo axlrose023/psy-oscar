@@ -285,7 +285,11 @@
   font-variant-numeric: tabular-nums;
 }
 
-.report-metric:hover,
+.report-metric:disabled {
+  cursor: default;
+}
+
+.report-metric:enabled:hover,
 .report-metric[aria-pressed="true"] {
   border-color: #7c8266;
   background: #e9ebdf;
@@ -355,6 +359,16 @@
 
 .report-pagination {
   margin-top: 14px;
+}
+
+.report-overview > .stable-results:not(.report-overview-head)[aria-busy="true"] {
+  min-height: 0;
+}
+
+@media print {
+  .stable-results.report-overview-head {
+    min-height: 0 !important;
+  }
 }
 
 .report-extra {

@@ -112,10 +112,15 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 }
 .stable-results { min-width: 0; display: flow-root; }
 .stable-results[aria-busy="true"] { min-height: 100px; }
+@media screen {
+  /* An empty result or an error must not shorten a scrolled page and pull its filters down. */
+  .stable-results.report-results { min-height: 100dvh; }
+}
 .stable-results.person-results { display: flex; flex-direction: column; gap: 20px; }
 .person-results > .btn { align-self: flex-start; }
 .stable-results.care-stack { display: grid; }
 @media print {
+  .stable-results.report-results { min-height: 0 !important; }
   .respondent-report > .stable-results { display: block; min-height: 0 !important; }
 }
 .queue-results { min-height: 116px; }
