@@ -13,7 +13,7 @@ export const guideDirections = [
   { id: "screening", title: "Скринінг і СПД", topics: ["screening", "group"] },
   { id: "recovery", title: "Відновлення й додаткова робота", summary: "Індивідуальні й групові заходи", topics: ["recovery-work"] },
   { id: "documents", title: "Звіти й документи", topics: ["reports", "registry"] },
-  { id: "account", title: "Кабінет і допомога", topics: ["account", "appearance", "recovery-help", "feedback-send", "feedback-inbox", "staff"] },
+  { id: "account", title: "Кабінет і допомога", topics: ["account", "recovery-help", "feedback-send", "feedback-inbox", "staff"] },
 ];
 
 const directionByTopic = new Map(guideDirections.flatMap((direction) =>

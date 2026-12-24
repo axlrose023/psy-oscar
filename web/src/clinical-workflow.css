@@ -850,11 +850,6 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   color: #7b8569;
   margin: 0 0 20px;
 }
-.workspace-preference {
-  border-bottom: 1px solid #e0e5d4;
-  padding-bottom: 18px;
-  margin-bottom: 12px;
-}
 .planning-workspace-link {
   display: flex;
   justify-content: flex-end;
@@ -1260,7 +1255,6 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   }
 }
 @media print {
-  .workspace-preference,
   .workspace-back,
   .assessment-page > .workspace-page-heading button,
   .assessment-material-row > button,

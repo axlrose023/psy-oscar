@@ -20,7 +20,6 @@ from app.api.modules.testing.services.protocol import PpvProtocolService
 from app.api.modules.testing.services.test_result import TestResultService
 from app.api.modules.users.manager import UserService
 from app.api.modules.users.services.assignment import AssignmentService
-from app.clients.providers import HttpClientsProvider
 from app.database.engine import SessionFactory
 from app.database.uow import UnitOfWork
 from app.settings import Config, get_config
@@ -124,5 +123,4 @@ def get_async_container() -> AsyncContainer:
     return make_async_container(
         AppProvider(),
         ServicesProvider(),
-        HttpClientsProvider(),
     )

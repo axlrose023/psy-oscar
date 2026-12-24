@@ -143,7 +143,7 @@ it("closes navigation disclosures on Escape or when focus leaves", async () => {
   const account = screen.getByRole("button", { name: /Психолог/ });
   const testing = screen.getByRole("button", { name: "Тестування" });
   const destinations = [
-    [account, "button", "Мій профіль", "Вигляд і компоненти"],
+    [account, "button", "Мій профіль", "Вийти з кабінету"],
     [testing, "link", "Призначені тестування", "Каталог методик"],
   ];
 
@@ -156,6 +156,7 @@ it("closes navigation disclosures on Escape or when focus leaves", async () => {
       trigger.getAttribute("aria-controls"),
     );
     expect(popover?.contains(item)).toBe(true);
+    if (trigger === account) expect(popover.textContent).not.toContain("Вигляд і компоненти");
     await user.keyboard("{Escape}");
     expect(document.activeElement).toBe(trigger);
     expect(trigger.getAttribute("aria-expanded")).toBe("false");

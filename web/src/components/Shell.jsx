@@ -6,7 +6,6 @@ import Icon, { OscarLogo } from "./Icon.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { useGuide } from "../help/guide-context.js";
 import { FeedbackButton } from "./ProductFeedback.jsx";
-import UiPreferencesDialog from "./UiPreferencesDialog.jsx";
 import { workspaceNavigation } from "../lib/workspace-navigation.js";
 import { accountKey, useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
 
@@ -65,7 +64,6 @@ export function TopBar({
   expanded,
   navigationTrigger,
 }) {
-  const [preferences, setPreferences] = useState(false);
   const {
     open: menu,
     setOpen: setMenu,
@@ -73,7 +71,6 @@ export function TopBar({
     id: menuId,
     dismissal,
   } = useNavigationDisclosure();
-  const accountTrigger = useRef(null);
   const navigate = useNavigate();
   const name =
     [currentUser?.last_name, currentUser?.first_name]
@@ -104,7 +101,6 @@ export function TopBar({
       <div className="topbar-account" ref={menuRef} {...dismissal}>
         <button
           className="topbar-user"
-          ref={accountTrigger}
           aria-expanded={Boolean(menu)}
           aria-controls={menu ? menuId : undefined}
           onClick={() => setMenu((current) => (current ? null : "account"))}
@@ -149,22 +145,9 @@ export function TopBar({
               <Icon name="logout" />
               Вийти з кабінету
             </button>
-            <button
-              onClick={() => {
-                accountTrigger.current?.focus({ preventScroll: true });
-                setMenu(null);
-                setPreferences(true);
-              }}
-            >
-              <Icon name="settings" />
-              Вигляд і компоненти
-            </button>
           </div>
         )}
       </div>
-      {preferences && (
-        <UiPreferencesDialog currentUser={currentUser} onClose={() => setPreferences(false)} />
-      )}
     </header>
   );
 }

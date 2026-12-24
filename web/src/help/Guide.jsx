@@ -10,6 +10,7 @@ import { groupGuideItems, guideDirectionFor, guideTopicFor, searchArticles, visi
 import { GuidanceProvider } from "./Guidance.jsx";
 import { useGuidance } from "./guidance-context.js";
 import { availableGoals } from "./guidance.js";
+import { hasProcessEntry, overviewForTopic, processContextFor, processOverviews } from "./process-overviews.js";
 import "./guide.css";
 
 function wasIntroduced(key) {
@@ -21,7 +22,8 @@ function wasIntroduced(key) {
 }
 
 export function WorkspaceGuide({ user, overlay, initialVerified = false, children }) {
-  const { pathname, search, key } = useLocation();
+  const location = useLocation();
+  const { pathname, search, key } = location;
   const { enabled: workspace } = useClinicalWorkflow();
   const { features } = useUiFeatures();
   const processState = useProcessWorkspace(user, { withVerification: true, initialVerified });
@@ -31,6 +33,7 @@ export function WorkspaceGuide({ user, overlay, initialVerified = false, childre
   const [intro, setIntro] = useState(() => ({ seen: wasIntroduced(storageKey), dismissedOn: null }));
   if (intro.dismissedOn && intro.dismissedOn !== pathname) setIntro({ seen: true, dismissedOn: null });
   const [requested, setRequested] = useState(null);
+  const hintOpener = useRef(null);
   if (requested && requested.key !== key) setRequested(null);
   const request = requested?.key === key ? requested : null;
   const capabilities = {
@@ -44,19 +47,37 @@ export function WorkspaceGuide({ user, overlay, initialVerified = false, childre
   };
 
   function show(trigger, topic = guideTopicFor(pathname, search), localCapabilities, inline = false) {
+    const layer = trigger.closest(".drawer, .oscar-ready-drawer");
     const drawerScroll = inline ? trigger.closest(".oscar-ready-drawer")?.scrollTop : null;
-    setRequested({ key, trigger, topic, localCapabilities, inline, drawerScroll });
+    const opener = hintOpener.current || trigger;
+    setRequested({
+      key, trigger, opener, topic, localCapabilities, inline, drawerScroll, layer,
+      process: processContextFor(location, topic, localCapabilities, layer),
+    });
+  }
+
+  function showFormFromHint(opener, trigger) {
+    hintOpener.current = opener;
+    try {
+      trigger.click();
+    } finally {
+      hintOpener.current = null;
+    }
   }
 
   function dismiss() {
     setRequested(null);
-    const trigger = request?.trigger;
+    const { trigger, opener, layer } = request || {};
     // The trigger may be inside the first-visit message, which is dismissed on open.
     requestAnimationFrame(() => {
       if (document.querySelector(".guide-panel")) return;
       const drawer = request?.inline && trigger?.closest(".oscar-ready-drawer");
       if (drawer && request.drawerScroll != null) drawer.scrollTop = request.drawerScroll;
-      (trigger?.isConnected ? trigger : document.getElementById(trigger?.id) || document.getElementById("workspace-guide-button"))?.focus({ preventScroll: true });
+      const restored = opener?.isConnected ? opener : opener?.id && document.getElementById(opener.id);
+      const hintHost = layer || document.getElementById("oscar-guidance-page");
+      const hint = opener?.hasAttribute("data-guide-details") && hintHost?.querySelector("[data-guide-details]");
+      (restored || hint || (trigger?.isConnected && trigger) || document.getElementById("workspace-guide-button"))
+        ?.focus({ preventScroll: true });
     });
   }
 
@@ -70,7 +91,7 @@ export function WorkspaceGuide({ user, overlay, initialVerified = false, childre
   }
 
   const context = {
-    show, dismiss, request, processes: navigation,
+    show, showFormFromHint, dismiss, request, processes: navigation,
     environment: {
       capabilities: { ...capabilities, ...request?.localCapabilities },
       mode,
@@ -139,6 +160,10 @@ export function GuideDashboardInvite() {
           guide.show(event.currentTarget, "goals");
           guide.finishIntro();
         }}>Показати, куди натискати</button>
+        <button type="button" className="text-btn" aria-haspopup="dialog" onClick={(event) => {
+          guide.show(event.currentTarget, "process-catalog");
+          guide.finishIntro();
+        }}>Оглянути процеси роботи</button>
         <button type="button" className="text-btn" onClick={() => {
           guide.finishIntro();
           document.getElementById("workspace-guide-button")?.focus({ preventScroll: true });
@@ -148,8 +173,8 @@ export function GuideDashboardInvite() {
   );
 }
 
-function IndexItem({ item, description, label = item.title, onOpen }) {
-  return <li><button type="button" data-guide-return={item.id} onClick={() => onOpen(item)}>
+function IndexItem({ item, description, label = item.title, onOpen, returnId = item.id }) {
+  return <li><button type="button" data-guide-return={returnId} onClick={(event) => onOpen(item, event.currentTarget)}>
     <span>{label}{description && <small>{description}</small>}</span>
     <Icon name="chevron" size={16} />
   </button></li>;
@@ -184,6 +209,33 @@ function DirectionIndex({ items, expanded, setExpanded, onOpen, countLabel }) {
   </ul>;
 }
 
+function ProcessOverview({ overview, articles, goals, heading, openArticle, preview }) {
+  return <article>
+    <h2 ref={heading} tabIndex={-1}>{overview.title}</h2>
+    <h3>З чого почати</h3>
+    <p>{overview.start}</p>
+    <h3>Як проходить робота</h3>
+    <ol className="guide-steps">
+      {overview.steps.map(([title, detail]) => <li key={title}><strong>{title}</strong> {detail}</li>)}
+    </ol>
+    <h3>Коли робота завершена</h3>
+    <p>{overview.done}</p>
+    <h3>Докладні інструкції</h3>
+    <ul className="guide-related">
+      {articles.map((item) => <li key={item.id}>
+        <button type="button" className="text-btn" data-guide-return={`article:${item.id}`} onClick={(event) => openArticle(item, event.currentTarget)}>
+          {item.title}
+        </button>
+      </li>)}
+      {goals.map((goal) => <li key={goal.id}>
+        <button type="button" className="text-btn" data-guide-return={goal.id} onClick={() => preview(goal)}>
+          {goal.title} · Покроково
+        </button>
+      </li>)}
+    </ul>
+  </article>;
+}
+
 export function GuidePanel({ inline = false }) {
   const { request, dismiss, environment } = useGuide();
   const [id, setId] = useState(() => visibleArticle(request.topic, environment)?.id ??
@@ -192,6 +244,7 @@ export function GuidePanel({ inline = false }) {
   const [choosing, setChoosing] = useState(request.topic === "goals");
   const [allGoals, setAllGoals] = useState(false);
   const [selected, setSelected] = useState(null);
+  const [processTrail, setProcessTrail] = useState(() => request.topic === "process-catalog" ? [{ kind: "catalog" }] : []);
   const [expandedTopics, setExpandedTopics] = useState(() => {
     const direction = guideDirectionFor(id);
     return new Set(direction ? [direction.id] : []);
@@ -199,7 +252,6 @@ export function GuidePanel({ inline = false }) {
   const [expandedGoals, setExpandedGoals] = useState(() => new Set());
   const flow = useGuidance();
   const options = availableGoals(environment.capabilities, request.topic);
-  const relevant = options.filter((goal) => goal.topic === id);
   const heading = useRef(null);
   const search = useRef(null);
   const scroll = useRef(null);
@@ -207,25 +259,42 @@ export function GuidePanel({ inline = false }) {
   const goalOrigin = useRef(null);
   const returnTo = useRef(null);
   const dialogTitle = useId();
-  const article = visibleArticle(id, environment);
+  const processPage = processTrail.at(-1);
+  const article = visibleArticle(processPage?.kind === "article" ? processPage.id : id, environment);
   const topic = article?.id;
+  const relevant = options.filter((goal) => goal.topic === topic);
+  const catalog = processOverviews(environment);
+  const overview = processPage?.kind === "overview" && catalog.find(({ id }) => id === processPage.id);
+  const originTopic = request.topic === "selection-review" && !environment.capabilities.selectionReview ? "selection" : request.topic;
+  const processContext = topic === originTopic ? request.process : overviewForTopic(topic);
+  const articleOverview = catalog.find(({ id }) => id === processContext);
+  const showProcessPage = processPage && (processPage.kind !== "article" || !article);
   const view = selected ? "preview" : choosing ? allGoals ? "allGoals" : "primary"
+    : showProcessPage ? `process:${overview?.id ?? "catalog"}`
     : topic ? "article:" + topic : "topics";
   const searching = query.trim().length > 0;
   const results = view === "topics" ? searchArticles(query, environment) : [];
+  const processResults = view === "topics" && searching ? processOverviews(environment, query) : [];
+  const resultCount = results.length + processResults.length;
+  const orderedCatalog = [...catalog.filter(({ id }) => id === request.process), ...catalog.filter(({ id }) => id !== request.process)];
 
   useLayoutEffect(() => {
     const saved = returnTo.current;
     returnTo.current = null;
-    const opener = saved && [...scroll.current.querySelectorAll("[data-guide-return]")]
+    const body = scroll.current;
+    const opener = saved?.id && [...body.querySelectorAll("[data-guide-return]")]
       .find((button) => button.dataset.guideReturn === saved.id && !button.closest("[hidden]"));
-    scroll.current.scrollTop = opener ? saved.top : 0;
+    if (saved?.details) {
+      body.querySelectorAll("details").forEach((detail, index) => { detail.open = saved.details[index]; });
+    }
+    body.scrollTop = saved?.top ?? 0;
     (opener || (saved && search.current) || heading.current)?.focus({ preventScroll: true });
   }, [view]);
 
   function showTopics() {
     returnTo.current = topicsOrigin.current;
     setChoosing(false);
+    setProcessTrail([]);
     setId(null);
   }
 
@@ -238,6 +307,18 @@ export function GuidePanel({ inline = false }) {
   function openArticle(article) {
     topicsOrigin.current = { id: article.id, top: scroll.current.scrollTop };
     setId(article.id);
+  }
+
+  function openProcessPage(kind, trigger, id) {
+    const body = scroll.current;
+    const origin = { id: trigger.dataset.guideReturn, top: body.scrollTop };
+    if (view.startsWith("article:")) origin.details = [...body.querySelectorAll("details")].map(({ open }) => open);
+    setProcessTrail((trail) => [...trail, { kind, id, origin, from: view }]);
+  }
+
+  function backFromProcess() {
+    returnTo.current = processPage.origin;
+    setProcessTrail((trail) => trail.slice(0, -1));
   }
 
   function preview(goal) {
@@ -276,7 +357,7 @@ export function GuidePanel({ inline = false }) {
                 <button type="button" className="text-btn" onClick={() => {
                   returnTo.current = goalOrigin.current;
                   setSelected(null);
-                }}>{choosing ? "До робочих завдань" : "До теми"}</button>
+                }}>{choosing ? "До робочих завдань" : showProcessPage ? "До огляду процесу" : "До теми"}</button>
               </div>
             </> : <>
               <h2 ref={heading} tabIndex={-1}>{allGoals ? "Покрокові завдання" : "Що хочете зробити?"}</h2>
@@ -294,12 +375,51 @@ export function GuidePanel({ inline = false }) {
               </div>
             </>}
           </div>
+        ) : showProcessPage ? (
+          <>
+            {processPage.from ? <button type="button" className="text-btn guide-all" onClick={backFromProcess}>
+              <Icon name="arrow" size={16} /> {processPage.from === "process:catalog" ? "До всіх процесів"
+                : processPage.from.startsWith("article:") ? "До теми"
+                  : processPage.from.startsWith("process:") ? "До огляду процесу" : "До всіх тем"}
+            </button> : <button type="button" className="text-btn guide-all" onClick={showTopics}>
+              <Icon name="arrow" size={16} /> Усі теми
+            </button>}
+            {overview ? (
+              <>
+                <ProcessOverview overview={overview} heading={heading} preview={preview}
+                  articles={overview.topics.map((id) => visibleArticle(id, environment)).filter(Boolean)}
+                  goals={options.filter((goal) => overview.goals.includes(goal.id))}
+                  openArticle={(item, trigger) => openProcessPage("article", trigger, item.id)} />
+                {processPage.from !== "process:catalog" && <button type="button" className="text-btn" data-guide-return="process-catalog"
+                  onClick={(event) => openProcessPage("catalog", event.currentTarget)}>До всіх процесів</button>}
+              </>
+            ) : (
+              <>
+                <h2 ref={heading} tabIndex={-1}>Процеси роботи</h2>
+                <p>Якщо знаєте людину, почніть із її КПС. Заплановану зустріч відкрийте за датою й часом. Для роботи з підрозділом відкрийте захід у плануванні.</p>
+                <ul className="guide-topic-list">
+                  {orderedCatalog.map((item) => <IndexItem key={item.id} item={item} description={item.summary} returnId={`process:${item.id}`}
+                    onOpen={(item, trigger) => openProcessPage("overview", trigger, item.id)} />)}
+                </ul>
+              </>
+            )}
+          </>
         ) : article ? (
           <article>
-            <button type="button" className="text-btn guide-all" onClick={showTopics}>
-              <Icon name="arrow" size={16} /> Усі теми
-            </button>
+            <div className="guide-index-actions">
+              {processPage && <button type="button" className="text-btn guide-all" onClick={backFromProcess}>
+                <Icon name="arrow" size={16} /> До огляду процесу
+              </button>}
+              <button type="button" className="text-btn guide-all" onClick={showTopics}>
+                <Icon name="arrow" size={16} /> Усі теми
+              </button>
+            </div>
             <h2 ref={heading} tabIndex={-1} data-dialog-initial-focus>{article.title}</h2>
+            {!processPage && hasProcessEntry(topic) &&
+              <button type="button" className="text-btn" data-guide-return="process-entry"
+                onClick={(event) => openProcessPage(articleOverview ? "overview" : "catalog", event.currentTarget, articleOverview?.id)}>
+                Як проходить процес
+              </button>}
             <div className="guidance-goals">
               {relevant.map((goal) => <button key={goal.id} type="button" data-guide-return={goal.id} className="btn ghost small" onClick={() => preview(goal)}>{goal.title} · Покроково</button>)}
               {topic === "results" && environment.context.capabilities?.assessmentWrite !== false && (
@@ -331,7 +451,10 @@ export function GuidePanel({ inline = false }) {
                 <h3>Пов’язані теми</h3>
                 <ul className="guide-related">
                   {article.related.map((id) => (
-                    <li key={id}><button type="button" className="text-btn" onClick={() => setId(id)}>
+                    <li key={id}><button type="button" className="text-btn" onClick={() => {
+                      if (processPage) setProcessTrail((trail) => [...trail.slice(0, -1), { ...processPage, id }]);
+                      else setId(id);
+                    }}>
                       {visibleArticle(id, environment)?.title}
                     </button></li>
                   ))}
@@ -342,7 +465,11 @@ export function GuidePanel({ inline = false }) {
         ) : (
           <>
             <h2 ref={heading} tabIndex={-1} data-dialog-initial-focus>Усі теми</h2>
-            <button type="button" data-guide-return="show-goals" className="text-btn" onClick={showGoals}>Усі завдання</button>
+            <div className="guide-index-actions">
+              <button type="button" data-guide-return="show-goals" className="text-btn" onClick={showGoals}>Усі завдання</button>
+              <button type="button" data-guide-return="show-processes" className="text-btn"
+                onClick={(event) => openProcessPage("catalog", event.currentTarget)}>Процеси роботи</button>
+            </div>
             <div className="guide-search">
               <label>
                 <span>Пошук за темами</span>
@@ -354,10 +481,12 @@ export function GuidePanel({ inline = false }) {
               }}><Icon name="close" size={16} /></button>}
             </div>
             {searching ? <>
-              <p role="status">{results.length ? `Знайдено тем: ${results.length}` : "За цим запитом тем немає. Спробуйте інше слово."}</p>
+              <p role="status">{resultCount ? `Знайдено результатів: ${resultCount}` : "За цим запитом тем немає. Спробуйте інше слово."}</p>
               <ul className="guide-topic-list">
                 {results.map((item) => <IndexItem key={item.id} item={item}
                   description={guideDirectionFor(item.id)?.title} onOpen={openArticle} />)}
+                {processResults.map((item) => <IndexItem key={`process:${item.id}`} item={item} returnId={`process:${item.id}`}
+                  description={`Огляд процесу · ${item.summary}`} onOpen={(item, trigger) => openProcessPage("overview", trigger, item.id)} />)}
               </ul>
             </> : <DirectionIndex items={results} expanded={expandedTopics} setExpanded={setExpandedTopics}
               onOpen={openArticle} countLabel="Тем" />}

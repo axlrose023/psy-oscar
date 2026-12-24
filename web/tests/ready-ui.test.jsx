@@ -12,7 +12,6 @@ import {
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import UiImprovementsProvider from "../src/components/UiImprovementsProvider.jsx";
-import UiPreferencesDialog from "../src/components/UiPreferencesDialog.jsx";
 import AdaptiveDrawer from "../src/components/AdaptiveDrawer.jsx";
 import DateField from "../src/components/DateField.jsx";
 import ConfirmDialog from "../src/components/ConfirmDialog.jsx";
@@ -20,7 +19,7 @@ import ReadyDataTable from "../src/components/ReadyDataTable.jsx";
 import DossierDynamics from "../src/components/DossierDynamics.jsx";
 import useOverlayAccessibility from "../src/hooks/useOverlayAccessibility.js";
 import useListView from "../src/hooks/useListView.js";
-import { UI_STORAGE_KEY, useUiFeatures } from "../src/lib/ui-features.js";
+import { useUiFeatures } from "../src/lib/ui-features.js";
 import {
   calendarEvent,
   inclusiveRangeEnd,
@@ -71,99 +70,20 @@ function Flags() {
   return <output data-testid="flags">{JSON.stringify(features)}</output>;
 }
 const wrap = (children, props = {}) => (
-  <UiImprovementsProvider initialPreferences={{}} {...props}>
+  <UiImprovementsProvider {...props}>
     {children}
   </UiImprovementsProvider>
 );
 
-it("rolls back each of four features independently, restores all, and persists the browser choice", async () => {
-  const user = userEvent.setup();
-  render(
-    wrap(
-      <>
-        <Flags />
-        <UiPreferencesDialog onClose={() => {}} />
-      </>,
-    ),
-  );
-  const ids = ["components", "tables", "calendar", "charts"];
-  for (let index = 0; index < ids.length; index++) {
-    const toggle = screen.getByRole("checkbox", {
-      name: new RegExp(`^${index + 1}\\.`),
-    });
-    await user.click(toggle);
-    const flags = JSON.parse(screen.getByTestId("flags").textContent);
-    expect(flags[ids[index]]).toBe(false);
-    expect(ids.filter((id) => id !== ids[index]).every((id) => flags[id])).toBe(
-      true,
-    );
-    await user.click(toggle);
-  }
-  await user.click(
-    screen.getByRole("button", { name: /Повернути попередній вигляд усіх/ }),
-  );
-  expect(
-    Object.values(JSON.parse(localStorage.getItem(UI_STORAGE_KEY))).every(
-      (v) => v === false,
-    ),
-  ).toBe(true);
-  await user.click(
-    screen.getByRole("button", { name: "Увімкнути всі доступні" }),
-  );
-  expect(
-    Object.values(JSON.parse(screen.getByTestId("flags").textContent)).every(
-      Boolean,
-    ),
-  ).toBe(true);
-});
-
-it("honors a project-wide disabled feature even when all browser switches are enabled", async () => {
-  const user = userEvent.setup();
-  render(
-    wrap(
-      <>
-        <Flags />
-        <UiPreferencesDialog onClose={() => {}} />
-      </>,
-      {
-        availability: {
-          components: true,
-          tables: true,
-          calendar: false,
-          charts: true,
-        },
-      },
-    ),
-  );
-  await user.click(
-    screen.getByRole("button", { name: "Увімкнути всі доступні" }),
-  );
-  expect(JSON.parse(screen.getByTestId("flags").textContent).calendar).toBe(
-    false,
-  );
-  expect(screen.getByRole("checkbox", { name: /^3\./ }).disabled).toBe(true);
-});
-
-it("keeps a rollback usable when local storage cannot persist preferences", async () => {
-  localStorage.setItem = () => {
-    throw new Error("storage blocked");
-  };
-  const user = userEvent.setup();
-  render(
-    wrap(
-      <>
-        <Flags />
-        <UiPreferencesDialog onClose={() => {}} />
-      </>,
-    ),
-  );
-  await user.click(screen.getByRole("checkbox", { name: /^3\./ }));
-  expect(JSON.parse(screen.getByTestId("flags").textContent).calendar).toBe(
-    false,
-  );
-  expect(screen.getByRole("alert").textContent).toContain(
-    "не дозволив зберегти",
-  );
+it("uses the project component configuration with old browser overrides present", () => {
+  localStorage.setItem("psy_ui_improvements_v1", '{"calendar":false,"components":false}');
+  const { rerender } = render(wrap(<Flags />));
+  const read = () => JSON.parse(screen.getByTestId("flags").textContent);
+  expect(read()).toMatchObject({ components: true, tables: true, calendar: true, charts: true });
+  rerender(wrap(<Flags />, {
+    availability: { components: true, tables: true, calendar: false, charts: true },
+  }));
+  expect(read()).toMatchObject({ components: true, calendar: false });
 });
 
 it("uses the Mantine assignment drawer without changing the form payload", async () => {
@@ -569,7 +489,7 @@ it("does not show another person's previous dynamics while the new dossier is lo
 it.each([true, false])("preserves ISO form data, validation and reset with components=%s", async (components) => {
   const submitted = vi.fn();
   const ui = (
-    <UiImprovementsProvider initialPreferences={{ components }}>
+    <UiImprovementsProvider availability={{ components }}>
       <form aria-label="Дати" onSubmit={(e) => {
         e.preventDefault();
         submitted(Object.fromEntries(new FormData(e.currentTarget)));

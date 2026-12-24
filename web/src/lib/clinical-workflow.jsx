@@ -1,12 +1,6 @@
 import { createContext, useContext } from "react";
 
-export const WORKSPACE_STORAGE_KEY = "psy_clinical_workspace_v1";
-export const ClinicalWorkflowContext = createContext({
-  enabled: false,
-  available: true,
-  setEnabled: () => {},
-  error: "",
-});
+export const ClinicalWorkflowContext = createContext({ enabled: false });
 export const useClinicalWorkflow = () => useContext(ClinicalWorkflowContext);
 
 export function accountKey(suffix) {

@@ -1,33 +1,3 @@
-/* Feature-specific styles; previous components stay available through four switches. */
-.ui-preferences {
-  display: grid;
-  gap: 16px;
-}
-.ui-feature-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  padding: 14px;
-  border: 1px solid #dedfd4;
-  border-radius: 8px;
-  cursor: pointer;
-}
-.ui-feature-option input {
-  margin-top: 4px;
-  accent-color: #70794e;
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-}
-.ui-feature-option strong,
-.ui-feature-option small {
-  display: block;
-}
-.ui-feature-option small {
-  margin-top: 6px;
-  color: #666b59;
-  line-height: 1.45;
-}
 .oscar-ready-drawer {
   max-width: 100vw;
   background: #fff;
@@ -357,7 +327,6 @@
   }
   .ready-dynamics-chart,
   .ready-table-tools,
-  .ui-preferences,
   .planning-return {
     display: none !important;
   }
@@ -463,14 +432,14 @@
   border-block-end: 1px solid var(--border, #d5d6cb);
 }
 
-:is(.confirm-dialog:has(.ui-preferences), .confirm-dialog.planning-confirm) {
+.confirm-dialog.planning-confirm {
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 2rem);
 }
-:is(.confirm-dialog:has(.ui-preferences), .confirm-dialog.planning-confirm) .confirm-content {
+.confirm-dialog.planning-confirm .confirm-content {
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-:is(.confirm-dialog:has(.ui-preferences), .confirm-dialog.planning-confirm) :is(.confirm-head, .confirm-actions) { flex-shrink: 0; }
+.confirm-dialog.planning-confirm :is(.confirm-head, .confirm-actions) { flex-shrink: 0; }

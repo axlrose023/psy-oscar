@@ -1,7 +1,7 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import BinaryExpression, and_, func, or_, select
+from sqlalchemy import BinaryExpression, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
 
@@ -52,49 +52,6 @@ class TaskGateway:
         )
         result = await self.session.execute(stmt)
         return result.unique().scalars().all()
-
-    async def get_all_for_assignee(
-        self,
-        user_id: UUID,
-        limit: int,
-        offset: int,
-        extra_filters: list[BinaryExpression],
-    ) -> Sequence[Task]:
-        stmt = (
-            select(Task)
-            .outerjoin(TaskAssignee, TaskAssignee.task_id == Task.id)
-            .options(
-                joinedload(Task.created_by),
-                joinedload(Task.assignees).joinedload(TaskAssignee.user),
-                joinedload(Task.subtasks),
-            )
-            .where(and_(
-                or_(TaskAssignee.user_id == user_id, Task.created_by_id == user_id),
-                Task.parent_task_id.is_(None),
-                *extra_filters,
-            ))
-            .order_by(Task.created_at.desc(), Task.id.desc())
-            .offset(offset)
-            .limit(limit)
-        )
-        result = await self.session.execute(stmt)
-        return result.unique().scalars().all()
-
-    async def count_for_assignee(
-        self, user_id: UUID, extra_filters: list[BinaryExpression]
-    ) -> int:
-        stmt = (
-            select(func.count(func.distinct(Task.id)))
-            .select_from(Task)
-            .outerjoin(TaskAssignee, TaskAssignee.task_id == Task.id)
-            .where(and_(
-                or_(TaskAssignee.user_id == user_id, Task.created_by_id == user_id),
-                Task.parent_task_id.is_(None),
-                *extra_filters,
-            ))
-        )
-        result = await self.session.execute(stmt)
-        return result.scalar()
 
     async def get_total_count(self, filters: list[BinaryExpression]) -> int:
         stmt = (

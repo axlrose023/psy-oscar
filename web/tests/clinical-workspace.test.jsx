@@ -19,7 +19,6 @@ import {
 import {
   ClinicalWorkflowContext,
   useClinicalWorkflow,
-  WORKSPACE_STORAGE_KEY,
 } from "../src/lib/clinical-workflow.jsx";
 import { ClinicalWorkflowProvider } from "../src/components/ClinicalWorkflowProvider.jsx";
 import MethodicLibrary from "../src/components/MethodicLibrary.jsx";
@@ -533,14 +532,9 @@ it("preserves explicitly entered zero training hours and per-person results", as
   });
 });
 
-function Preference() {
-  const c = useClinicalWorkflow();
-  return (
-    <>
-      <output>{c.enabled ? "Новий" : "Попередній"}</output>
-      <button onClick={() => c.setEnabled(!c.enabled)}>Змінити вигляд</button>
-    </>
-  );
+function WorkspaceMode() {
+  const { enabled } = useClinicalWorkflow();
+  return <output>{enabled ? "Поточний" : "Резервний"}</output>;
 }
 
 function ScrollView({ path, long = true }) {
@@ -581,31 +575,22 @@ it("restores a list after asynchronous loading and lets user scrolling cancel re
   else delete HTMLElement.prototype.scrollTo;
   height.mockRestore();
 });
-it("rolls back the whole workspace without changing data and honors the project switch", async () => {
-  const user = userEvent.setup();
-  render(
+it("uses the workspace project switch with an old browser override present", () => {
+  localStorage.setItem("psy_clinical_workspace_v1", "0");
+  const { rerender } = render(
     <ClinicalWorkflowProvider>
-      <Preference />
+      <WorkspaceMode />
     </ClinicalWorkflowProvider>,
   );
-  expect(screen.getByText("Новий")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: "Змінити вигляд" }));
-  expect(screen.getByText("Попередній")).toBeTruthy();
-  expect(localStorage.getItem(WORKSPACE_STORAGE_KEY)).toBe("0");
-  localStorage.setItem(WORKSPACE_STORAGE_KEY, "1");
-  fireEvent(
-    window,
-    new StorageEvent("storage", { key: WORKSPACE_STORAGE_KEY }),
-  );
-  await screen.findByText("Новий");
-  cleanup();
-  render(
+  expect(screen.getByText("Поточний")).toBeTruthy();
+  expect(document.body.dataset.workspace).toBe("enabled");
+  rerender(
     <ClinicalWorkflowProvider availability={false}>
-      <Preference />
+      <WorkspaceMode />
     </ClinicalWorkflowProvider>,
   );
-  await user.click(screen.getByRole("button", { name: "Змінити вигляд" }));
-  expect(screen.getByText("Попередній")).toBeTruthy();
+  expect(screen.getByText("Резервний")).toBeTruthy();
+  expect(document.body.dataset.workspace).toBe("previous");
 });
 
 it("resets only the preview drawer when paging and keeps instructions available", async () => {
