@@ -265,7 +265,7 @@
   gap: 8px;
   min-width: 0;
   min-height: 46px;
-  padding: 8px 11px;
+  padding: 6px 11px;
   border: 1px solid var(--report-border);
   border-radius: 4px;
   background: var(--report-soft);
@@ -276,11 +276,16 @@
   cursor: pointer;
 }
 
+/* A label may wrap next to a longer number: two lines still fit the tile. */
 .report-metric span {
+  line-height: 1.2;
   overflow-wrap: anywhere;
 }
 
 .report-metric strong {
+  flex: none;
+  min-width: 2ch;
+  text-align: end;
   font-size: 16px;
   font-variant-numeric: tabular-nums;
 }
@@ -297,6 +302,33 @@
 
 .report-metric[aria-pressed="true"] {
   box-shadow: inset 3px 0 #78805e;
+}
+
+/* The status replaces the time of the figures, so it never wraps the heading. */
+.report-status {
+  animation: report-status-wait 0.15s 0.4s backwards;
+}
+
+@keyframes report-status-wait {
+  from { opacity: 0; }
+}
+
+.report-records .workspace-section-head {
+  flex-wrap: nowrap;
+  align-items: baseline;
+}
+
+.report-range {
+  flex: none;
+  min-width: 11ch;
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Keep the loading line in view when the reserved list is scrolled. */
+.report-records > .stable-results[aria-busy="true"] > p {
+  position: sticky;
+  top: 16px;
 }
 
 .report-overview > small {
@@ -361,14 +393,30 @@
   margin-top: 14px;
 }
 
-.report-overview > .stable-results:not(.report-overview-head)[aria-busy="true"] {
-  min-height: 0;
+.report-overview > .stable-results:not(.report-overview-head)[aria-busy="true"],
+.report-copies > .stable-results[aria-busy="true"] {
+  min-height: var(--settled-height, 0);
+}
+
+/* The panel fills the height reserved for it until its list has loaded. */
+.stable-results.report-copies-region {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media print {
-  .stable-results.report-overview-head {
+  .reports-page .stable-results {
     min-height: 0 !important;
   }
+}
+
+/* Dim an unavailable action only when loading lasts, so a quick reload does not flash. */
+.reports-page .workspace-section-head .btn:disabled {
+  animation: report-action-wait 0.15s 0.4s backwards;
+}
+
+@keyframes report-action-wait {
+  from { opacity: 1; }
 }
 
 .report-extra {
@@ -481,6 +529,10 @@
     align-content: space-between;
     justify-content: stretch;
     gap: 4px;
+  }
+
+  .report-metric strong {
+    text-align: start;
   }
 }
 

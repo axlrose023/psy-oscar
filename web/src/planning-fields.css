@@ -30,7 +30,8 @@ body[data-theme="pryzma"] .datefield .datefield-input {
 .calendar-planning { --planning-inset: clamp(14px, 3vw, 36px); }
 .calendar-planning .list-toolbar { padding-inline: var(--planning-inset); }
 .calendar-planning :is(.calendar-load-status, .ready-calendar) { margin-inline: var(--planning-inset); }
-.calendar-message, .calendar-message[aria-busy="true"] { min-height: 42px; }
+.calendar-message { min-height: 42px; }
+.calendar-message[aria-busy="true"] { min-height: var(--settled-height, 42px); }
 .planning-filters .statusbar-pills .cnt { min-width: 2ch; font-variant-numeric: tabular-nums; }
 .planning-primary-filters,
 .planning-extra-fields {

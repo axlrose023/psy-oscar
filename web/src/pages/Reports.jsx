@@ -62,19 +62,39 @@ function range(period) {
 }
 const accessDenied = (error) => [401, 403, 404].includes(error.status);
 
-function neutralReport(filters) {
+const unknownStatuses = Object.fromEntries(
+  ["completed", "planned", "postponed", "draft", "overdue", "cancelled"].map((key) => [key, "–"]),
+);
+// The heading the server gives a scope, as far as the selected filters define it.
+function scopeTitle({ scope, unit, psychologist }, staff) {
+  if (scope === "centre") return "Центр";
+  if (scope === "unit") return unit || "Підрозділ не вказано";
+  // Without other staff to choose from, the only option is the user.
+  const person = scope === "psychologist" &&
+    (psychologist ? staff.find(({ id }) => id === psychologist) : staff.length === 1 && staff[0]);
+  return person ? person.name : "Звіт за вибраними параметрами";
+}
+// Keeps the report layout while a preview is awaited. Everything here comes from
+// the selected filters and the user's options, never from an earlier response.
+// The dash in running text is about as wide as a digit, so lines wrap the same way.
+function neutralReport(filters, staff) {
+  const has = (key) => filters.sections.includes(key);
   return {
     pending: true,
-    title: "Звіт за вибраними параметрами",
+    title: scopeTitle(filters, staff),
     counts: Object.fromEntries(filters.sections.map((key) => [key, null])),
     rows: {},
+    can_issue: false,
+    recovery_attendance: has("recovery") ? { visits: "–", unknown: 0 } : null,
+    schedule_counts: has("events") ? { completed: "–", total: "–", percent: null } : null,
+    event_statuses: has("events") ? unknownStatuses : null,
   };
 }
 function defaultSection(counts) {
   const visible = Object.keys(sections).filter((key) => Object.hasOwn(counts, key));
   return visible.find((key) => counts[key] > 0) || visible[0];
 }
-function PersonalPrint({ filters, version, activePrintRef }) {
+function PersonalPrint({ filters, version, activePrintRef, disabled }) {
   const [job, setJob] = useState(null);
   const { busy, error } = job || {};
   useLayoutEffect(() => () => {
@@ -104,7 +124,7 @@ function PersonalPrint({ filters, version, activePrintRef }) {
             key={fmt}
             type="button"
             className="btn ghost small"
-            disabled={!!busy}
+            disabled={disabled || !!busy}
             onClick={() => save(fmt)}
           >
             {busy === fmt ? "Формування…" : "Друк КПС · " + fmt.toUpperCase()}
@@ -115,7 +135,7 @@ function PersonalPrint({ filters, version, activePrintRef }) {
     </div>
   );
 }
-function Downloads({ row, onError }) {
+function Downloads({ row, access, onError }) {
   const [busy, setBusy] = useState(false);
   return (
     <div className="catalog-actions">
@@ -125,12 +145,13 @@ function Downloads({ row, onError }) {
           className="btn ghost small"
           disabled={busy}
           onClick={async () => {
+            const granted = access.current;
             setBusy(true);
             try {
               const f = await reporting.download(row.id, fmt);
-              downloadBase64(f.data, f.mime, f.filename);
+              if (access.current === granted) downloadBase64(f.data, f.mime, f.filename);
             } catch (e) {
-              onError(e.message);
+              if (access.current === granted) onError(e.message);
             } finally {
               setBusy(false);
             }
@@ -142,76 +163,129 @@ function Downloads({ row, onError }) {
     </div>
   );
 }
-function Issuance({ data, filters, refresh, refreshing }) {
-  const [copies, setCopies] = useState(null),
-    [open, setOpen] = useState(false),
-    [busy, setBusy] = useState(false),
-    [err, setError] = useState(""),
-    [previous, setPrevious] = useState(null),
-    [key, setKey] = useState(() => crypto.randomUUID()),
-    [revision, reload] = useState(0),
-    [page, setPage] = useState(0),
-    [notice, setNotice] = useState(""),
-    [refreshNeeded, setRefreshNeeded] = useState(false);
-  const formHeading = useRef(null);
-  const copiesHeading = useRef(null);
-  const feedback = useRef(null);
-  const serialized = JSON.stringify(filters);
-  const copyKey = JSON.stringify([serialized, revision, page]);
-  const currentCopies = copies?.key === copyKey ? copies : null;
-  const past = currentCopies?.items || [];
-  const loaded = !!currentCopies?.items;
-  useEffect(() => {
-    if (open) formHeading.current?.focus();
-    else if (notice) feedback.current?.focus();
-  }, [open, notice]);
-  useEffect(() => {
-    let live = true;
-    reporting
-      .copies(JSON.parse(serialized), page * 50)
-      .then((v) => {
-        if (live) setCopies({ key: copyKey, items: v });
-      })
-      .catch((e) => {
-        if (live) setCopies({ key: copyKey, error: e.message });
-      });
-    return () => {
-      live = false;
-    };
-  }, [serialized, page, copyKey]);
-  function begin(copy = null) {
-    setPrevious(copy);
-    setOpen(true);
-    setError("");
-    setNotice("");
-    setRefreshNeeded(false);
-    setKey(crypto.randomUUID());
+// The panel, its heading and focus outlive a change of filters; the form and the
+// registered copies belong to one confirmed report and are dropped with it.
+function Issuance({ data, filters, canIssue, refresh, refreshing, waiting, onLoaded }) {
+  const session = JSON.stringify([filters, !!data.pending]);
+  const [shown, setShown] = useState(session);
+  const [form, setForm] = useState(null);
+  const [denied, setDenied] = useState(false);
+  const heading = useRef(null);
+  if (shown !== session) {
+    setShown(session);
+    setForm(null);
+    setDenied(false);
   }
-  function closeForm() {
-    setOpen(false);
-    setError("");
-    setRefreshNeeded(false);
-    copiesHeading.current?.focus();
-  }
+  // A refreshed report may withdraw the permission while the form is open.
+  if (form && !data.can_issue) setForm(null);
+  const begin = (previous = null) => setForm({ key: crypto.randomUUID(), previous });
   return (
     <section
       className="workspace-panel report-copies"
       aria-labelledby="report-copies"
     >
       <div className="workspace-section-head">
-        <h2 id="report-copies" ref={copiesHeading} tabIndex={-1}>
+        <h2 id="report-copies" ref={heading} tabIndex={-1}>
           Зареєстровані примірники
         </h2>
-        {data.can_issue && (
+        {(canIssue || data.can_issue) && (
           <button
             className="btn primary small"
-            disabled={open || refreshing}
+            disabled={!data.can_issue || denied || !!form || refreshing}
             onClick={() => begin()}
           >
             Підготувати примірник
           </button>
         )}
       </div>
+      <Copies
+        key={session}
+        data={data}
+        filters={filters}
+        refresh={refresh}
+        refreshing={refreshing}
+        waiting={waiting}
+        form={form}
+        onBegin={begin}
+        onClose={(key) => setForm((current) => current?.key === key ? null : current)}
+        onAccess={(allowed) => {
+          setDenied(!allowed);
+          if (!allowed) setForm(null);
+        }}
+        onLoaded={onLoaded}
+        heading={heading}
+      />
+    </section>
+  );
+}
+function Copies({
+  data, filters, refresh, refreshing, waiting, form, onBegin, onClose, onAccess, onLoaded, heading,
+}) {
+  const [copies, setCopies] = useState(null),
+    [busy, setBusy] = useState(false),
+    [err, setError] = useState(""),
+    [revision, reload] = useState(0),
+    [page, setPage] = useState(0),
+    [notice, setNotice] = useState(""),
+    [refreshNeeded, setRefreshNeeded] = useState(false),
+    [formKey, setFormKey] = useState(null);
+  const open = !!form;
+  const previous = form?.previous;
+  if (form && form.key !== formKey) {
+    setFormKey(form.key);
+    setError("");
+    setNotice("");
+    setRefreshNeeded(false);
+  }
+  const formHeading = useRef(null);
+  const feedback = useRef(null);
+  // The outcome of a download or an issue started before the access was lost is dropped.
+  const access = useRef(null);
+  useLayoutEffect(() => {
+    access.current = {};
+    return () => { access.current = null; };
+  }, []);
+  const serialized = JSON.stringify(filters);
+  const copyKey = JSON.stringify([serialized, revision, page]);
+  const currentCopies = copies?.key === copyKey ? copies : null;
+  const past = currentCopies?.items || [];
+  const loaded = !!currentCopies?.items;
+  const approved = !data.pending;
+  useEffect(() => {
+    if (open) formHeading.current?.focus();
+    else if (notice) feedback.current?.focus();
+    // The form or its confirmation was withdrawn together with the focus.
+    else if (formKey && document.activeElement === document.body)
+      heading.current?.focus({ preventScroll: true });
+  }, [open, notice, formKey, heading]);
+  const settle = useEffectEvent((result, allowed) => {
+    setCopies({ key: copyKey, ...result });
+    if (allowed === false) {
+      access.current = {};
+      setError("");
+      setNotice("");
+      setRefreshNeeded(false);
+    }
+    if (allowed !== undefined) onAccess(allowed);
+    onLoaded();
+  });
+  useEffect(() => {
+    let live = true;
+    if (!approved) return;
+    reporting
+      .copies(JSON.parse(serialized), page * 50)
+      .then((items) => {
+        if (live) settle({ items }, true);
+      })
+      .catch((e) => {
+        if (live) settle({ error: e.message }, accessDenied(e) ? false : undefined);
+      });
+    return () => {
+      live = false;
+    };
+  }, [serialized, page, copyKey, approved]);
+  return (
+    <>
       {err && (
         <div className="report-message">
           <p role="alert" className="ef-error">
@@ -251,10 +325,11 @@ function Issuance({ data, filters, refresh, refreshing }) {
           onSubmit={async (e) => {
             e.preventDefault();
             const fields = new FormData(e.currentTarget);
+            const granted = access.current;
             setBusy(true);
             setError("");
             try {
-              const issued = await reporting.issue(key, {
+              const issued = await reporting.issue(form.key, {
                 filters,
                 version: data.version,
                 recipient: fields.get("recipient"),
@@ -262,11 +337,13 @@ function Issuance({ data, filters, refresh, refreshing }) {
                 previous_id: previous?.id || null,
                 reason: fields.get("reason") || "",
               });
-              setOpen(false);
+              if (access.current !== granted) return;
+              onClose(form.key);
               setPage(0);
               reload((v) => v + 1);
               setNotice(`Примірник № ${issued.number} зареєстровано`);
             } catch (err) {
+              if (access.current !== granted) return;
               setError(err.message);
               setRefreshNeeded(
                 err.status === 409 &&
@@ -331,7 +408,12 @@ function Issuance({ data, filters, refresh, refreshing }) {
               type="button"
               disabled={busy}
               className="btn ghost"
-              onClick={closeForm}
+              onClick={() => {
+                onClose(form.key);
+                setError("");
+                setRefreshNeeded(false);
+                heading.current?.focus();
+              }}
             >
               Скасувати
             </button>
@@ -348,11 +430,11 @@ function Issuance({ data, filters, refresh, refreshing }) {
           {notice}
         </p>
       )}
-      <StableResults pending={!currentCopies}>
+      <StableResults pending={!currentCopies && (approved || waiting)}>
       {currentCopies?.error && <p role="alert">{currentCopies.error}{" "}<button className="text-btn" onClick={() => reload(v => v + 1)}>Повторити</button></p>}
       {!currentCopies && !err && (
-        <p role="status" className="hint">
-          Завантаження примірників…
+        <p role={approved ? "status" : undefined} className="hint">
+          {approved || waiting ? "Завантаження примірників…" : "…"}
         </p>
       )}
       {loaded && !past.length && (
@@ -373,9 +455,9 @@ function Issuance({ data, filters, refresh, refreshing }) {
             {row.superseded && <small className="sub">Є новіша редакція</small>}
           </div>
           <div className="report-copy-actions">
-            <Downloads row={row} onError={setError} />
+            <Downloads row={row} access={access} onError={setError} />
             {data.can_issue && !open && !row.superseded && (
-              <button className="text-btn" disabled={refreshing} onClick={() => begin(row)}>
+              <button className="text-btn" disabled={refreshing} onClick={() => onBegin(row)}>
                 Нова редакція
               </button>
             )}
@@ -401,13 +483,14 @@ function Issuance({ data, filters, refresh, refreshing }) {
         </div>
       )}
       </StableResults>
-    </section>
+    </>
   );
 }
 function Results({
   data,
   filters,
   admin,
+  canIssue,
   refresh,
   refreshing,
   status,
@@ -417,13 +500,20 @@ function Results({
   params,
   patch,
 }) {
+  // A failed preview keeps the neutral layout but is no longer loading.
+  const waiting = !!data.pending && !!status;
   const sectionParam = params.get("view");
   const visibleSections = Object.keys(sections).filter((key) =>
     Object.hasOwn(data.counts, key),
   );
+  // The default section depends on the counts, so keep the open one until they arrive.
+  const [openSection, setOpenSection] = useState(null);
   const section = Object.hasOwn(data.counts, sectionParam)
     ? sectionParam
-    : defaultSection(data.counts);
+    : data.pending && Object.hasOwn(data.counts, openSection)
+      ? openSection
+      : defaultSection(data.counts);
+  if (!data.pending && section && openSection !== section) setOpenSection(section);
   const last = Math.max(0, Math.ceil(data.counts[section] / 50) - 1);
   const requestedPage = Number(params.get("page"));
   const page =
@@ -432,6 +522,8 @@ function Results({
       : 0;
   const [detail, setDetail] = useState(null);
   if (data.pending && detail) setDetail(null);
+  const [copiesLoaded, setCopiesLoaded] = useState(false);
+  if (data.pending && copiesLoaded) setCopiesLoaded(false);
   const location = useLocation();
   const version = data.version;
   const serialized = JSON.stringify(filters);
@@ -475,14 +567,17 @@ function Results({
   const error = page ? pageDetail?.error : "";
   const returnToSource = useReportSource(!!items && !refreshing);
 
+  const year = filters.start.slice(0, 4);
+  const annual = filters.start === year + "-01-01" && filters.end === year + "-12-31";
   const events = data.event_statuses;
+  const trainingHours = Object.values(data.training_hours || {});
   return (
     <>
       <section
         className="workspace-panel report-overview"
         aria-label="Підсумки звіту"
       >
-        <StableResults pending={!!data.pending} className="report-overview-head">
+        <StableResults pending={waiting} className="report-overview-head">
         <div className="workspace-section-head">
           <div>
             <h2>{data.title}</h2>
@@ -491,18 +586,18 @@ function Results({
             )}
             <p>
               {fmtDate(filters.start)} — {fmtDate(filters.end)}
-              <span aria-hidden="true">{status && ` · ${status}`}</span>
             </p>
           </div>
-          {!data.pending && filters.scope === "person" && (
+          {filters.scope === "person" && (
             <PersonalPrint
               key={JSON.stringify([serialized, version])}
               filters={filters}
               version={version}
               activePrintRef={activePrintRef}
+              disabled={data.pending}
             />
           )}
-          {admin && !data.pending && (
+          {admin && (
             <a
               className="btn ghost small"
               href="#report-copies"
@@ -543,65 +638,66 @@ function Results({
         )}
         <small className="sub">
           Станом на{" "}
-          {data.pending ? "…" : new Date(data.as_of).toLocaleString("uk-UA", {
+          {data.pending || status ? "…" : new Date(data.as_of).toLocaleString("uk-UA", {
             timeZone: "Europe/Kyiv",
           })}
+          {status && <span className="report-status" aria-hidden="true"> · {status}</span>}
         </small>
-        <StableResults pending={!!data.pending}>
-        {data.workload && (
+        {/* Each disclosure reserves its own height, so an open one does not move the next. */}
+        {filters.scope === "psychologist" && (
+          <StableResults pending={waiting}>
           <details className="report-extra">
             <summary>
-              Контроль службового навантаження за {data.workload.year} рік
+              Контроль службового навантаження за {year} рік
             </summary>
-            <dl className="workload-lines">
-              {data.workload.lines.map((r) => (
-                <div key={r.label + r.unit}>
-                  <dt>{r.label}</dt>
-                  <dd>
-                    {r.formatted_amount ?? (r.amount == null
-                      ? "Дані не обліковувалися"
-                      : r.amount + " " + r.unit)}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-            <p className="hint">
-              Річну чисельність для розрахунку відсотків не вказано.
-            </p>
+            {data.workload ? (
+              <>
+                <dl className="workload-lines">
+                  {data.workload.lines.map((r) => (
+                    <div key={r.label + r.unit}>
+                      <dt>{r.label}</dt>
+                      <dd>
+                        {r.formatted_amount ?? (r.amount == null
+                          ? "Дані не обліковувалися"
+                          : r.amount + " " + r.unit)}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <p className="hint">
+                  Річну чисельність для розрахунку відсотків не вказано.
+                </p>
+              </>
+            ) : annual ? (
+              <p>{data.pending ? "…" : "Даних за рік немає."}</p>
+            ) : (
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => patch({ from: year + "-01-01", to: year + "-12-31", page: null })}
+              >
+                Переглянути річну роботу
+              </button>
+            )}
           </details>
+          </StableResults>
         )}
-        {!data.pending && filters.scope === "psychologist" &&
-          !data.workload &&
-          (filters.start.slice(5) !== "01-01" ||
-            filters.end !== filters.start.slice(0, 4) + "-12-31") && (
-            <button
-              className="text-btn"
-              onClick={() =>
-                patch({
-                  from: filters.start.slice(0, 4) + "-01-01",
-                  to: filters.start.slice(0, 4) + "-12-31",
-                  page: null,
-                })
-              }
-            >
-              Переглянути річну роботу
-            </button>
-          )}
-        {!data.pending && (Object.hasOwn(data.counts, "events") ||
-          Object.hasOwn(data.counts, "recovery") ||
-          Object.keys(data.training_hours || {}).length > 0 ||
-          data.named_screening > 0) && (
+        <StableResults pending={waiting}>
+        {["events", "recovery", "training", "tests"].some((key) => Object.hasOwn(data.counts, key)) && (
           <details className="report-extra">
             <summary>Додаткові показники</summary>
-            {Object.values(data.training_hours || {}).map((v) => (
+            {Object.hasOwn(data.counts, "training") && !trainingHours.length && (
+              <p>ППсП · {data.pending ? "–" : "занять немає"}</p>
+            )}
+            {trainingHours.map((v) => (
               <p key={v.minutes || "unknown"}>
                 ППсП · {v.sum == null ? "Години не вказано" : Number(v.sum).toLocaleString("uk-UA") + " навч. год"} ·{" "}
                 {v.minutes ? v.minutes + " хв / год" : "тривалість невідома"}
                 {v.sum != null && v.missing > 0 && " · є незаповнені години"}
               </p>
             ))}
-            {data.named_screening > 0 && (
-              <p>Іменний скринінг · кількість осіб — {data.named_screening}</p>
+            {Object.hasOwn(data.counts, "tests") && (
+              <p>Іменний скринінг · осіб: {data.pending ? "–" : data.named_screening ?? 0}</p>
             )}
             {data.recovery_attendance && (
               <p>
@@ -633,7 +729,7 @@ function Results({
         )}
         </StableResults>
       </section>
-      {section && !data.pending && (
+      {section && (
         <section
           id="report-records"
           className="workspace-panel report-records"
@@ -643,16 +739,13 @@ function Results({
             <h2 id="report-rows-heading" tabIndex={-1} ref={rowsHeading}>
               {sections[section]}
             </h2>
-            {data.counts[section] > 0 && (
-              <span className="hint">
-                {page * 50 + 1}–
-                {Math.min((page + 1) * 50, data.counts[section])} з{" "}
-                {data.counts[section]}
-              </span>
-            )}
+            <span className="hint report-range">
+              {data.counts[section] > 0 &&
+                `${page * 50 + 1}–${Math.min((page + 1) * 50, data.counts[section])} з ${data.counts[section]}`}
+            </span>
           </div>
-          <p key={detailKey} id="report-source-notice" role="status" />
-          <StableResults pending={!items && !error}>
+          {!data.pending && <p key={detailKey} id="report-source-notice" role="status" />}
+          <StableResults pending={!items && !error && (!data.pending || waiting)}>
           {error ? (
             <p role="alert">
               {error}{" "}
@@ -661,7 +754,9 @@ function Results({
               </button>
             </p>
           ) : !items ? (
-            <p role="status">Завантаження…</p>
+            <p role={data.pending ? undefined : "status"}>
+              {data.pending && !waiting ? "…" : "Завантаження…"}
+            </p>
           ) : items.length ? (
             items.map((r) => {
               const source = r.source;
@@ -744,14 +839,18 @@ function Results({
           </StableResults>
         </section>
       )}
-      {admin && !data.pending && (
+      {admin && (
+        <StableResults pending={!copiesLoaded && (!data.pending || waiting)} className="report-copies-region">
         <Issuance
-          key={serialized}
           data={data}
           filters={filters}
+          canIssue={canIssue}
           refresh={refresh}
           refreshing={refreshing}
+          waiting={waiting}
+          onLoaded={() => setCopiesLoaded(true)}
         />
+        </StableResults>
       )}
     </>
   );
@@ -770,6 +869,8 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
   const refreshButton = useRef(null);
   const pageHeading = useRef(null);
   const activePrintRef = useRef(null);
+  // Counts refusals, so a preview requested before one cannot bring its data back.
+  const refusals = useRef(0);
   const options = optionState?.id === id ? optionState?.value : null;
   const [defaultStart, defaultEnd] = range("year");
   const scope = id
@@ -826,6 +927,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
   const refresh = () => again((n) => n + 1);
   const previewFailed = useCallback((error, failedFilters, failedRequest) => {
     if (accessDenied(error)) {
+      refusals.current += 1;
       activePrintRef.current = null;
       setData((current) => current?.serialized === failedFilters ? null : current);
     }
@@ -865,9 +967,11 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
   useEffect(() => {
     let live = true;
     if (!options || !valid) return;
+    const seen = refusals.current;
+    const current = () => live && seen === refusals.current;
     reporting.preview(JSON.parse(serialized)).then(
       (value) => {
-        if (live) {
+        if (current()) {
           if (activePrintRef.current && activePrintRef.current.version !== value.version) {
             activePrintRef.current = null;
           }
@@ -877,7 +981,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
         }
       },
       (error) => {
-        if (live) previewFailed(error, serialized, requestKey);
+        if (current()) previewFailed(error, serialized, requestKey);
       },
     );
     return () => {
@@ -894,7 +998,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     (!error || !accessDenied(error)));
   const refreshing = !!matchingData && data.requestKey !== requestKey && !error;
   const pending = !error && valid && !!options && !matchingData;
-  const report = matchingData ? data.value : valid && options && hasPreview ? neutralReport(filters) : null;
+  const report = matchingData ? data.value : valid && options && hasPreview ? neutralReport(filters, options.psychologists) : null;
   const status = pending ? "Формування…" : refreshing ? "Оновлення…" : "";
   const hasRecords = !error && !!matchingData && Object.values(data.value.counts).some((count) => count > 0);
   const origin = safeReturn(location.state?.returnTo, `/respondents/${id}`);
@@ -1153,13 +1257,32 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
       <span className="sr-only" role="status">
         {pending ? "Формування звіту…" : refreshing ? "Оновлення звіту…" : ""}
       </span>
-      <StableResults pending={pending} className={hasPreview ? "report-results" : ""}>
+      <StableResults
+        pending={pending}
+        className={hasPreview ? "report-results" : ""}
+        pastEnd={report && (
+          <>
+            Звіт закінчується вище.{" "}
+            <button
+              type="button"
+              className="text-btn"
+              onClick={() => {
+                pageHeading.current?.focus({ preventScroll: true });
+                pageHeading.current?.scrollIntoView({ block: "start" });
+              }}
+            >
+              До початку звіту
+            </button>
+          </>
+        )}
+      >
       {pending && !report && <p aria-hidden="true" className="hint">Формування звіту…</p>}
       {report && (
         <Results
           data={report}
           filters={filters}
           admin={options.head}
+          canIssue={options.can_issue}
           params={params}
           patch={patch}
           refresh={refresh}
