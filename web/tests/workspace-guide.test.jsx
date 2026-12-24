@@ -370,6 +370,16 @@ test.each([
   expect(processContextFor({ pathname, search }, topic)).toBe(process);
 });
 
+test("the named screening hint resolves an event that also offers group research", () => {
+  const drawer = document.createElement("section");
+  drawer.innerHTML = '<div data-guide="event.type.screening" aria-checked="true"></div>' +
+    '<button data-guide="screen.assign"></button><summary data-guide="group.open"></summary>';
+  const location = { pathname: "/planning", search: "" };
+  expect(processContextFor(location, "screening", {}, drawer)).toBeNull();
+  expect(processContextFor(location, "screening", {}, drawer, "screening")).toBe("screening");
+  expect(processContextFor(location, "group", {}, drawer)).toBe("group");
+});
+
 test.each([
   ["activity=spd,screening&object=group", "СПД і груповий скринінг · дослідження підрозділу", "process:group"],
   ["activity=recovery,other", "Процеси роботи", "process:selection"],

@@ -52,7 +52,7 @@ export function WorkspaceGuide({ user, overlay, initialVerified = false, childre
     const opener = hintOpener.current || trigger;
     setRequested({
       key, trigger, opener, topic, localCapabilities, inline, drawerScroll, layer,
-      process: processContextFor(location, topic, localCapabilities, layer),
+      process: processContextFor(location, topic, localCapabilities, layer, opener.dataset.guideDetails),
     });
   }
 

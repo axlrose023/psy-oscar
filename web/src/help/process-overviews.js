@@ -184,10 +184,11 @@ function eventOverview(layer, activity, topic, search) {
   return activityProcesses[activity] ?? null;
 }
 
-export function processContextFor(location, topic, capabilities, layer) {
+export function processContextFor(location, topic, capabilities, layer, hintTopic) {
   const pathname = location.pathname.replace(/\/$/, "") || "/";
   const { search, state } = location;
   if (eventTopics.has(topic)) {
+    if (hintTopic === "screening") return "screening";
     // Read the existing event form selection at the moment Help opens. Its topic is
     // intentionally still shared by recovery and extra work.
     const selected = layer?.querySelector('[data-guide^="event.type."][aria-checked="true"]');

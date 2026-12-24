@@ -269,7 +269,7 @@ export function GuideSlot({
         </div>
         <div className="guidance-actions">
           {target && <button ref={focusButton} hidden className="guidance-button guidance-focus-button" type="button" onClick={focusTarget}>Показати на екрані</button>}
-          <button id={id + "-details"} data-guide-details className="guidance-button" type="button" onClick={(event) => guide?.show(event.currentTarget, run ? detailsTopic || run.goal.topic : passiveTopic, capabilities, drawer?.id)}>Докладніше</button>
+          <button id={id + "-details"} data-guide-details={detailsTopic || ""} className="guidance-button" type="button" onClick={(event) => guide?.show(event.currentTarget, run ? detailsTopic || run.goal.topic : passiveTopic, capabilities, drawer?.id)}>Докладніше</button>
           <button className="guidance-icon-button" type="button" aria-label="Згорнути підказку" title="Згорнути підказку" aria-expanded="true" onClick={() => { flow.collapse(true); focusControl(id + "-resume"); }}><Icon name="chevron" size={16} /></button>
           {run && <button className="guidance-icon-button" type="button" aria-label="Завершити настанову" onClick={finish} title="Завершити настанову · робочий запис залишиться відкритим"><Icon name="close" size={16} /></button>}
         </div>
@@ -302,7 +302,7 @@ function AmbientFallback({ topic, layer }) {
         <p className="guidance-action"><span className="guidance-label" aria-hidden="true">Підказка&nbsp;· </span>{message}</p>
       </div>
       <div className="guidance-actions">
-        <button data-guide-details className="guidance-button" type="button" onClick={details}>Докладніше</button>
+        <button data-guide-details="" className="guidance-button" type="button" onClick={details}>Докладніше</button>
         <button className="guidance-icon-button" type="button" aria-label="Згорнути підказку" title="Згорнути підказку" aria-expanded="true" onClick={() => collapse(true, "-resume")}><Icon name="chevron" size={16} /></button>
       </div>
     </aside>
