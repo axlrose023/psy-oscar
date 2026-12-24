@@ -206,6 +206,78 @@
 .group-study fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 .group-study .field { margin-block: .5rem; }
 .group-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: .75rem; }
+.group-study-method {
+  display: flex;
+  align-items: flex-end;
+  gap: .65rem;
+}
+.ef-block.group-study .group-study-method > .field {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.group-study-method > .guide-form-trigger { flex: none; margin: 0 0 2px; }
+.group-study-plan,
+.group-study-section,
+.group-study-indicator-list {
+  display: grid;
+  gap: .85rem;
+  min-width: 0;
+}
+.group-study-plan > legend,
+.group-study-section > h4,
+.group-study-indicator > legend {
+  color: var(--text-bright);
+  font-size: .95rem;
+  font-weight: 650;
+}
+.group-study-plan > legend { margin-bottom: .85rem; }
+.group-study-section {
+  border-top: 1px solid var(--line);
+  padding-top: .9rem;
+}
+.group-study-section > h4 { margin: 0; }
+.ef-block.group-study .group-study-plan .field {
+  min-width: 0;
+  margin: 0;
+}
+.group-study-plan .datefield { width: 100%; }
+.group-study .textarea { min-height: 5rem; }
+.group-study-indicators,
+.group-study-anonymous {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-head);
+  min-width: 0;
+}
+.group-study-disclosure > summary,
+.group-study-indicators > summary {
+  min-height: 44px;
+  padding: .6rem .8rem;
+  border-radius: 8px;
+  color: var(--accent-dim);
+  font-weight: 600;
+}
+.group-study-disclosure > summary { background: var(--bg-head); }
+.group-study-disclosure[open] > summary { margin-bottom: .75rem; }
+.group-study-anonymous { margin-bottom: 1rem; }
+.group-study-anonymous > :not(summary) { margin-inline: .75rem; }
+.group-study-disclosure > summary:hover,
+.group-study-indicators > summary:hover { background: var(--bg-hover); }
+.group-study-indicator-list { padding: .75rem .8rem .85rem; }
+.group-study fieldset.group-study-indicator {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: .65rem .8rem .8rem;
+  background: var(--bg-panel);
+}
+.group-study-indicator > legend { padding-inline: .35rem; }
+.group-indicator-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.group-study-indicator > .btn { margin-top: .75rem; }
+.group-study-indicator-list > .btn { justify-self: start; }
+@media (max-width: 600px) {
+  .group-indicator-fields { grid-template-columns: minmax(0, 1fr); }
+}
 
 .qr-raw-profile > div { display: grid; grid-template-columns: minmax(7rem,1fr) 2fr auto; align-items: center; gap:.7rem; margin-block:.4rem; }
 .qr-raw-profile meter { width:100%; }

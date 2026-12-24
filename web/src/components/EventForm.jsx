@@ -1995,7 +1995,7 @@ export default function EventForm({
             </label>
           </div>
           {isAdmin ? (
-            <fieldset>
+            <fieldset className="form-choices">
               <legend>Виконавці</legend>
               {Array.from(
                 new Map(
@@ -2017,8 +2017,8 @@ export default function EventForm({
                           : actionForm.staff.filter((id) => id !== u.id),
                       )
                     }
-                  />{" "}
-                  {respondentLabel(u)}
+                  />
+                  <span>{respondentLabel(u)}</span>
                 </label>
               ))}
             </fieldset>

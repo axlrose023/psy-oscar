@@ -1497,6 +1497,51 @@ input.input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1);
 .planning-confirm .additional-number { max-width: 9rem; }
 .additional-history-change { display: block; overflow-wrap: anywhere; }
 
+fieldset.form-choices {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-head);
+}
+.form-choices > legend {
+  max-width: 100%;
+  padding-inline: 5px;
+  color: var(--text-bright);
+  font-size: .9rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.form-choices > .check-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+  background: var(--bg-panel);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+.form-choices > .check-row:has(:checked) {
+  border-color: var(--olive-bright);
+  background: var(--accent-soft);
+}
+.form-choices > .check-row input[type="checkbox"] {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+}
+.form-choices > .check-row:has(:disabled) {
+  color: var(--text-dim);
+  cursor: default;
+}
+.planning-confirm fieldset.form-choices { margin-bottom: .75rem; }
+
 /* На телефоні дії психолога мають залишатися видимими без прокручування таблиці. */
 @media (max-width: 700px) {
   .psychologist-directory { overflow: visible; }

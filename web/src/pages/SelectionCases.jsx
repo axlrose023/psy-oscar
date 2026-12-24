@@ -1438,15 +1438,15 @@ export function CaseDetail({ actions: openMaterial }) {
                 </label>
               )}
               {act === "stage" && data.stage === 1 && (
-                <fieldset>
+                <fieldset className="form-choices">
                   <legend>Допуск до етапу II</legend>
-                  <label className="care-check">
+                  <label className="check-row">
                     <input type="checkbox" name="documents_checked" required />
-                    Комплект документів перевірено
+                    <span>Комплект документів перевірено</span>
                   </label>
-                  <label className="care-check">
+                  <label className="check-row">
                     <input type="checkbox" name="activity_checked" required />
-                    Попередній ППВ за видом діяльності перевірено
+                    <span>Попередній ППВ за видом діяльності перевірено</span>
                   </label>
                 </fieldset>
               )}

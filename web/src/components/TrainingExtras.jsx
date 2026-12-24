@@ -6,6 +6,7 @@ import { encodeScan } from "../lib/scans.js";
 import { downloadBase64 } from "../lib/downloads.js";
 import { fmtDate } from "../lib/people.js";
 import AdaptiveDrawer from "./AdaptiveDrawer.jsx";
+import Icon from "./Icon.jsx";
 
 function useResource(read, id) {
   const [data, setData] = useState(null),
@@ -212,10 +213,10 @@ function Assignment({ r, data }) {
     }
   }
   return (
-    <form className="training-extra-form" onSubmit={submit}>
+    <form className="training-extra-form training-homework-form" onSubmit={submit}>
       <h4>Призначити завдання</h4>
       <label className="field">
-        Завдання
+        <span className="field-label">Завдання</span>
         <textarea
           name="description"
           className="textarea"
@@ -224,25 +225,25 @@ function Assignment({ r, data }) {
         />
       </label>
       <label className="field">
-        Виконати до
+        <span className="field-label">Виконати до</span>
         <DateField aria-label="Виконати до"
           name="deadline"
           required
           min={data.date}
         />
       </label>
-      <fieldset>
+      <fieldset className="form-choices">
         <legend>Учасники заняття</legend>
         {data.attendance
           .filter((p) => p.invited !== false)
           .map((p) => (
-            <label key={p.respondent_id}>
+            <label className="check-row" key={p.respondent_id}>
               <input
                 name="recipients"
                 type="checkbox"
                 value={p.respondent_id}
-              />{" "}
-              {p.name}
+              />
+              <span>{p.name}</span>
             </label>
           ))}
       </fieldset>
@@ -430,7 +431,10 @@ export function SessionExtras({ session }) {
       className="training-unit-details training-session-extras"
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary>Домашні завдання та відгуки</summary>
+      <summary className="disclosure-control">
+        Домашні завдання та відгуки
+        <Icon className="disclosure-chevron" name="chevron" size={16} />
+      </summary>
       {open && <Details session={session} />}
     </details>
   );

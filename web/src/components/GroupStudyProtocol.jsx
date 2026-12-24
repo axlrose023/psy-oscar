@@ -4,6 +4,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "./DateField.jsx";
 import ClimateCollection from "./ClimateCollection.jsx";
+import Icon from "./Icon.jsx";
 import "../wellbeing.css";
 import { downloadBase64 } from "../lib/downloads.js";
 import { useEffect, useId, useRef, useState } from "react";
@@ -169,7 +170,7 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
           {required && " *"}
         </span>
         {type === "note" ? (
-          <textarea className="input" rows={2} {...props} />
+          <textarea className="textarea" rows={2} {...props} />
         ) : type === "date" ? (
           <DateField aria-label={label} {...props} min={key === "ends" ? value.starts : undefined}
             onChange={(iso) => change(key, iso)} />
@@ -204,129 +205,145 @@ function Editor({ event, rows, onSaved, readOnly, sourceMethod }) {
           : closed ? "Перегляньте збережений протокол дослідження."
           : value.revision > 0 ? "Звірте «Ким затверджено» й чисельність. Потім скористайтеся «Завершити й зафіксувати»."
           : "Для паперових бланків оберіть методику, перенесіть показники й натисніть «Зберегти чернетку». Для одноразових посилань розгорніть «Анонімне опитування»."} />
-      <GuideTrigger topic="group" capabilities={{ groupWrite: !closed }} />
-      <label className="field">
-        <span className="field-label">Методика групового дослідження</span>
-        <select
-          className="select"
-          value={method}
-          disabled={busy || dirty || !!sourceMethod}
-          onChange={(e) => choose(e.target.value)}
-        >
-          {Object.entries(GROUP_METHODS).map(([key, name]) => (
-            <option key={key} value={key}>
-              {name}
-              {rows.some((r) => r.method === key) ? " · внесено" : ""}
-            </option>
-          ))}
-        </select>
-      </label>
+      <div className="group-study-method">
+        <label className="field">
+          <span className="field-label">Методика групового дослідження</span>
+          <select
+            className="select"
+            value={method}
+            disabled={busy || dirty || !!sourceMethod}
+            onChange={(e) => choose(e.target.value)}
+          >
+            {Object.entries(GROUP_METHODS).map(([key, name]) => (
+              <option key={key} value={key}>
+                {name}
+                {rows.some((r) => r.method === key) ? " · внесено" : ""}
+              </option>
+            ))}
+          </select>
+        </label>
+        <GuideTrigger topic="group" capabilities={{ groupWrite: !closed }} />
+      </div>
       <p className="hint">
         Зведення за паперовими бланками підрозділу. Вносьте лише групові
         показники.
       </p>
-      <fieldset disabled={closed || busy}>
+      <fieldset className="group-study-plan" disabled={closed || busy}>
         <legend>План дослідження</legend>
-        {field("unit", "Підрозділ", "text", true)}
+        <div className="group-fields">
+          {field("unit", "Підрозділ", "text", true)}
+          <label className="field">
+            <span className="field-label">Вид дослідження</span>
+            <select
+              className="select"
+              value={String(value.planned)}
+              onChange={(e) => change("planned", e.target.value === "true")}
+            >
+              <option value="true">Планове</option>
+              <option value="false">Позапланове</option>
+            </select>
+          </label>
+        </div>
         {field("basis", "Підстава проведення", "text", true)}
-        <label className="field">
-          <span className="field-label">Вид дослідження</span>
-          <select
-            className="select"
-            value={String(value.planned)}
-            onChange={(e) => change("planned", e.target.value === "true")}
-          >
-            <option value="true">Планове</option>
-            <option value="false">Позапланове</option>
-          </select>
-        </label>
         <div className="group-fields">
           {field("starts", "Початок", "date", true)}
           {field("ends", "Завершення", "date", true)}
         </div>
         {field("approved_by", "Ким затверджено")}
-        <h4>Облік бланків</h4>
-        {field("listed", "Чисельність за списком на день завершення", "number")}
-        <div className="group-fields">
-          {field("received", "Отримано", "number", true)}
-          {field("excluded", "Виключено", "number", true)}
-        </div>
-        {Number(value.excluded) > 0 &&
-          field("exclusion_reason", "Причина виключення", "note", true, 4000)}
-        <details>
-          <summary>Показники за запитаннями</summary>
+        <section className="group-study-section">
+          <h4>Облік бланків</h4>
+          {field("listed", "Чисельність за списком на день завершення", "number")}
           <div className="group-fields">
-            {field("previous_date", "Дата попереднього дослідження", "date")}
-            {field("previous_total", "Прийнято бланків тоді", "number")}
+            {field("received", "Отримано", "number", true)}
+            {field("excluded", "Виключено", "number", true)}
           </div>
-          {(value.indicators || []).map((row, i) => (
-            <fieldset key={i}>
-              <legend>Показник {i + 1}</legend>
-              {Object.entries({
-                question: "Запитання",
-                option: "Варіант відповіді",
-                count: "Кількість зараз",
-                previous_count: "Кількість тоді",
-              }).map(([key, label]) => (
-                <label className="field" key={key}>
-                  <span className="field-label">{label}</span>
-                  <input
-                    className="input"
-                    type={key.includes("count") ? "number" : "text"}
-                    min={key.includes("count") ? 0 : undefined}
-                    maxLength={200}
-                    required={key !== "previous_count"}
-                    value={row[key] ?? ""}
-                    onChange={(e) =>
-                      change(
-                        "indicators",
-                        value.indicators.map((item, j) =>
-                          j === i ? { ...item, [key]: e.target.value } : item,
-                        ),
-                      )
-                    }
-                  />
-                </label>
-              ))}
-              <button
-                type="button"
-                className="btn ghost small"
-                onClick={() =>
-                  change(
-                    "indicators",
-                    value.indicators.filter((_, j) => j !== i),
-                  )
-                }
-              >
-                Прибрати показник
-              </button>
-            </fieldset>
-          ))}
-          <button
-            type="button"
-            className="btn ghost small"
-            onClick={() =>
-              change("indicators", [
-                ...(value.indicators || []),
-                { question: "", option: "", count: "", previous_count: "" },
-              ])
-            }
-          >
-            Додати показник
-          </button>
+          {Number(value.excluded) > 0 &&
+            field("exclusion_reason", "Причина виключення", "note", true, 4000)}
+        </section>
+        <details className="group-study-indicators">
+          <summary className="disclosure-control">
+            Показники за запитаннями
+            <Icon className="disclosure-chevron" name="chevron" size={16} />
+          </summary>
+          <div className="group-study-indicator-list">
+            <div className="group-fields">
+              {field("previous_date", "Дата попереднього дослідження", "date")}
+              {field("previous_total", "Прийнято бланків тоді", "number")}
+            </div>
+            {(value.indicators || []).map((row, i) => (
+              <fieldset key={i} className="group-study-indicator">
+                <legend>Показник {i + 1}</legend>
+                <div className="group-fields group-indicator-fields">
+                  {Object.entries({
+                    question: "Запитання",
+                    option: "Варіант відповіді",
+                    count: "Кількість зараз",
+                    previous_count: "Кількість тоді",
+                  }).map(([key, label]) => (
+                    <label className="field" key={key}>
+                      <span className="field-label">{label}</span>
+                      <input
+                        className="input"
+                        type={key.includes("count") ? "number" : "text"}
+                        min={key.includes("count") ? 0 : undefined}
+                        maxLength={200}
+                        required={key !== "previous_count"}
+                        value={row[key] ?? ""}
+                        onChange={(e) =>
+                          change(
+                            "indicators",
+                            value.indicators.map((item, j) =>
+                              j === i ? { ...item, [key]: e.target.value } : item,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost small"
+                  onClick={() =>
+                    change(
+                      "indicators",
+                      value.indicators.filter((_, j) => j !== i),
+                    )
+                  }
+                >
+                  Прибрати показник
+                </button>
+              </fieldset>
+            ))}
+            <button
+              type="button"
+              className="btn ghost small"
+              onClick={() =>
+                change("indicators", [
+                  ...(value.indicators || []),
+                  { question: "", option: "", count: "", previous_count: "" },
+                ])
+              }
+            >
+              Додати показник
+            </button>
+          </div>
         </details>
-        {field(
-          "comparison",
-          "Порівняння з попереднім дослідженням",
-          "note",
-          false,
-          4000,
-        )}
-        {field("conclusion", "Висновок психолога", "note", false, 4000)}
-        <div className="group-fields">
-          {field("recipient", "Адресат")}
-          {field("registration", "Реєстрація звіту")}
-        </div>
+        <section className="group-study-section">
+          <h4>Висновок і реєстрація</h4>
+          {field(
+            "comparison",
+            "Порівняння з попереднім дослідженням",
+            "note",
+            false,
+            4000,
+          )}
+          {field("conclusion", "Висновок психолога", "note", false, 4000)}
+          <div className="group-fields">
+            {field("recipient", "Адресат")}
+            {field("registration", "Реєстрація звіту")}
+          </div>
+        </section>
       </fieldset>
       {value.revision > 0 && !dirty && (
         <p>
@@ -438,11 +455,14 @@ export default function GroupStudyProtocol({ event, sourceMethod }) {
     <GuideSlot ambient goals={event.participants?.length ? "group" : "group screen"} priority={15} enabled={!open} record="event" recordId={event.id} target="group.open" detailsTopic="group"
       action="Відкрийте «Групові дослідження» у цьому заході." />
     <details
-      className="ef-block"
+      className="ef-block group-study-disclosure"
       open={open}
       onToggle={(e) => setOpen(e.currentTarget.open)}
     >
-      <summary ref={heading} data-guide="group.open">Групові дослідження</summary>
+      <summary ref={heading} data-guide="group.open" className="disclosure-control">
+        Групові дослідження
+        <Icon className="disclosure-chevron" name="chevron" size={16} />
+      </summary>
       {open && !rows && !error && <GuideSlot goals="group" record="event" recordId={event.id}
         action="Зачекайте, поки відкриються дані групового дослідження." />}
       {(error || (rows && sourceMethod && !source)) &&
@@ -450,10 +470,13 @@ export default function GroupStudyProtocol({ event, sourceMethod }) {
       {open && !rows && !error && <p role="status">Завантаження…</p>}
       {open && !sourceMethod && (
         <details
-          className="ef-block"
+          className="group-study-disclosure group-study-anonymous"
           onToggle={(e) => setClimateOpen(e.currentTarget.open)}
         >
-          <summary>Анонімне опитування</summary>
+          <summary className="disclosure-control">
+            Анонімне опитування
+            <Icon className="disclosure-chevron" name="chevron" size={16} />
+          </summary>
           {climateOpen && <ClimateCollection id={event.id} />}
         </details>
       )}

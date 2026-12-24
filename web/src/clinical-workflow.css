@@ -1298,7 +1298,6 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 .training-extras { overflow-wrap: anywhere; }
 .training-extras .training-person { display: grid; gap: .375rem; }
 .training-note { white-space: pre-wrap; }
-.training-extras fieldset { display: grid; gap: .4rem; min-width:0; }
 .training-mark form, .training-week { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; }
 .training-mark .input { max-width: 12rem; }
 .training-week { margin-block: .75rem 1rem; }
@@ -1308,15 +1307,33 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   margin-inline: clamp(1rem, 4vw, 1.5rem);
 }
 .training-session-extras > summary {
-  padding-block: .5rem;
-  color: var(--text);
+  min-height: 44px;
+  padding: .55rem .7rem;
+  border-radius: 6px;
+  background: var(--bg-head);
+  color: var(--accent-dim);
+  font-size: .93rem;
+  font-weight: 600;
 }
+.training-session-extras > summary:hover { background: var(--bg-hover); }
 .training-session-extras[open] > summary {
   margin-bottom: .75rem;
 }
 .training-session-extras .training-extra-form .field {
   margin-top: 0;
 }
+.training-homework-form {
+  padding: clamp(.8rem, 3vw, 1rem);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-panel);
+}
+.training-homework-form h4 { margin: 0; }
+.training-homework-form > .field {
+  margin: 0;
+  max-width: none;
+}
+.training-homework-form > .field .datefield { max-width: 14rem; }
 
 
 @media (max-width: 720px) {
