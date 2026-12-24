@@ -181,6 +181,7 @@ export function GuideSlot({
   const element = useRef(null);
   const hint = useRef(null);
   const focusButton = useRef(null);
+  const shownTarget = useRef(null);
   const [highlighted, setHighlighted] = useState(null);
   const flow = useGuidance();
   const guide = useGuide();
@@ -221,7 +222,15 @@ export function GuideSlot({
 
   useLayoutEffect(() => {
     const node = expanded ? targetElement() : null;
-    if (focusButton.current) focusButton.current.hidden = !node;
+    if (node) shownTarget.current = node;
+    if (focusButton.current) {
+      focusButton.current.hidden = !node;
+      // A target disabled for a moment keeps the place of the hidden button, so its neighbours stay.
+      const known = shownTarget.current;
+      const waiting = !node && known?.isConnected && known.dataset.guide === target &&
+        known.closest(":disabled, [aria-disabled=true]");
+      focusButton.current.classList.toggle("holds-place", !!waiting);
+    }
     if (!node) return;
     if (!run && highlighted !== node) return;
     node.classList.add("guidance-target");

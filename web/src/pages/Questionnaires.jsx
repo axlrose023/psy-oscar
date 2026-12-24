@@ -171,22 +171,21 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
             ))}
           </select>
         </label>
-        {(status || search) && (
-          <button
-            className="btn ghost"
-            onClick={() => {
-              setView({ status: "", q: "", page: 1 });
-            }}
-          >
-            Скинути фільтри
-          </button>
-        )}
+        <button
+          className="btn ghost"
+          disabled={!status && !search}
+          onClick={() => {
+            setView({ status: "", q: "", page: 1 });
+          }}
+        >
+          Скинути фільтри
+        </button>
       </div>
-      <StableResults pending={loading && !data}>
+      <StableResults label="Список тестувань" holdScroll={!respondentId} pending={loading && !data}>
       {error && (
         <p role="alert" className="ef-error">
           {error}{" "}
-          <button className="text-btn" onClick={() => setRetry((x) => x + 1)}>
+          <button data-results-nav className="text-btn" onClick={() => setRetry((x) => x + 1)}>
             Повторити
           </button>
         </p>
@@ -310,14 +309,14 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           </span>
           <div>
             <button
-              className="btn ghost small"
+              data-results-nav className="btn ghost small"
               disabled={page === 1 || loading}
               onClick={() => setPage((p) => p - 1)}
             >
               ← Попередня
             </button>
             <button
-              className="btn ghost small"
+              data-results-nav className="btn ghost small"
               disabled={page * 10 >= data.total || loading}
               onClick={() => setPage((p) => p + 1)}
             >

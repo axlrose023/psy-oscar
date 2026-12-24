@@ -32,21 +32,21 @@ export function RecoveryHistory({ person, id, revision = 0, onOpen, onNew }) {
           id, label: pickerLabel(person), unit: person?.department, personnel_category: person?.personnel_category,
         })}>Запланувати відновлення</button>}
       </div>
-      <StableResults pending={!current}>
+      <StableResults label="Зустрічі відновлення" pending={!current}>
       {!current && <p role="status">Завантаження зустрічей відновлення…</p>}
-      {current?.error && <p role="alert">{current.error} <button type="button" className="text-btn" onClick={() => setRetry(n => n + 1)}>Повторити</button></p>}
+      {current?.error && <p role="alert">{current.error} <button data-results-nav type="button" className="text-btn" onClick={() => setRetry(n => n + 1)}>Повторити</button></p>}
       {current && !current.error && <>
       {[[current.upcoming || [], "Заплановані та відкриті", "upcoming"], [current.items, "Підтверджена участь", "completed"]].map(([rows, title, group]) =>
         (rows.length > 0 || pages[group] > 0) && <div key={title}>
-          <h4>{title}</h4>
+          <h4 id={"recovery-" + group} tabIndex={-1}>{title}</h4>
           {rows.map(item => <button type="button" key={item.id} className="care-row recovery-row" onClick={() => onOpen(item.id)}>
             <span>{formatPlanningDate(item.date)}</span><strong>{item.label}</strong>{item.status && <StatusBadge status={item.status} />}
           </button>)}
           {(pages[group] > 0 || current["more_" + group]) && (
             <nav className="catalog-actions" aria-label={title}>
-              <button className="btn ghost small" disabled={!pages[group]} onClick={() => setPages({ ...pages, [group]: pages[group] - 1 })}>Назад</button>
+              <button data-results-nav={"recovery-" + group} className="btn ghost small" disabled={!pages[group]} onClick={() => setPages({ ...pages, [group]: pages[group] - 1 })}>Назад</button>
               <span>Сторінка {pages[group] + 1}</span>
-              <button className="btn ghost small" disabled={!current["more_" + group]} onClick={() => setPages({ ...pages, [group]: pages[group] + 1 })}>Далі</button>
+              <button data-results-nav={"recovery-" + group} className="btn ghost small" disabled={!current["more_" + group]} onClick={() => setPages({ ...pages, [group]: pages[group] + 1 })}>Далі</button>
             </nav>
           )}
         </div>

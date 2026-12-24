@@ -238,7 +238,7 @@ export default function CalendarPlanning({
         {secondaryFilters}
         <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={loaded?.countKey === countKey ? loaded.counts : null} />
       </section>
-      <StableResults pending={pending} className="calendar-load-status calendar-message">
+      <StableResults label="Стан завантаження календаря" pending={pending} className="calendar-load-status calendar-message">
       {!busy && !error && loaded?.key === queryKey && !filtered.length ? (
         <PlanningEmpty statuses={statuses} onShowAll={() => setStatuses([])} />
       ) : <div role="status">
@@ -248,16 +248,16 @@ export default function CalendarPlanning({
             ? "Період не завантажено"
             : `Заходів за вибраними умовами · ${filtered.length}`}
       </div>}
-      </StableResults>
       {error && (
         <p className="ef-error" role="alert">
           {error}{" "}
-          <button className="text-btn" onClick={() => setRetry((n) => n + 1)}>
+          <button data-results-nav className="text-btn" onClick={() => setRetry((n) => n + 1)}>
             Повторити
           </button>
         </p>
       )}
-      <StableResults className="ready-calendar" pending={pending}>
+      </StableResults>
+      <StableResults className="ready-calendar" holdScroll pending={pending}>
         {mobile && (
           <label className="field calendar-mobile-view">
             <span className="field-label">Вигляд календаря</span>

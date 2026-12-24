@@ -69,6 +69,7 @@
 .guidance-button:focus-visible,
 .guidance-icon-button:focus-visible,
 .guidance-resume:focus-visible { outline: 2px solid #294f65; outline-offset: 2px; }
+.guidance-focus-button[hidden].holds-place { display: inline-block; visibility: hidden; }
 .guidance-focus-button { text-decoration: underline; text-underline-offset: 2px; }
 .guidance-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 34px; padding: 0; }
 .guidance-icon-button[aria-expanded=true] svg { transform: rotate(-90deg); }
@@ -118,6 +119,8 @@
 @media (max-width: 630px) {
   .guidance-hint { gap: 5px 8px; padding: 6px 8px; }
   .guidance-copy { flex-basis: calc(100% - 28px); }
+  /* Most hints take one or two lines here. Equal room keeps the page below still when the hint changes. */
+  .guidance-region-page .guidance-copy { min-height: 2lh; }
   .guidance-hint > .guidance-actions { margin-inline-start: 26px; }
   .oscar-ready-drawer-body > .guidance-region-drawer { margin-inline: 16px; }
 }

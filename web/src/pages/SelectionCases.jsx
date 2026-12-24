@@ -19,6 +19,7 @@ import {
 } from "react-router-dom";
 import { selection } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
+import { accessUnchanged } from "../lib/request-errors.js";
 import { encodeScan } from "../lib/scans.js";
 import { downloadBase64 } from "../lib/downloads.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
@@ -407,7 +408,7 @@ export function CaseJournal() {
   const list = result?.request === request ? result.list : null;
   const err = result?.request === request ? result.error : "";
   const latestList = result?.latestList;
-  const canCreate = list?.can_create ?? (!err && result?.latestPerson === person && latestList?.can_create);
+  const canCreate = list?.can_create ?? (result?.latestPerson === person && latestList?.can_create);
   const listSection = useRef(null);
   const listTitle = useRef(null);
   const focusedReturn = useRef(false);
@@ -445,7 +446,10 @@ export function CaseJournal() {
         if (live) setResult({ request, list, latestList: list, latestPerson: person });
       })
       .catch((e) => {
-        if (live) setResult((old) => ({ ...old, request, list: null, error: e.message }));
+        if (live) setResult((old) => ({
+          ...old, request, list: null, error: e.message,
+          ...(!accessUnchanged(e) && old?.latestList ? { latestList: { ...old.latestList, can_create: false } } : {}),
+        }));
       });
     return () => {
       live = false;
@@ -685,11 +689,11 @@ export function CaseJournal() {
       )}
       <section className="case-journal-list" aria-labelledby="case-journal-title" ref={listSection}>
         <h2 id="case-journal-title" tabIndex={-1} ref={listTitle}>Журнал справ</h2>
-        <StableResults pending={(!list || !!emptyPage) && !err}>
+        <StableResults label="Перелік справ" holdScroll pending={(!list || !!emptyPage) && !err}>
         {err && (
           <div className="care-actions">
             <p className="case-list-message" role="alert">{err}</p>
-            <button className="btn ghost" onClick={() => setAttempt(attempt + 1)}>Повторити</button>
+            <button data-results-nav className="btn ghost" onClick={() => setAttempt(attempt + 1)}>Повторити</button>
           </div>
         )}
         {(!list || emptyPage) && !err && (
@@ -737,14 +741,14 @@ export function CaseJournal() {
         {!unavailableReview && (offset > 0 || list?.more) && (
           <div className="care-actions">
             <button
-              className="btn ghost"
+              data-results-nav className="btn ghost"
               disabled={!offset}
               onClick={() => filter("offset", offset - 25)}
             >
               Назад
             </button>
             <button
-              className="btn ghost"
+              data-results-nav className="btn ghost"
               disabled={!list?.more}
               onClick={() => filter("offset", offset + 25)}
             >

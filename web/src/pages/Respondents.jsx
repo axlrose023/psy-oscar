@@ -752,11 +752,9 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
               onClick={() => setOpenFilters(!filtersVisible)}
             >
               Фільтри
-              {filterCount > 0 && (
-                <span className="directory-filter-count" aria-hidden="true">
-                  {filterCount}
-                </span>
-              )}
+              <span className="directory-filter-count" data-empty={!filterCount || undefined} aria-hidden="true">
+                {filterCount || ""}
+              </span>
               <Icon name="chevron" size={14} />
             </button>
             {currentUser?.id && (
@@ -866,11 +864,11 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           )}
         </div>
       </section>
-      <StableResults className="page-body" pending={loading && !data}>
+      <StableResults label="Список респондентів" holdScroll className="page-body" pending={loading && !data}>
         {actionErr && (
           <p className="ef-error" role="alert">
             {actionErr}{" "}
-            <button className="text-btn" onClick={reload}>
+            <button data-results-nav className="text-btn" onClick={reload}>
               Повторити
             </button>
           </p>
@@ -1000,14 +998,14 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
             </span>
             <div>
               <button
-                className="btn ghost small"
+                data-results-nav className="btn ghost small"
                 disabled={page === 1 || loading}
                 onClick={() => setPage((p) => p - 1)}
               >
                 ← Попередня
               </button>
               <button
-                className="btn ghost small"
+                data-results-nav className="btn ghost small"
                 disabled={page * 20 >= data.total || loading}
                 onClick={() => setPage((p) => p + 1)}
               >

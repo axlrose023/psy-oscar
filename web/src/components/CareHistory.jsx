@@ -159,7 +159,7 @@ export function CareHistory({ respondentId, revision = 0, onOpen }) {
           onCancel={() => setCreating(false)}
         />
       )}
-      <StableResults className="care-stack" pending={!current}>
+      <StableResults label="Прийоми" className="care-stack" pending={!current}>
       {current?.error && <p role="alert">{current.error}</p>}
       {!current && <p role="status">Завантаження прийомів…</p>}
       {page && <>
@@ -190,10 +190,10 @@ export function CareHistory({ respondentId, revision = 0, onOpen }) {
       {!page.items.length && <p>Прийомів поки немає.</p>}
       {(offset > 0 || page.more) && (
         <div className="care-actions">
-          <button type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
             Назад
           </button>
-          <button type="button" className="btn ghost small" disabled={!page.more} onClick={() => setOffset(offset + 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!page.more} onClick={() => setOffset(offset + 20)}>
             Далі
           </button>
         </div>

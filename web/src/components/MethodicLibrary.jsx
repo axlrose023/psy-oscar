@@ -7,6 +7,7 @@ import useListView from "../hooks/useListView.js";
 import { accountKey, readIds } from "../lib/clinical-workflow.jsx";
 import { workflow } from "../api/index.js";
 import Icon from "./Icon.jsx";
+import StableResults from "./StableResults.jsx";
 import MethodicPreview from "./MethodicPreview.jsx";
 import AssessmentAssign from "./AssessmentAssign.jsx";
 import { recordActivation } from "../lib/record-activation.js";
@@ -294,6 +295,7 @@ export default function MethodicLibrary({
         action={bundle ? "Позначте потрібні методики кнопкою «До набору». Потім виберіть «Призначити набір»."
           : "Знайдіть методику. Натисніть «Призначити» або оберіть кілька методик для набору."} />
       {bundle && <p className="hint">Позначте потрібні методики «До набору», потім натисніть «Призначити набір».</p>}
+      <StableResults holdScroll pending={loading}>
       {loading ? (
         <p role="status">Завантаження каталогу…</p>
       ) : !filtered.length ? (
@@ -549,6 +551,7 @@ export default function MethodicLibrary({
           </div>
         </>
       )}
+      </StableResults>
       {selectedVersions.length > 0 && (
         <div className="methodic-selection-bar" role="status">
           <span>

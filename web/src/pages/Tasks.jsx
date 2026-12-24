@@ -172,11 +172,9 @@ export default function TasksPage({
       <div className="page-head">
         <div className="page-title-row">
           <h1 className="page-title">Задачі</h1>
-          {data && (
-            <div className="page-counter">
-              Задач · <b>{data.total}</b>
-            </div>
-          )}
+          <div className="page-counter">
+            Задач · <b>{data ? data.total : "—"}</b>
+          </div>
         </div>
         <div className="page-actions">
           <GuideSlot ambient goals="task" target="task.new" action="Відкрийте рядок задачі або натисніть «Нова задача»." />
@@ -237,7 +235,7 @@ export default function TasksPage({
         )}
       </div>
 
-      <StableResults className="page-body" pending={!current}>
+      <StableResults label="Перелік задач" holdScroll className="page-body" pending={!current}>
         {actionError && !revisionModal && (
           <p className="ef-error" role="alert">
             {actionError}
@@ -248,8 +246,8 @@ export default function TasksPage({
             <p role="alert">Не вдалося завантажити задачі.</p>
             <button
               type="button"
-              className="btn ghost small"
-              onClick={loadTasks}
+              data-results-nav className="btn ghost small"
+              onClick={() => { setResponse(null); loadTasks(); }}
             >
               Спробувати ще раз
             </button>
@@ -287,7 +285,7 @@ export default function TasksPage({
             {totalPages > 1 && (
               <div className="tbl-pagination">
                 <button
-                  className="pg-btn"
+                  data-results-nav className="pg-btn"
                   disabled={page === 1}
                   onClick={() => update({ page: page - 1 })}
                 >
@@ -297,7 +295,7 @@ export default function TasksPage({
                   {page} / {totalPages} · {data.total} задач
                 </span>
                 <button
-                  className="pg-btn"
+                  data-results-nav className="pg-btn"
                   disabled={page === totalPages}
                   onClick={() => update({ page: page + 1 })}
                 >

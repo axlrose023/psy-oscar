@@ -402,11 +402,11 @@ export default function TestingPage({
           }}>Відкрити запис</button>
         </div>
       )}
-      <StableResults className="page-body" pending={tab !== "methodics" && !current}>
+      <StableResults label="Записи журналу" holdScroll className="page-body" pending={tab !== "methodics" && !current}>
         {loadError && (
           <p className="ef-error" role="alert">
             Не вдалося завантажити дані: {loadError}{" "}
-            <button className="text-btn" onClick={loadCurrent}>
+            <button data-results-nav className="text-btn" onClick={() => { setListState(null); loadCurrent(); }}>
               Повторити
             </button>
           </p>
@@ -644,7 +644,7 @@ export default function TestingPage({
         {tab !== "methodics" && list !== null && totalPages > 1 && (
           <div className="tbl-pagination">
             <button
-              className="pg-btn"
+              data-results-nav className="pg-btn"
               disabled={page === 1}
               onClick={() => setView({ page: page - 1 })}
             >
@@ -654,7 +654,7 @@ export default function TestingPage({
               {page} / {totalPages} · {total} {totalLabel}
             </span>
             <button
-              className="pg-btn"
+              data-results-nav className="pg-btn"
               disabled={page === totalPages}
               onClick={() => setView({ page: page + 1 })}
             >

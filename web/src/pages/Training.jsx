@@ -137,6 +137,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
     };
   }, [view.tab, view.year, from, to, view.page, view.unit, retry, scope]);
   const refresh = useCallback(() => {
+    setError("");
     setSessions(null);
     setReport(null);
     setPlans(null);
@@ -323,11 +324,11 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           {unitOptions?.map((unit) => <option key={unit} value={unit} />)}
         </datalist>
       </section>
-      <StableResults pending={!error && !(sessions || plans || report)}>
+      <StableResults label="Записи ППсП" holdScroll pending={!error && !(sessions || plans || report)}>
       {error && (
         <p role="alert" className="ef-error">
           {error}{" "}
-          <button className="text-btn" onClick={refresh}>
+          <button data-results-nav className="text-btn" onClick={refresh}>
             Повторити
           </button>
         </p>
@@ -402,7 +403,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
               <span>Усього занять · {sessions.total}</span>
               <div>
                 <button
-                  className="btn ghost small"
+                  data-results-nav className="btn ghost small"
                   disabled={view.page === 1}
                   onClick={() => {
                     setSessions(null);
@@ -412,7 +413,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
                   Попередні
                 </button>
                 <button
-                  className="btn ghost small"
+                  data-results-nav className="btn ghost small"
                   disabled={view.page * 20 >= sessions.total}
                   onClick={() => {
                     setSessions(null);

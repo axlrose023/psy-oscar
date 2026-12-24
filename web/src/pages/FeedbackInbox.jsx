@@ -43,14 +43,14 @@ export default function FeedbackInbox() {
       <header className="process-page-head">
         <h1>Вхідні Oscar</h1>
       </header>
-      <StableResults pending={!current}>
+      <StableResults label="Відгуки" pending={!current}>
       {!current && <p role="status">Завантажуємо відгуки…</p>}
       {current?.error && (
         <>
           <p role="alert">{current.error.status === 403
             ? "Вхідні Oscar доступні призначеному отримувачу."
             : "Не вдалося завантажити відгуки."}</p>
-          <button type="button" className="btn ghost" onClick={() => setQuery({ before: query.before })}>
+          <button data-results-nav type="button" className="btn ghost" onClick={() => setQuery({ before: query.before })}>
             Спробувати ще раз
           </button>
         </>
@@ -81,10 +81,10 @@ export default function FeedbackInbox() {
       )}
       {(history.length > 0 || page?.next_cursor) && (
         <nav className="quick-actions" aria-label="Сторінки відгуків">
-          <button type="button" className="btn ghost" disabled={!current || !history.length} onClick={prevPage}>
+          <button data-results-nav type="button" className="btn ghost" disabled={!current || !history.length} onClick={prevPage}>
             Попередня сторінка
           </button>
-          <button type="button" className="btn ghost" disabled={!page?.next_cursor} onClick={nextPage}>
+          <button data-results-nav type="button" className="btn ghost" disabled={!page?.next_cursor} onClick={nextPage}>
             Наступна сторінка
           </button>
         </nav>

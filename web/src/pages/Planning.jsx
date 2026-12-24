@@ -636,7 +636,7 @@ function LegacyPlanningPage({
         <PlanningStatuses statuses={statuses} setStatuses={changeStatuses} counts={statusCounts} />
       </section>
 
-      <StableResults className="page-body" pending={validRange && !result}>
+      <StableResults label="Перелік заходів" holdScroll className="page-body" pending={validRange && !result}>
         {!validRange ? (
           <p role="alert" className="ef-error">
             Дата завершення має бути не раніше за початок періоду.
@@ -644,7 +644,7 @@ function LegacyPlanningPage({
         ) : result?.error ? (
           <p role="alert" className="ef-error">
             {result.error}{" "}
-            <button className="text-btn" onClick={() => setRetry((n) => n + 1)}>
+            <button data-results-nav className="text-btn" onClick={() => setRetry((n) => n + 1)}>
               Повторити
             </button>
           </p>
@@ -663,7 +663,7 @@ function LegacyPlanningPage({
         {(page > 1 || total > PAGE_SIZE) && (
           <div className="care-actions">
             <button
-              className="btn ghost"
+              data-results-nav className="btn ghost"
               disabled={page <= 1}
               onClick={() => setPage((v) => v - 1)}
             >
@@ -673,7 +673,7 @@ function LegacyPlanningPage({
               Сторінка {page} з {Math.ceil(total / PAGE_SIZE) || 1}
             </span>
             <button
-              className="btn ghost"
+              data-results-nav className="btn ghost"
               disabled={page * PAGE_SIZE >= total}
               onClick={() => setPage((v) => v + 1)}
             >

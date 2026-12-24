@@ -440,25 +440,21 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           is_active: showInactive ? undefined : true,
           is_archived: showInactive ? undefined : false,
         })
-        .then((r) => {
-          if (active) {
-            setResponse({ key: queryKey, data: r });
-            setError("");
-            setAccessById({});
-            setAccessError("");
+        .then(async (r) => {
+          // The access decides which actions a row has, so the rows wait for it.
+          let access = [], failure = "";
+          if (active && r.items.length) {
+            try {
+              access = await users.staffAccess(r.items.map((user) => user.id));
+            } catch (e) {
+              failure = e.message;
+            }
           }
-          if (!active || !r.items.length) return;
-          return users
-            .staffAccess(r.items.map((user) => user.id))
-            .then((entries) => {
-              if (active)
-                setAccessById(
-                  Object.fromEntries(entries.map((entry) => [entry.id, entry])),
-                );
-            })
-            .catch((e) => {
-              if (active) setAccessError(e.message);
-            });
+          if (!active) return;
+          setResponse({ key: queryKey, data: r });
+          setError("");
+          setAccessById(Object.fromEntries(access.map((entry) => [entry.id, entry])));
+          setAccessError(failure);
         })
         .catch((e) => {
           if (active) {
@@ -526,12 +522,12 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           Показати архівних та неактивних
         </label>
       </div>
-      <StableResults className="page-body" pending={loading && !data}>
+      <StableResults label="Список психологів" holdScroll className="page-body" pending={loading && !data}>
         {accessError && (
           <p className="ef-error" role="alert">
             Дані про доступ недоступні. {accessError}{" "}
             <button
-              className="text-btn"
+              data-results-nav className="text-btn"
               onClick={() => setRefresh((n) => n + 1)}
             >
               Повторити
@@ -542,7 +538,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           <p className="ef-error" role="alert">
             {error}{" "}
             <button
-              className="text-btn"
+              data-results-nav className="text-btn"
               onClick={() => setRefresh((n) => n + 1)}
             >
               Повторити
@@ -695,14 +691,14 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             </span>
             <div>
               <button
-                className="btn ghost small"
+                data-results-nav className="btn ghost small"
                 disabled={page === 1 || loading}
                 onClick={() => setView({ page: page - 1 })}
               >
                 ← Попередня
               </button>
               <button
-                className="btn ghost small"
+                data-results-nav className="btn ghost small"
                 disabled={page * 20 >= data.total || loading}
                 onClick={() => setView({ page: page + 1 })}
               >

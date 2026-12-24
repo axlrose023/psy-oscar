@@ -946,7 +946,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           <option value="overdue">Прострочені</option>
         </select>
       </label>
-      <StableResults className="care-stack" pending={open && !current}>
+      <StableResults label="Етапи адаптації" holdScroll={initiallyOpen} className="care-stack" pending={open && !current}>
       {err && <p role="alert">{err}</p>}
       {open && !current && <p role="status" className="hint">Завантаження черги…</p>}
       {data?.items.map((s) => (
@@ -969,10 +969,10 @@ export function AdaptationQueue({ initiallyOpen = false }) {
       {data && !data.items.length && <p>Етапів за цим відбором немає.</p>}
       {(offset > 0 || data?.more) && (
         <div className="care-actions">
-          <button type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
             Назад
           </button>
-          <button type="button" className="btn ghost small" disabled={!data?.more} onClick={() => setOffset(offset + 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!data?.more} onClick={() => setOffset(offset + 20)}>
             Далі
           </button>
         </div>

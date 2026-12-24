@@ -1,16 +1,42 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+const controls = "a, button, input, select, textarea, summary, label";
+
+// React removes the old rows before it updates aria-busy on their parent. The browser may
+// lay out the short page in between and clamp the scroll, so mark the region first.
+class ReserveBeforeUpdate extends Component {
+  getSnapshotBeforeUpdate(previous) {
+    if (!previous.pending && this.props.pending) this.props.region.current?.setAttribute("aria-busy", "true");
+    return null;
+  }
+  componentDidUpdate() {}
+  render() { return null; }
+}
+
+function scrollParent(node) {
+  let parent = node.parentElement;
+  while (parent && !/auto|scroll/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement;
+  return parent;
+}
 
 // Keep the last settled height while a new result is loading. The previous
 // records are never rendered under the new filters or made actionable.
 // CSS applies the height together with aria-busy: setting it in an effect would let
 // another component's layout read see a short page first and clamp its scroll.
-// With pastEnd the region also never ends above the visible area: a shorter result
-// keeps the scroll position, and pastEnd shows there until the reader scrolls back.
-export default function StableResults({ pending, className = "", pastEnd, children }) {
+// With holdScroll the region also never ends above the visible area, so a shorter result
+// keeps the filters in place; the spare room goes as the reader scrolls back.
+// pastEnd does the same and shows its note there meanwhile.
+// With a label, the buttons marked data-results-nav (pages, retry) lead to the start of
+// the new results, unless the reader has moved on to another control. The attribute may name
+// the id of a closer heading when one region holds several lists.
+export default function StableResults({ pending, className = "", label, holdScroll = false, pastEnd, children }) {
   const region = useRef(null);
+  const turnedBy = useRef(null);
+  const wasPending = useRef(pending);
   const marker = useRef(null);
   const [past, setPast] = useState(false);
-  const holdsScroll = !!pastEnd;
+  const showsEnd = !!pastEnd;
+  const holdsScroll = showsEnd || holdScroll;
 
   useLayoutEffect(() => {
     if (pending) return;
@@ -36,6 +62,7 @@ export default function StableResults({ pending, className = "", pastEnd, childr
       const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
       const floor = scroller.scrollTop > 0 ? node.getBoundingClientRect().height - below : 0;
       node.style.setProperty("--scroll-floor", `${Math.max(0, floor)}px`);
+      if (!showsEnd) return;
       const last = marker.current ? marker.current.previousElementSibling : node.lastElementChild;
       setPast(!!last && last.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top + 40);
     };
@@ -49,9 +76,48 @@ export default function StableResults({ pending, className = "", pastEnd, childr
       observer.disconnect();
       scroller.removeEventListener("scroll", measure);
     };
-  }, [holdsScroll, pending]);
+  }, [holdsScroll, showsEnd, pending]);
 
-  return <div ref={region} className={`stable-results ${className}`} aria-busy={pending || undefined}>
+  useEffect(() => {
+    if (!label) return;
+    const remember = (event) => {
+      const control = event.target.closest?.(controls);
+      if (!control) return;
+      turnedBy.current = control.hasAttribute("data-results-nav") &&
+        control.closest(".stable-results") === region.current ? control : null;
+    };
+    const forget = () => { turnedBy.current = null; };
+    document.addEventListener("click", remember, true);
+    window.addEventListener("popstate", forget);
+    return () => {
+      document.removeEventListener("click", remember, true);
+      window.removeEventListener("popstate", forget);
+    };
+  }, [label]);
+
+  useLayoutEffect(() => {
+    const settled = wasPending.current && !pending;
+    wasPending.current = pending;
+    const control = turnedBy.current;
+    if (!settled || !control) return;
+    turnedBy.current = null;
+    const node = region.current;
+    const active = document.activeElement;
+    // A removed or disabled button leaves the focus on the page around the region.
+    if (active && active !== control && !active.contains(node)) return;
+    const heading = control.getAttribute("data-results-nav");
+    const start = node.querySelector(`[id="${heading}"]`) || node;
+    start.focus({ preventScroll: true });
+    const scroller = scrollParent(node);
+    const margin = Number.parseFloat(getComputedStyle(start).scrollMarginTop) || 0;
+    if (scroller && start.getBoundingClientRect().top < scroller.getBoundingClientRect().top + margin) {
+      start.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [pending]);
+
+  return <div ref={region} className={`stable-results ${holdScroll ? "holds-scroll " : ""}${className}`} aria-busy={pending || undefined}
+    {...(label ? { role: "group", "aria-label": label, tabIndex: -1 } : {})}>
+    <ReserveBeforeUpdate region={region} pending={!!pending} />
     {children}
     {past && pastEnd && <p ref={marker} className="results-past-end">{pastEnd}</p>}
   </div>;

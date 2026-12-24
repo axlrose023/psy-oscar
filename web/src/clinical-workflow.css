@@ -112,8 +112,16 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 }
 /* Reset per region, so a nested one never inherits the height of its parent. */
 .stable-results { --settled-height: initial; min-width: 0; display: flow-root; }
-.stable-results[aria-busy="true"] { min-height: var(--settled-height, 100px); }
+/* Without anchoring the browser cannot follow the page buttons up while the rows are away. */
+.stable-results[aria-busy="true"] { min-height: var(--settled-height, 100px); overflow-anchor: none; }
+.stable-results[tabindex], .recovery-history h4 { scroll-margin-block-start: 16px; }
+/* These lists span the scrolled area, which would cut an outer outline off. */
+.stable-results.page-body:focus-visible { outline-offset: -3px; }
+/* The section tabs of the full-page record stay on top of the list. */
+.dossier-full-page .stable-results[tabindex], .dossier-full-page .recovery-history h4 { scroll-margin-block-start: 69px; }
 @media screen {
+  .stable-results.holds-scroll { min-height: var(--scroll-floor, 0px); }
+  .stable-results.holds-scroll[aria-busy="true"] { min-height: max(var(--settled-height, 100px), var(--scroll-floor, 0px)); }
   /* An empty result or an error must not shorten a scrolled page and pull its filters down. */
   .stable-results.report-results { min-height: max(100dvh, var(--scroll-floor, 0px)); }
   .stable-results.report-results[aria-busy="true"] { min-height: max(100dvh, var(--settled-height, 0px), var(--scroll-floor, 0px)); }
@@ -128,6 +136,7 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   .respondent-report > .stable-results { display: block; min-height: 0 !important; }
 }
 .queue-results { min-height: 116px; }
+@media screen { .queue-results.holds-scroll { min-height: max(116px, var(--scroll-floor, 0px)); } }
 .queue-results > .workspace-empty,
 .queue-results > .results-loading {
   margin: 0;
@@ -757,6 +766,10 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 .dossier-full-page .dossier-workspace > .drawer-body {
   padding: 28px;
   overflow: visible;
+}
+@media screen {
+  /* A new section opens empty. Keep a screen of room so that the pressed tab stays in place. */
+  .dossier-full-page .dossier-workspace > .drawer-body { min-height: 100dvh; }
 }
 .dossier-full-page .dossier-identity .btn {
   width: 100%;

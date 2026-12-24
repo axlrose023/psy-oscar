@@ -79,11 +79,11 @@ export default function WorkQueue({ respondentId, compact = false }) {
           </button>
         ))}
       </div>
-      <StableResults pending={!current} className="queue-results">
+      <StableResults label="Черга тестувань" holdScroll pending={!current} className="queue-results">
       {error ? (
         <p className="ef-error" role="alert">
           {error}{" "}
-          <button className="text-btn" onClick={() => setRetry((n) => n + 1)}>
+          <button data-results-nav className="text-btn" onClick={() => setRetry((n) => n + 1)}>
             Повторити
           </button>
         </p>
@@ -150,7 +150,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
           <span>{data.total} тестувань</span>
           <div>
             <button
-              className="btn ghost small"
+              data-results-nav className="btn ghost small"
               disabled={page === 1}
               onClick={() => {
                 setFilters({ page: page - 1 });
@@ -159,7 +159,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
               Попередні
             </button>
             <button
-              className="btn ghost small"
+              data-results-nav className="btn ghost small"
               disabled={page * (compact ? 5 : 10) >= data.total}
               onClick={() => {
                 setFilters({ page: page + 1 });

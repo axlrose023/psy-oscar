@@ -28,6 +28,7 @@ import BrowserNotes from "../components/BrowserNotes.jsx";
 import WorkspaceOrganizer from "../components/WorkspaceOrganizer.jsx";
 import BasisFields from "../components/BasisFields.jsx";
 import { fmtDate } from "../lib/people.js";
+import { accessUnchanged } from "../lib/request-errors.js";
 
 const todayInKyiv = () => kyivDateTime(new Date().toISOString()).slice(0, 10);
 
@@ -42,7 +43,10 @@ function useRead(read, enabled = true) {
         if (current) setResult({ read, version, data });
       })
       .catch((err) => {
-        if (current) setResult({ read, version, error: err.message });
+        if (current) setResult((old) => ({
+          read, version, error: err.message,
+          previousData: accessUnchanged(err) ? old?.data ?? old?.previousData : undefined,
+        }));
       });
     return () => {
       current = false;
@@ -53,7 +57,7 @@ function useRead(read, enabled = true) {
     ...(enabled && result?.read === read && result.version === version
       ? result
       : {}),
-    previousData: result?.data,
+    previousData: result?.data ?? result?.previousData,
     retry: reload,
   };
 }
@@ -61,7 +65,7 @@ function ReadState({ state, queue = false }) {
   return state.error ? (
     <p className="ef-error" role="alert">
       {state.error}{" "}
-      <button className="text-btn" onClick={state.retry}>
+      <button data-results-nav className="text-btn" onClick={state.retry}>
         Повторити
       </button>
     </p>
@@ -219,7 +223,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                   </button>
                 ))}
             </div>
-            <StableResults pending={!state.data && !state.error} className="queue-results">
+            <StableResults label="Записи черги" pending={!state.data && !state.error} className="queue-results">
             {state.data ? (
               <>
                 {state.data.items.length ? (
@@ -273,7 +277,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                 {(page > 1 || state.data.total > 12) && (
                   <div className="care-actions">
                     <button
-                      className="btn small"
+                      data-results-nav className="btn small"
                       disabled={page === 1}
                       onClick={() => patch({ page: page - 1 })}
                     >
@@ -283,7 +287,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                       {page} / {Math.ceil(state.data.total / 12) || 1}
                     </span>
                     <button
-                      className="btn small"
+                      data-results-nav className="btn small"
                       disabled={page * 12 >= state.data.total}
                       onClick={() => patch({ page: page + 1 })}
                     >
@@ -403,7 +407,7 @@ export function CaseloadPage({ currentUser }) {
           </label>
         )}
       </div>
-      <StableResults pending={!state.data && !state.error}>
+      <StableResults label="Перелік КПС" holdScroll pending={!state.data && !state.error}>
       {state.data ? (
         <>
           {state.data.coverage_status === "current_only" ? (
@@ -446,11 +450,11 @@ export function CaseloadPage({ currentUser }) {
               {(cursor || state.data.next_cursor) && (
                 <div className="care-actions">
                   {state.data.previous_cursor && (
-                    <button className="btn small" onClick={() => patch({ cursor: state.data.previous_cursor })}>Попередня сторінка</button>
+                    <button data-results-nav className="btn small" onClick={() => patch({ cursor: state.data.previous_cursor })}>Попередня сторінка</button>
                   )}
                   {cursor && (
                     <button
-                      className="btn small"
+                      data-results-nav className="btn small"
                       onClick={() => patch({ cursor: null })}
                     >
                       На початок
@@ -458,7 +462,7 @@ export function CaseloadPage({ currentUser }) {
                   )}
                   {state.data.next_cursor && (
                     <button
-                      className="btn small"
+                      data-results-nav className="btn small"
                       onClick={() => patch({ cursor: state.data.next_cursor })}
                     >
                       Наступна сторінка

@@ -214,16 +214,16 @@ function LegacyDossier({
                   {label} <Icon name="file" size={15} />
                 </button>
               ))}
-              {tab !== "attempts" && (
-                <button
-                  className="btn primary"
-                  disabled={!data.can_assign_questionnaires}
-                  onClick={assign}
-                >
-                  <Icon name="play" size={16} />
-                  Призначити тестування
-                </button>
-              )}
+              {/* «Тестування» has its own button; the place stays so that the tabs do not move. */}
+              <button
+                className="btn primary"
+                style={tab === "attempts" ? { visibility: "hidden" } : undefined}
+                disabled={!data.can_assign_questionnaires}
+                onClick={assign}
+              >
+                <Icon name="play" size={16} />
+                Призначити тестування
+              </button>
               {!data.can_assign_questionnaires && (
                 <div>
                   <GuideSlot ambient={tab === "overview" || tab === "attempts"} goals="test" person={respondentId} enabled={tab !== "access"}

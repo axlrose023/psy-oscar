@@ -230,6 +230,7 @@
     line-height: 18px;
     text-align: center;
   }
+  .directory-filter-count[data-empty] { visibility: hidden; min-height: 18px; }
   .directory-filter-actions .directory-filter-reset {
     background: transparent;
     border-color: transparent;
@@ -348,6 +349,12 @@
   }
   .app .journal-person-filter .field {
     margin: 0;
+  }
+  /* The chosen person takes the height of the search field, so the filters beside it stay. */
+  .app .journal-person-filter .picker-chosen {
+    min-height: 40px;
+    padding-block: 1px;
+    line-height: 1.3;
   }
   .app .journal-filters > .field {
     flex-basis: 320px;
@@ -494,7 +501,8 @@
     body[data-theme="pryzma"]
       :is(.app, .drawer, .oscar-ready-drawer)
       :is(.input, .select),
-    .app .ready-date-field input {
+    .app .ready-date-field input,
+    .app .journal-person-filter .picker-chosen {
       min-height: 44px;
     }
   }
@@ -870,6 +878,9 @@
     flex-wrap: wrap;
     gap: 4px 12px;
   }
+  /* The same rows for every journal, so the pressed tab stays under the finger. */
+  .testing-journal .page-head:has(+ .journal-tabs) { flex-direction: column; align-items: flex-start; }
+  .testing-journal .page-head:has(+ .journal-tabs) .page-title { flex-basis: 100%; }
   .app .page .journal-tabs > .tab {
     max-width: 100%;
     white-space: normal;
@@ -1420,6 +1431,7 @@
 .tasks-page .filterbar > .field { flex: 0 1 auto; width: auto; max-width: 100%; }
 .task-filter-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .task-filter-pills .pill { min-height: 40px; padding: 6px 10px; font-size: 13px; border-radius: 3px; }
+.task-filter-pills .cnt { min-width: 3ch; text-align: center; font-variant-numeric: tabular-nums; }
 .task-filter-pills .pill.on { background: var(--accent-soft); border-color: var(--olive-bright); }
 input.input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1); cursor: pointer; }
 @media (max-width: 680px) {

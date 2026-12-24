@@ -534,12 +534,12 @@ export default function PersonProcess({
                 </label>
               </div>
             )}
-            <StableResults className="person-results" pending={!data && !error}>
+            <StableResults label={section === "history" ? "Записи історії" : "Записи роботи"} holdScroll={section === "history"} className="person-results" pending={!data && !error}>
             {error && (
               <div className="ef-error" role="alert">
                 {error}{" "}
                 <button
-                  className="text-btn"
+                  data-results-nav className="text-btn"
                   onClick={() => setRefresh((n) => n + 1)}
                 >
                   Спробувати ще раз
@@ -615,7 +615,7 @@ export default function PersonProcess({
             {data?.next && (
               <button
                 className="btn ghost small"
-                disabled={loadingMore}
+                aria-disabled={loadingMore || undefined}
                 onClick={more}
               >
                 Показати ще

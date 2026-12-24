@@ -7,6 +7,7 @@ import { users, testing, questionnaires, reporting } from "../api/index.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
 import { ACTIVITY_TYPES } from "../data.js";
 import { personLabel, fmtDate } from "../lib/people.js";
+import { accessUnchanged } from "../lib/request-errors.js";
 import {
   reportSourceLabel,
   reportWarnings,
@@ -303,8 +304,8 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
   });
   const [records, setRecords] = useState(null),
     [loadedRevision, setLoadedRevision] = useState(null),
-    [person, setPerson] = useState(null),
-    [summary, setSummary] = useState(false),
+    [knownPerson, setPerson] = useState(null),
+    [knownSummary, setSummary] = useState(null),
     [details, setDetails] = useState(null),
     [error, setError] = useState(""),
     [detailError, setDetailError] = useState(""),
@@ -330,7 +331,16 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     if (invalidPeriod) return;
     let active = true;
     const params = JSON.parse(query);
-    Promise.all([
+    const fail = (e) => {
+      if (!active) return;
+      const kept = (old) => (accessUnchanged(e) && old?.id === id ? old : null);
+      setSummary(kept);
+      setRecords(null);
+      setDetails(null);
+      setPerson(kept);
+      setError(e.message);
+    };
+    const requests = [
       users.get(id),
       params.choosing
         ? loadRespondentResults(
@@ -349,10 +359,14 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
               return result;
             }),
       reporting.personOptions(id),
-    ])
+    ];
+    // Promise.all reports only the first failure. A refusal that arrives after
+    // a server failure must still clear the person.
+    for (const request of requests) request.catch((e) => { if (!accessUnchanged(e)) fail(e); });
+    Promise.all(requests)
       .then(([p, results, access]) => {
         if (active) {
-          setSummary(access.can_view_summary);
+          setSummary({ id, allowed: access.can_view_summary });
           setPerson(p);
           setLoadedRevision(sourceRevision);
           setDetails(null);
@@ -360,19 +374,13 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           setError("");
         }
       })
-      .catch((e) => {
-        if (active) {
-          setSummary(false);
-          setRecords(null);
-          setDetails(null);
-          setPerson(null);
-          setError(e.message);
-        }
-      });
+      .catch(fail);
     return () => {
       active = false;
     };
   }, [id, retry, sourceRevision, query, invalidPeriod]);
+  const person = knownPerson?.id === id ? knownPerson : null;
+  const summary = knownSummary?.id === id && knownSummary.allowed;
   const loaded = records?.query === query ? records : null;
   const available = reportRecords(loaded?.items || [], view);
   const count = choosing ? available.length : loaded?.total || 0;
@@ -692,12 +700,12 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       <p className="report-print-instruction">
         Щоб надрукувати звіт, оберіть результати у формі «Підготувати до друку».
       </p>
-      <StableResults className={generatedAt ? "report-results" : ""} pending={!ready && !error && !detailError && !invalidPeriod}>
+      <StableResults label="Результати звіту" className={generatedAt ? "report-results" : ""} pending={!ready && !error && !detailError && !invalidPeriod}>
       {loaded && pages > 1 && !invalidPeriod && (
         <nav className="catalog-actions qt-no-print" aria-label="Сторінки результатів">
-          <button className="btn ghost small" disabled={page === 1} onClick={() => setView({ page: page - 1 })}>Новіші</button>
+          <button data-results-nav className="btn ghost small" disabled={page === 1} onClick={() => setView({ page: page - 1 })}>Новіші</button>
           <span>{page} / {pages} · {count} {countedNoun(count, "результат", "результати", "результатів")}</span>
-          <button className="btn ghost small" disabled={page >= pages} onClick={() => setView({ page: page + 1 })}>Попередні результати</button>
+          <button data-results-nav className="btn ghost small" disabled={page >= pages} onClick={() => setView({ page: page + 1 })}>Попередні результати</button>
         </nav>
       )}
       {choosing && loaded && !invalidPeriod && (
@@ -777,7 +785,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       {(error || detailError) && (
         <p role="alert" className="ef-error">
           {error || detailError}{" "}
-          <button className="text-btn" onClick={refresh}>
+          <button data-results-nav className="text-btn" onClick={refresh}>
             Повторити
           </button>
         </p>
