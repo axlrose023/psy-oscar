@@ -137,8 +137,7 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 }
 .queue-results { min-height: 116px; }
 @media screen { .queue-results.holds-scroll { min-height: max(116px, var(--scroll-floor, 0px)); } }
-.queue-results > .workspace-empty,
-.queue-results > .results-loading {
+.queue-results .workspace-empty, .queue-results .filter-wait {
   margin: 0;
   min-height: 116px;
   display: grid;
@@ -146,7 +145,25 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   padding: 18px 16px;
   text-align: center;
 }
-.results-loading { color: var(--text-faint, #7a806c); line-height: 1.6; }
+/* A quick refresh never paints a loading message. Keep the status accessible
+   throughout, including when motion is reduced. */
+.filter-wait { min-width: 0; }
+.filter-wait-status { color: var(--text-dim); line-height: 1.6; }
+.filter-wait-status::before {
+  content: "";
+  display: inline-block;
+  width: .8em;
+  height: .8em;
+  margin-right: .55em;
+  vertical-align: -.05em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: turn-wait 850ms linear infinite;
+}
+.queue-results .filter-wait:has(.filter-wait-empty) { padding: 0; }
+.queue-results .filter-wait-empty { width: 100%; }
+@keyframes turn-wait { to { transform: rotate(1turn); } }
 .workspace-queue {
   margin: 24px 0;
   padding: 24px;

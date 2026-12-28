@@ -129,6 +129,15 @@ body[data-theme="pryzma"] .badge.postponed {
   gap: .75rem 1rem;
   align-items: end;
 }
+/* Keep the two actions on the same row when a tab changes the primary label. */
+.training-page > .workspace-page-heading .catalog-actions {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  width: min(100%, 21.5rem);
+}
+@media (max-width: 360px) {
+  .training-page > .workspace-page-heading .catalog-actions .btn { padding-inline: 8px; }
+}
 .training-filters .catalog-actions {
   margin-top: .75rem;
   display: flex;

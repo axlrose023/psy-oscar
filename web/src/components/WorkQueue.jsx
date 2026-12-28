@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { workflow } from "../api/index.js";
 import Icon from "./Icon.jsx";
+import FilterLoading from "./FilterLoading.jsx";
 import StableResults from "./StableResults.jsx";
 import useListView, { useLastAvailablePage } from "../hooks/useListView.js";
 import { attemptWorkPath, isActiveAttempt } from "../lib/test-labels.js";
@@ -12,6 +13,17 @@ const views = [
   ["assigned", "Призначені"],
   ["reviewed", "Оцінені"],
 ];
+function EmptyQueue({ counts, view }) {
+  return (
+    <p className="workspace-empty">
+      {views.every(([id]) => counts[id] === 0) ? "Зараз у черзі немає тестувань."
+        : view === "pending"
+          ? "Немає тестувань, що очікують висновку."
+          : "Тестувань у цьому розділі поки немає."}
+    </p>
+  );
+}
+
 export default function WorkQueue({ respondentId, compact = false }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -25,23 +37,21 @@ export default function WorkQueue({ respondentId, compact = false }) {
   const counts = response?.respondentId === respondentId ? response?.data?.counts : null;
   const error = current?.error;
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     workflow
       .queue({
         view,
         page,
         page_size: compact ? 5 : 10,
         respondent_id: respondentId,
-      })
+      }, controller.signal)
       .then((d) => {
-        if (active) setResponse({ key: requestKey, respondentId, data: d });
+        if (!controller.signal.aborted) setResponse({ key: requestKey, respondentId, view, data: d });
       })
       .catch((e) => {
-        if (active) setResponse({ key: requestKey, respondentId, error: e.message });
+        if (!controller.signal.aborted) setResponse({ key: requestKey, respondentId, error: e.message });
       });
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [view, page, respondentId, compact, requestKey]);
   useLastAvailablePage(page, data?.total, compact ? 5 : 10, setFilters);
   return (
@@ -88,16 +98,11 @@ export default function WorkQueue({ respondentId, compact = false }) {
           </button>
         </p>
       ) : !data ? (
-        <p className="results-loading" role="status">
+        <FilterLoading empty={counts && response.data.total === 0 && <EmptyQueue counts={counts} view={response.view} />}>
           Завантаження черги…
-        </p>
+        </FilterLoading>
       ) : !data.items.length ? (
-        <p className="workspace-empty">
-          {views.every(([id]) => data.counts[id] === 0) ? "Зараз у черзі немає тестувань."
-            : view === "pending"
-            ? "Немає тестувань, що очікують висновку."
-            : "Тестувань у цьому розділі поки немає."}
-        </p>
+        <EmptyQueue counts={data.counts} view={view} />
       ) : (
         <div className="workspace-queue-list">
           {data.items.map((a) => (

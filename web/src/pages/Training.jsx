@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -31,6 +32,18 @@ const hours = (value) =>
       );
 const unit = (minutes) =>
   minutes ? `${minutes} хв / навч. год` : "Навч. години";
+const emptyJournal = (
+  <div className="workspace-empty">
+    <h3>У цьому періоді занять немає</h3>
+    <p>Нове заняття також з’явиться в календарі планування.</p>
+  </div>
+);
+const emptyPlan = (
+  <div className="workspace-empty">
+    <h3>Річний план ще не внесено</h3>
+    <p>Додайте теми й обсяг із програми підготовки.</p>
+  </div>
+);
 function weekAt(day, offset = 0) {
   const monday = new Date(day + "T12:00:00Z");
   monday.setUTCDate(
@@ -150,6 +163,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
     };
   }, [refresh]);
   const switchTab = (tab) => {
+    if (tab === view.tab && view.page === 1 && !error) return;
     const acrossYears =
       tab === "report" &&
       (from.slice(0, 4) !== String(view.year) ||
@@ -183,8 +197,8 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
             action={guidance?.run?.confirmed["event.complete"] ? "Заняття завершено. Звірте статус у журналі й підсумок у «Звіт»."
               : guidance?.run?.confirmed["training.save"] ? "Облік збережено. Після заняття скористайтеся «До завершення заняття» → «Виконано». Години перевірте у «Звіт»."
               : guidance?.run?.confirmed["event.plan"] ? "Заняття заплановано. Коли його проведено, відкрийте «Внести облік» у журналі."
-              : view.tab === "report" ? "Перевірте зараховані години за вибраний період або поверніться до «Журнал занять»."
-              : view.tab === "plans" ? "Звірте рік. Заплануйте заняття з рядка теми або натисніть «Додати тему»."
+              : view.tab === "report" ? "Звірте години за період або відкрийте «Журнал занять»."
+              : view.tab === "plans" ? "Натисніть «Запланувати заняття» або «Додати тему»."
               : "Перевірте «Журнал занять» або натисніть «Запланувати заняття»."} />
           <button
             className="btn ghost"
@@ -336,12 +350,9 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
       {!error &&
         view.tab === "journal" &&
         (!sessions ? (
-          <p role="status">Завантаження занять…</p>
+          <FilterLoading empty={sessionData?.items.length === 0 && emptyJournal}>Завантаження занять…</FilterLoading>
         ) : !sessions.items.length ? (
-          <div className="workspace-empty">
-            <h3>У цьому періоді занять немає</h3>
-            <p>Нове заняття також з’явиться в календарі планування.</p>
-          </div>
+          emptyJournal
         ) : (
           <>
             <div className="qt-table-wrap">
@@ -429,12 +440,9 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
       {!error && view.tab === "plans" && (
         <>
           {!plans ? (
-            <p role="status">Завантаження плану…</p>
+            <FilterLoading empty={planData?.length === 0 && emptyPlan}>Завантаження плану…</FilterLoading>
           ) : !plans.length ? (
-            <div className="workspace-empty">
-              <h3>Річний план ще не внесено</h3>
-              <p>Додайте теми й обсяг із програми підготовки.</p>
-            </div>
+            emptyPlan
           ) : (
             <div className="qt-table-wrap">
               <table className="tbl training-list">
@@ -501,7 +509,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
       {!error &&
         view.tab === "report" &&
         (!report ? (
-          <p role="status">Формування звіту…</p>
+          <FilterLoading>Формування звіту…</FilterLoading>
         ) : (
           <div className="training-report">
             <div className="training-report-intro">

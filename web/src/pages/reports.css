@@ -298,15 +298,6 @@
   box-shadow: inset 3px 0 #78805e;
 }
 
-/* The status replaces the time of the figures, so it never wraps the heading. */
-.report-status {
-  animation: report-status-wait 0.15s 0.4s backwards;
-}
-
-@keyframes report-status-wait {
-  from { opacity: 0; }
-}
-
 .report-records .workspace-section-head {
   flex-wrap: nowrap;
   align-items: baseline;
@@ -320,7 +311,7 @@
 }
 
 /* Keep the loading line in view when the reserved list is scrolled. */
-.report-records > .stable-results[aria-busy="true"] > p {
+.report-records > .stable-results[aria-busy="true"] > .filter-wait {
   position: sticky;
   top: 16px;
 }

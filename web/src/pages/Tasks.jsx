@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
@@ -107,11 +108,11 @@ export default function TasksPage({
     const generation = ++request.current.generation;
     try {
       const data = await tasksApi.worklist(JSON.parse(key));
-      if (request.current.generation === generation) setResponse({ key, data });
+      if (request.current.generation === generation) setResponse({ key, data, search });
     } catch (e) {
       if (request.current.generation === generation) setResponse({ key, error: e.message || "Помилка завантаження" });
     }
-  }, [key]);
+  }, [key, search]);
   useEffect(() => {
     const pending = request.current;
     const timer = setTimeout(loadTasks, 0);
@@ -125,6 +126,9 @@ export default function TasksPage({
 
   const current = search === filters.q.trim() && response?.key === key ? response : null;
   const data = current?.data;
+  // Group totals depend on the search only. Never reuse the previous rows.
+  const groups = response?.search === filters.q.trim() ? response.data.groups : null;
+  const emptyGroup = !current && groups?.[filter] === 0;
   const allTasks = data?.items || [];
   const page = data?.page || 1;
   const totalPages = data ? Math.ceil(data.total / data.page_size) : 0;
@@ -173,7 +177,7 @@ export default function TasksPage({
         <div className="page-title-row">
           <h1 className="page-title">Задачі</h1>
           <div className="page-counter">
-            Задач · <b>{data ? data.total : "—"}</b>
+            Задач · <b>{data ? data.total : emptyGroup ? 0 : "—"}</b>
           </div>
         </div>
         <div className="page-actions">
@@ -210,11 +214,11 @@ export default function TasksPage({
                 className={"pill" + (filter === f.id ? " on" : "")}
                 aria-pressed={filter === f.id}
                 onClick={() => {
-                  update({ group: f.id, page: 1 });
+                  if (filter !== f.id || filters.page !== 1) update({ group: f.id, page: 1 });
                 }}
               >
                 {f.label}
-                <span className="cnt">{data?.groups[f.id] ?? "—"}</span>
+                <span className="cnt">{groups?.[f.id] ?? "—"}</span>
               </button>
             ))}
           </div>
@@ -254,17 +258,11 @@ export default function TasksPage({
           </div>
         )}
         {!current && (
-          <div
-            style={{
-              padding: 48,
-              textAlign: "center",
-              fontFamily: "var(--mono)",
-              fontSize: 11,
-              color: "var(--text-faint)",
-            }}
-          >
-            Завантаження…
-          </div>
+          <FilterLoading typing={search !== filters.q.trim()} empty={emptyGroup && (view === "kanban"
+            ? <KanbanBoard tasks={[]} counts={{}} isAdmin={isAdmin} />
+            : <TaskList tasks={[]} />)}>
+            Завантаження задач…
+          </FilterLoading>
         )}
         {data && view === "kanban" && (
           <KanbanBoard

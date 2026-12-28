@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -102,7 +103,9 @@ export default function TestingPage({
   const interviewList = tab === "interviews" ? list : null;
   const certificateList = tab === "certificates" ? list : null;
   const protocolList = tab === "protocols" ? list : null;
-  const setTab = (next) => setView({ tab: next, page: 1 });
+  const setTab = (next) => {
+    if (next !== tab || page !== 1) setView({ tab: next, page: 1 });
+  };
   const setRespondentFilter = (id) => setView({ respondent: id, page: 1 });
   const setMethodicFilter = (id) => setView({ methodic: id, page: 1 });
   const setOnlyMine = (mine) => setView({ mine, page: 1 });
@@ -133,7 +136,7 @@ export default function TestingPage({
         ...(tab === "results" ? { methodic_id: methodicFilter || undefined } : {}),
         mine: onlyMine || undefined,
       });
-      if (request === listRequest.current) setListState({ key: requestKey, items: res.items || [], total: res.total ?? (res.items || []).length });
+      if (request === listRequest.current) setListState({ key: requestKey, tab, items: res.items || [], total: res.total ?? (res.items || []).length });
     } catch (error) {
       if (request === listRequest.current) setListState({ key: requestKey, items: [], total: 0, error: error.message });
     }
@@ -160,8 +163,9 @@ export default function TestingPage({
   }, [loadCurrent, tab, location.search]);
 
   useEffect(() => {
-    loadMethodics();
-  }, [loadMethodics]);
+    // The methodics tab already loads these through loadCurrent.
+    if (tab === "results") loadMethodics();
+  }, [tab, loadMethodics]);
 
   // ?new=1 — одразу відкрити форму створення на цій вкладці
   useEffect(() => {
@@ -201,6 +205,19 @@ export default function TestingPage({
         : tab === "protocols"
           ? countedNoun(total, "протокол", "протоколи", "протоколів")
           : countedNoun(total, "довідка", "довідки", "довідок");
+
+  const emptyTab = current ? tab : listState?.tab;
+  const emptyNotice = (
+    <div className="qt-empty" role="status">
+      <Icon name={emptyTab === "results" ? "survey" : "file"} size={30} />
+      <h2>{emptyTab === "results" && "Результатів тестування немає"}
+        {emptyTab === "interviews" && "Психодіагностичних бесід немає"}
+        {emptyTab === "certificates" && "Довідок про результати ППВ немає"}
+        {emptyTab === "protocols" && "Протоколів ППВ немає"}</h2>
+      {(respondentFilter || (emptyTab === "results" && methodicFilter) || onlyMine) &&
+        <p>Змініть фільтри, щоб перевірити інші записи.</p>}
+    </div>
+  );
 
   return (
     <div className="page testing-journal">
@@ -412,32 +429,11 @@ export default function TestingPage({
           </p>
         )}
         {tab !== "methodics" && list === null && (
-          <div
-            style={{
-              padding: 48,
-              textAlign: "center",
-              fontFamily: "var(--mono)",
-              fontSize: 11,
-              color: "var(--text-faint)",
-            }}
-          >
+          <FilterLoading empty={listState?.total === 0 && !listState.error && emptyNotice}>
             Завантаження…
-          </div>
+          </FilterLoading>
         )}
-        {tab !== "methodics" &&
-          !loadError &&
-          list !== null &&
-          list.length === 0 && (
-            <div className="qt-empty" role="status">
-              <Icon name={tab === "results" ? "survey" : "file"} size={30} />
-              <h2>{tab === "results" && "Результатів тестування немає"}
-                {tab === "interviews" && "Психодіагностичних бесід немає"}
-                {tab === "certificates" && "Довідок про результати ППВ немає"}
-                {tab === "protocols" && "Протоколів ППВ немає"}</h2>
-              {(respondentFilter || (tab === "results" && methodicFilter) || onlyMine) &&
-                <p>Змініть фільтри, щоб перевірити інші записи.</p>}
-            </div>
-          )}
+        {!loadError && list?.length === 0 && emptyNotice}
 
         {tab === "results" && resultList !== null && resultList.length > 0 && (
           <table className="tbl journal-results-table">

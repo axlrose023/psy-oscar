@@ -1,3 +1,5 @@
+import { useDebouncedSearch } from "../hooks/useListView.js";
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -160,6 +162,9 @@ export default function PlanningPage({ onNewEvent, ...props }) {
     );
   }, [autoNew, initialActivityType, onNewEvent, setParams, unit, location.state]);
   const calendarScope = params.get("area") || "";
+  // Only typing is debounced. A status click with a settled search is immediate.
+  const textFilters = JSON.stringify([search, unit]);
+  const typing = useDebouncedSearch(textFilters, 250) !== textFilters;
   function updateFilters(changes) {
     setParams(
       (previous) => {
@@ -208,6 +213,7 @@ export default function PlanningPage({ onNewEvent, ...props }) {
     setArchived,
     search,
     setSearch,
+    typing,
     psychologist,
     revision,
     statuses: archived ? archiveStatuses : activeStatuses,
@@ -434,6 +440,7 @@ function LegacyPlanningPage({
   setStatuses,
   search,
   setSearch,
+  typing,
   psychologist: psyFilter,
   onOpenEvent,
   onNewEvent,
@@ -485,7 +492,7 @@ function LegacyPlanningPage({
   ]);
   const countKey = JSON.stringify([activity, objectKind, unit, calendarScope, from, to, archived, psyFilter, search, isAdmin]);
   useEffect(() => {
-    if (!validRange) return;
+    if (!validRange || typing) return;
     let live = true;
     const timer = setTimeout(async () => {
       try {
@@ -515,13 +522,14 @@ function LegacyPlanningPage({
       } catch (err) {
         if (live) setResponse({ key: requestKey, error: err.message });
       }
-    }, search || unit ? 250 : 0);
+    }, 0);
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [
     validRange,
+    typing,
     requestKey,
     countKey,
     from,
@@ -649,7 +657,9 @@ function LegacyPlanningPage({
             </button>
           </p>
         ) : !result ? (
-          <p role="status">Завантаження заходів…</p>
+          <FilterLoading typing={typing} empty={response?.data?.total === 0 && <PlanningEmpty statuses={statuses} />}>
+            Завантаження заходів…
+          </FilterLoading>
         ) : filtered.length === 0 ? (
           <PlanningEmpty statuses={statuses} onShowAll={() => changeStatuses([])} />
         ) : (

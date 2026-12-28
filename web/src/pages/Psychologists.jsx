@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { passwordHint, validNewPassword } from "../lib/passwords.js";
@@ -486,6 +487,12 @@ export default function PsychologistsPage({ accountAdmin = true }) {
       setBusy(false);
     }
   }
+  const emptyNotice = (
+    <div className="qt-empty">
+      <h2>Психологів не знайдено</h2>
+      <p>Змініть пошук або додайте нового спеціаліста.</p>
+    </div>
+  );
   return (
     <div className="list-page">
       <div className="list-toolbar">
@@ -493,7 +500,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
         <div className="list-title-row">
           <h1 className="list-h1">Психологи</h1>
           <span className="list-counter">
-            {data ? `Психологів: ${data.total}` : "Завантаження…"}
+            Психологів: {data?.total ?? "—"}
           </span>
         </div>
         {accountAdmin && (
@@ -556,17 +563,11 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             </button>
           </p>
         )}
-        {loading && (
-          <p className="hint" role="status">
+        {loading ? (
+          <FilterLoading typing={search !== query} empty={response?.data?.total === 0 && emptyNotice}>
             Завантаження психологів…
-          </p>
-        )}
-        {!loading && !error && !data?.items.length && (
-          <div className="qt-empty">
-            <h2>Психологів не знайдено</h2>
-            <p>Змініть пошук або додайте нового спеціаліста.</p>
-          </div>
-        )}
+          </FilterLoading>
+        ) : !error && !data?.items.length && emptyNotice}
         {!!data?.items.length && (
           <div className="qt-table-wrap psychologist-directory">
             <table className="tbl psychologist-table">

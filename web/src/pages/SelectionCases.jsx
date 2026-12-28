@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import LoadError from "../components/LoadError.jsx";
 import { useGuidance } from "../help/guidance-context.js";
@@ -405,6 +406,7 @@ export function CaseJournal() {
   const err = result?.request === request ? result.error : "";
   const latestList = result?.latestList;
   const canCreate = list?.can_create ?? (result?.latestPerson === person && latestList?.can_create);
+  const emptyNotice = <p className="case-list-message">Справ за цим відбором немає.</p>;
   const listSection = useRef(null);
   const listTitle = useRef(null);
   const focusedReturn = useRef(false);
@@ -697,13 +699,13 @@ export function CaseJournal() {
           </div>
         )}
         {(!list || emptyPage) && !err && (
-          <p className="case-list-message" role="status">
-            Завантаження…
-          </p>
+          <FilterLoading empty={result?.list?.items.length === 0 && (
+            <div className="care-actions">{emptyNotice}</div>
+          )}>Завантаження…</FilterLoading>
         )}
         {list && !list.items.length && !emptyPage && (
           <div className="care-actions">
-            <p className="case-list-message">Справ за цим відбором немає.</p>
+            {emptyNotice}
             {review && !list.can_review_selection && (
               <button className="btn ghost" onClick={() => filter("review", "")}>Усі справи</button>
             )}

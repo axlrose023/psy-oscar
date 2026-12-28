@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { goals } from "../help/guidance.js";
 import { useGuidance } from "../help/guidance-context.js";
@@ -130,6 +131,17 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
       },
     });
   }
+  const emptyNotice = (
+    <div className="qt-empty">
+      <Icon name="survey" size={32} />
+      <h2>Тестувань не знайдено</h2>
+      <p>
+        {search || status
+          ? "Змініть пошук або фільтр."
+          : "Призначте респонденту методику, щоб розпочати обстеження."}
+      </p>
+    </div>
+  );
   return (
     <div className="qt-list">
       <GuideSlot goals="test" number={2} enabled={guidance?.run?.goal.reviewExisting === true}
@@ -190,22 +202,11 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           </button>
         </p>
       )}
-      {loading && (
-        <p className="hint" role="status">
+      {loading ? (
+        <FilterLoading typing={search !== query} empty={response?.data?.total === 0 && emptyNotice}>
           Завантаження тестувань…
-        </p>
-      )}
-      {!loading && !error && data?.items.length === 0 && (
-        <div className="qt-empty">
-          <Icon name="survey" size={32} />
-          <h2>Тестувань не знайдено</h2>
-          <p>
-            {search || status
-              ? "Змініть пошук або фільтр."
-              : "Призначте респонденту методику, щоб розпочати обстеження."}
-          </p>
-        </div>
-      )}
+        </FilterLoading>
+      ) : !error && !data?.items.length && emptyNotice}
       {data?.items.length > 0 &&
         (features.tables ? (
           <AttemptDataTable

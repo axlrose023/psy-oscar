@@ -41,12 +41,12 @@ export default function useListView(prefix, defaults) {
   }
   return [view, update];
 }
-export function useDebouncedSearch(value) {
+export function useDebouncedSearch(value, delay = 300) {
   const [query, setQuery] = useState(value);
   useEffect(() => {
-    const timer = setTimeout(() => setQuery(value), 300);
+    const timer = setTimeout(() => setQuery(value), delay);
     return () => clearTimeout(timer);
-  }, [value]);
+  }, [value, delay]);
   return query;
 }
 

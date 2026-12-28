@@ -157,7 +157,7 @@ async function request(method, path, body, params, _retry = true, options) {
   return data;
 }
 
-const get = (path, params) => request("GET", path, null, params);
+const get = (path, params, signal) => request("GET", path, null, params, true, { signal });
 const post = (path, body) => request("POST", path, body);
 const patch = (path, body) => request("PATCH", path, body);
 const del = (path) => request("DELETE", path);
@@ -325,7 +325,7 @@ export const workspace = {
   saveNote: (author, note) => request("PUT", `/workspace/organizer/${author}/note`, note),
   draft: (kind, id) => get(`/workspace/drafts/${kind}/${id}`),
   saveDraft: (kind, id, fields) => request("PUT", `/workspace/drafts/${kind}/${id}`, fields),
-  day: params => get("/workspace/day",params),
+  day: (params, signal) => get("/workspace/day", params, signal),
   caseload: params => get("/workspace/caseload",params),
   basis: id=>get(`/care/visits/${id}/basis`),
   registerBasis:(id,body)=>request("PUT",`/care/visits/${id}/basis`,body),
@@ -474,7 +474,7 @@ export function takeHandoffOrigin(path) {
   }
 }
 export const workflow = {
-  queue: (params) => get("/testing/workflow/queue", params),
+  queue: (params, signal) => get("/testing/workflow/queue", params, signal),
   preview: (id, params) => get(`/testing/workflow/preview/${id}`, params),
   templates: () => get("/testing/workflow/templates"),
   createTemplate: (body) => post("/testing/workflow/templates", body),

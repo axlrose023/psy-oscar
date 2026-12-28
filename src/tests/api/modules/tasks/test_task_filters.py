@@ -6,6 +6,27 @@ from app.settings import get_config
 
 @pytest.mark.asyncio
 class TestTaskFilters:
+    async def test_empty_worklist_needs_only_counts(
+        self, client, authenticated_user, uow, monkeypatch
+    ):
+        headers = {"Authorization": f"Bearer {authenticated_user['access_token']}"}
+
+        async def unexpected_rows(*args, **kwargs):
+            pytest.fail("A group with no visible tasks needs no row query")
+
+        monkeypatch.setattr(type(uow.tasks), "get_all", unexpected_rows)
+        for view in ("list", "board"):
+            result = await client.get(
+                "/tasks/worklist",
+                headers=headers,
+                params={"search": "Порожній відбір для перевірки", "view": view},
+            )
+            assert result.status_code == 200
+            data = result.json()
+            assert data["total"] == 0 and data["items"] == []
+            assert data["groups"] == {"all": 0, "active": 0, "mine": 0, "overdue": 0}
+            assert data["page"] == 1
+
     async def test_filter_tasks_by_multiple_statuses(
         self,
         client: AsyncClient,

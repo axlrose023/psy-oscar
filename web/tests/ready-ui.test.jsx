@@ -303,6 +303,41 @@ it("keeps a saved event reachable with an unrelated search and restores its list
   expect(screen.getByRole("button", { name: /^Чернетка/, pressed: true })).toBeTruthy();
 });
 
+it("debounces calendar typing but sends a status change immediately with the settled search", async () => {
+  vi.useFakeTimers();
+  try {
+    events.list.mockResolvedValue({ items: [], total: 0 });
+    render(wrap(<MemoryRouter initialEntries={["/planning"]}>
+      <PlanningPage onOpenEvent={vi.fn()} onNewEvent={vi.fn()} />
+    </MemoryRouter>, { availability: { components: false, calendar: false } }));
+    const advance = (ms) => act(async () => vi.advanceTimersByTimeAsync(ms));
+    await advance(1);
+    expect(events.list).toHaveBeenCalledTimes(1);
+    const search = screen.getByLabelText("Пошук");
+    fireEvent.change(search, { target: { value: "Пла" } });
+    await advance(100);
+    fireEvent.change(search, { target: { value: "План" } });
+    await advance(249);
+    expect(events.list).toHaveBeenCalledTimes(1);
+    expect(document.querySelector(".filter-wait-status")).toBeNull();
+    await advance(1);
+    await advance(1);
+    expect(events.list).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole("button", { name: /^Чернетка/ }));
+    await advance(1);
+    expect(events.list).toHaveBeenCalledTimes(3);
+    expect(events.list).toHaveBeenLastCalledWith(expect.objectContaining({
+      search: "План", statuses: ["planned", "draft"],
+    }));
+    expect(screen.getByRole("button", { name: /Статус · вибрано 2 з 6/ }).textContent)
+      .toContain("Чернетка, Заплановано");
+    await advance(300);
+    expect(events.list).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("filters group studies in place and widens an empty search without losing unit or dates", async () => {
   const user = userEvent.setup();
   events.list.mockResolvedValue({ items: [], total: 0 });

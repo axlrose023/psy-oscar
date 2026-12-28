@@ -886,7 +886,10 @@
   }
   /* The same rows for every journal, so the pressed tab stays under the finger. */
   .testing-journal .page-head:has(+ .journal-tabs) { flex-direction: column; align-items: flex-start; }
-  .testing-journal .page-head:has(+ .journal-tabs) .page-title { flex-basis: 100%; }
+  .testing-journal .page-head:has(+ .journal-tabs) .page-title {
+    flex-basis: 100%;
+    font-size: clamp(22px, 6.8vw, 26px);
+  }
   .app .page .journal-tabs > .tab {
     max-width: 100%;
     white-space: normal;

@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { PlanningEmpty, PlanningStatuses } from "../components/PlanningFilters.jsx";
@@ -44,6 +45,7 @@ export default function CalendarPlanning({
   revision,
   search,
   setSearch,
+  typing,
   psychologist,
   onOpenEvent,
   onNewEvent,
@@ -80,7 +82,7 @@ export default function CalendarPlanning({
   ]);
   const countKey = JSON.stringify([range?.from, range?.to, activity, psychologist, objectKind, unit, calendarScope, search, isAdmin]);
   useEffect(() => {
-    if (!range) return;
+    if (!range || typing) return;
     let active = true;
     const timer = setTimeout(() => {
       setBusy(true);
@@ -122,13 +124,14 @@ export default function CalendarPlanning({
         .finally(() => {
           if (active) setBusy(false);
         });
-    }, search || unit ? 250 : 0);
+    }, 0);
     return () => {
       active = false;
       clearTimeout(timer);
     };
   }, [
     range,
+    typing,
     activity,
     psychologist,
     isAdmin,
@@ -239,14 +242,14 @@ export default function CalendarPlanning({
         <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={loaded?.countKey === countKey ? loaded.counts : null} />
       </section>
       <StableResults label="Стан завантаження календаря" pending={pending} className="calendar-load-status calendar-message">
-      {!busy && !error && loaded?.key === queryKey && !filtered.length ? (
+      {pending ? (
+        <FilterLoading typing={typing} empty={loaded?.items.length === 0 && <PlanningEmpty statuses={statuses} />}>
+          Завантаження всіх заходів видимого періоду…
+        </FilterLoading>
+      ) : !error && !filtered.length ? (
         <PlanningEmpty statuses={statuses} onShowAll={() => setStatuses([])} />
       ) : <div role="status">
-        {pending
-          ? "Завантаження всіх заходів видимого періоду…"
-          : error
-            ? "Період не завантажено"
-            : `Заходів за вибраними умовами · ${filtered.length}`}
+        {error ? "Період не завантажено" : `Заходів за вибраними умовами · ${filtered.length}`}
       </div>}
       {error && (
         <p className="ef-error" role="alert">

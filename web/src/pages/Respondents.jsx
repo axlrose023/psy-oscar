@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance, useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -678,13 +679,20 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
       setBusy(false);
     }
   }
+  const emptyNotice = (
+    <div className="qt-empty">
+      <Icon name="people" size={32} />
+      <h2>Респондентів не знайдено</h2>
+      <p>Змініть пошук або додайте нову людину.</p>
+    </div>
+  );
   return (
     <div className="list-page">
       <div className="list-toolbar">
         <div className="list-title-row">
           <h1 className="list-h1">Особовий склад</h1>
           <span className="list-counter">
-            {data ? `Респондентів: ${data.total}` : "Завантаження…"}
+            Респондентів: {data?.total ?? "—"}
           </span>
         </div>
         <div className="toolbar-actions">
@@ -884,18 +892,11 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
             </button>
           </p>
         )}
-        {loading && (
-          <p className="hint" role="status">
+        {loading ? (
+          <FilterLoading typing={search !== query} empty={response?.data?.total === 0 && emptyNotice}>
             Завантаження респондентів…
-          </p>
-        )}
-        {!loading && !actionErr && !data?.items.length && (
-          <div className="qt-empty">
-            <Icon name="people" size={32} />
-            <h2>Респондентів не знайдено</h2>
-            <p>Змініть пошук або додайте нову людину.</p>
-          </div>
-        )}
+          </FilterLoading>
+        ) : !actionErr && !data?.items.length && emptyNotice}
         {!!search && !!data?.items.length && !loading && <>
           <GuideSlot ambient goals="people person-new visit plan adapt person-report" number={3} target="people.list"
             action={location.state?.focusRespondent && guidance?.run?.records.person === location.state.focusRespondent

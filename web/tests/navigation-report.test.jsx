@@ -83,6 +83,7 @@ function mount(element, url = "/") {
           </ClinicalWorkflowContext.Provider>
         ),
       },
+      { path: "/questionnaires/:id", element: <h1>Результат тестування</h1> },
     ],
     { initialEntries: [url] },
   );
@@ -379,6 +380,8 @@ it("keeps checked records on the return route and removes selections outside the
   expect(router.state.location.state.reportPrint.picked).toEqual(["r2"]);
   const source = await screen.findByRole("link", { name: "Відкрити результат" });
   await user.click(source);
+  await screen.findByRole("heading", { name: "Результат тестування" });
+  expect(router.state.location.pathname).toBe("/questionnaires/a2");
   expect(router.state.location.state.returnState.reportPrint.picked).toEqual(["r2"]);
   expect(router.state.location.state.fromReport).toBe(true);
 });

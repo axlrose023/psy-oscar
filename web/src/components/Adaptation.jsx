@@ -1,3 +1,4 @@
+import FilterLoading from "./FilterLoading.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -955,7 +956,11 @@ export function AdaptationQueue({ initiallyOpen = false }) {
       </label>
       <StableResults label="Етапи адаптації" holdScroll={initiallyOpen} className="care-stack" pending={open && !current}>
       {err && <LoadError message={err} onRetry={() => setRetry(retry + 1)} />}
-      {open && !current && <p role="status" className="hint">Завантаження черги…</p>}
+      {open && !current && (
+        <FilterLoading empty={response?.data?.items.length === 0 && <p>Етапів за цим відбором немає.</p>}>
+          Завантаження черги…
+        </FilterLoading>
+      )}
       {data?.items.map((s) => (
         <button
           key={s.period_id + s.stage}

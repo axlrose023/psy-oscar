@@ -155,8 +155,19 @@ class WorkflowService:
             .mappings()
             .one()
         )
+        totals = {key: value or 0 for key, value in counts.items()}
+        # Search can only narrow the visible queue. No second count or row
+        # query is needed if the whole selected queue is already empty.
+        if not totals[view]:
+            return {
+                "counts": totals,
+                "items": [],
+                "total": 0,
+                "page": page,
+                "page_size": page_size,
+            }
         return {
-            "counts": {key: value or 0 for key, value in counts.items()},
+            "counts": totals,
             **await self.q.list(
                 user,
                 respondent_id,

@@ -1,3 +1,4 @@
+import FilterLoading from "./FilterLoading.jsx";
 import StableResults from "./StableResults.jsx";
 import LoadError from "./LoadError.jsx";
 import { useGuidance } from "../help/guidance-context.js";
@@ -182,7 +183,7 @@ export default function PersonProcess({
     fetch(respondentId, section === "history" ? filters : {})
       .then((v) => {
         if (live && current === run.current) {
-          setPage({ ...v, requestKey, respondentId });
+          setPage({ ...v, requestKey, respondentId, section });
           setFailure(null);
         }
       })
@@ -239,7 +240,7 @@ export default function PersonProcess({
       );
       if (current === run.current) {
         if (!v.next) lastPortion.current = { keys: v.items.map(recordKey), button: moreButton.current };
-        setPage({ ...v, requestKey, respondentId, items: [...data.items, ...v.items] });
+        setPage({ ...v, requestKey, respondentId, section, items: [...data.items, ...v.items] });
       }
     } catch (e) {
       if (current !== run.current) return;
@@ -587,7 +588,12 @@ export default function PersonProcess({
                 </button>
               </div>
             )}
-            {!data && !error && <p role="status">Завантаження…</p>}
+            {!data && !error && (
+              <FilterLoading empty={section === "history" && page?.section === section &&
+                page.respondentId === respondentId && page.items?.length === 0 && <p>За обраними умовами записів немає.</p>}>
+                Завантаження…
+              </FilterLoading>
+            )}
             {section === "work" && data && (
               <>
                 {person?.is_active && !person.is_archived && (

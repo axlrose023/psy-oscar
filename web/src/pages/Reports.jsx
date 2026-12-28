@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
@@ -432,11 +433,9 @@ function Copies({
       )}
       <StableResults pending={!currentCopies && (approved || waiting)}>
       {currentCopies?.error && <p role="alert">{currentCopies.error}{" "}<button className="text-btn" onClick={() => reload(v => v + 1)}>Повторити</button></p>}
-      {!currentCopies && !err && (
-        <p role={approved ? "status" : undefined} className="hint">
-          {approved || waiting ? "Завантаження примірників…" : "…"}
-        </p>
-      )}
+      {!currentCopies && !err && (approved || waiting
+        ? <FilterLoading announce={!!approved}>Завантаження примірників…</FilterLoading>
+        : <p className="hint">…</p>)}
       {loaded && !past.length && (
         <p className="hint">
           Для цієї області ще немає зареєстрованих примірників.
@@ -641,7 +640,7 @@ function Results({
           {data.pending || status ? "…" : new Date(data.as_of).toLocaleString("uk-UA", {
             timeZone: "Europe/Kyiv",
           })}
-          {status && <span className="report-status" aria-hidden="true"> · {status}</span>}
+          {status && <FilterLoading inline> · {status}</FilterLoading>}
         </small>
         {/* Each disclosure reserves its own height, so an open one does not move the next. */}
         {filters.scope === "psychologist" && (
@@ -754,9 +753,8 @@ function Results({
               </button>
             </p>
           ) : !items ? (
-            <p role={data.pending ? undefined : "status"}>
-              {data.pending && !waiting ? "…" : "Завантаження…"}
-            </p>
+            data.pending && !waiting ? <p>…</p>
+              : <FilterLoading announce={!data.pending}>Завантаження…</FilterLoading>
           ) : items.length ? (
             items.map((r) => {
               const source = r.source;
@@ -1242,9 +1240,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           )}
         </div>
       ) : !options ? (
-        <p role="status" className="hint">
-          Завантаження параметрів звіту…
-        </p>
+        <FilterLoading>Завантаження параметрів звіту…</FilterLoading>
       ) : (
         !valid && (
           <p role="status" className="workspace-panel report-message">
@@ -1276,7 +1272,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           </>
         )}
       >
-      {pending && !report && <p aria-hidden="true" className="hint">Формування звіту…</p>}
+      {pending && !report && <FilterLoading announce={false}>Формування звіту…</FilterLoading>}
       {report && (
         <Results
           data={report}

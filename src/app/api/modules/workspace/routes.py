@@ -260,6 +260,8 @@ async def workday(
             ~select(parent.c.id).where(parent.c.id == queued.c.parent_task_id).exists()
         )
         result.total = await db.scalar(select(func.count()).select_from(q.subquery()))
+        if result.total <= (page - 1) * limit:
+            return result
         for key, title, status, deadline in await db.execute(
             q.order_by(queued.c.deadline.asc().nulls_last(), queued.c.id)
             .offset((page - 1) * limit)
@@ -355,6 +357,8 @@ async def workday(
                 )
             )
     result.total = await db.scalar(select(func.count()).select_from(q.subquery()))
+    if result.total <= (page - 1) * limit:
+        return result
     for (
         key,
         when,

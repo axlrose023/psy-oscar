@@ -479,12 +479,14 @@ class TaskService(TaskManager):
             if params.status:
                 ids = ids.where(rows.c.status == params.status)
             ids = ids.order_by(*order).offset((page - 1) * size).limit(size)
-        tasks = await self.uow.tasks.get_all(
-            limit=size * len(TaskStatus) if board else size,
-            offset=0,
-            filters=[Task.id.in_(ids)],
-        )
-        await self._set_review_access(tasks, user, covered)
+        tasks = []
+        if total:
+            tasks = await self.uow.tasks.get_all(
+                limit=size * len(TaskStatus) if board else size,
+                offset=0,
+                filters=[Task.id.in_(ids)],
+            )
+            await self._set_review_access(tasks, user, covered)
         return TaskWorklist(
             items=tasks,
             groups=groups,

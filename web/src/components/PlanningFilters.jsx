@@ -7,13 +7,16 @@ export function PlanningStatuses({ statuses, setStatuses, counts }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const selected = EVENT_STATUSES.filter((status) => statuses.includes(status.value));
-  const label = !selected.length || selected.length === EVENT_STATUSES.length
-    ? "Усі" : selected.map((status) => status.label).join(", ");
+  const all = !selected.length || selected.length === EVENT_STATUSES.length;
+  const multiple = !all && selected.length > 1;
+  const label = all ? "Усі" : multiple ? `вибрано ${selected.length} з ${EVENT_STATUSES.length}` : selected[0].label;
   return (
     <div className="planning-statuses">
       <button type="button" className="planning-filter-tool planning-status-trigger"
         aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
-        Статус · {label} <Icon name="chevron" size={14} />
+        Статус · {label}
+        {multiple && <span className="sr-only"> · {selected.map((status) => status.label).join(", ")}</span>}
+        <Icon name="chevron" size={14} />
       </button>
       <div id={id} className="statusbar-pills">
         <span className="lbl">Статус</span>
@@ -35,7 +38,9 @@ export function PlanningEmpty({ statuses, onShowAll }) {
     <div className="planning-empty">
       <span role="status">За вибраними умовами заходів немає.</span>
       {statuses.length > 0 && statuses.length < EVENT_STATUSES.length && (
-        <button type="button" className="text-btn" onClick={onShowAll}>Показати всі статуси</button>
+        onShowAll
+          ? <button type="button" className="text-btn" onClick={onShowAll}>Показати всі статуси</button>
+          : <span className="text-btn">Показати всі статуси</span>
       )}
     </div>
   );

@@ -1,3 +1,4 @@
+import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { countedNoun, editionLabel } from "../lib/test-labels.js";
@@ -796,10 +797,10 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
         </p>
       )}
       {!ready && !error && !detailError && !invalidPeriod && (
-        <p role="status">
+        <FilterLoading>
           Готуємо результати…{" "}
           {progress > 0 && `Перевірено ${progress} електронних проходжень.`}
-        </p>
+        </FilterLoading>
       )}
       {ready && (
         <>

@@ -17,6 +17,7 @@ import { kyivDateTime } from "../lib/dates.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
 import { EVENT_STATUSES, eventTimeRange, formatPlanningDate } from "../lib/planning-calendar.js";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
+import FilterLoading from "../components/FilterLoading.jsx";
 import WorkQueue from "../components/WorkQueue.jsx";
 import StableResults from "../components/StableResults.jsx";
 import {
@@ -37,20 +38,19 @@ function useRead(read, enabled = true) {
     [version, retry] = useState(0);
   useEffect(() => {
     if (!enabled) return;
-    let current = true;
-    read()
+    const controller = new AbortController();
+    const { signal } = controller;
+    read(signal)
       .then((data) => {
-        if (current) setResult({ read, version, data });
+        if (!signal.aborted) setResult({ read, version, data });
       })
       .catch((err) => {
-        if (current) setResult((old) => ({
+        if (!signal.aborted) setResult((old) => ({
           read, version, error: err.message,
           previousData: accessUnchanged(err) ? old?.data ?? old?.previousData : undefined,
         }));
       });
-    return () => {
-      current = false;
-    };
+    return () => controller.abort();
   }, [read, version, enabled]);
   const reload = useCallback(() => retry((v) => v + 1), []);
   return {
@@ -61,7 +61,7 @@ function useRead(read, enabled = true) {
     retry: reload,
   };
 }
-function ReadState({ state, queue = false }) {
+function ReadState({ state }) {
   return state.error ? (
     <p className="ef-error" role="alert">
       {state.error}{" "}
@@ -70,7 +70,7 @@ function ReadState({ state, queue = false }) {
       </button>
     </p>
   ) : (
-    <p className={queue ? "results-loading" : "hint"} role="status">
+    <p className="hint" role="status">
       Завантаження…
     </p>
   );
@@ -134,6 +134,12 @@ function Birthdays() {
     </details>
   );
 }
+function EmptyDay({ day }) {
+  return <p className="workspace-empty">{day
+    ? "На цю дату записів немає. Перевірте «Тиждень» або «Поручення»."
+    : "У цій черзі записів немає."}</p>;
+}
+
 export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
   const [params, patch] = useFilters(),
     location = useLocation(),
@@ -144,7 +150,10 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
     date = params.get("date") || todayInKyiv(),
     page = Math.max(1, Number(params.get("page")) || 1);
   const read = useCallback(
-    () => workspace.day({ date, view, page, limit: 12 }),
+    async (signal) => ({
+      ...await workspace.day({ date, view, page, limit: 12 }, signal),
+      dayView: view === "day",
+    }),
     [date, view, page],
   );
   const state = useRead(read);
@@ -217,7 +226,9 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                     key={k}
                     aria-pressed={view === k}
                     className={view === k ? "active" : ""}
-                    onClick={() => patch({ view: k, page: null })}
+                    onClick={() => {
+                      if (view !== k || page !== 1) patch({ view: k, page: null });
+                    }}
                   >
                     {v}
                   </button>
@@ -270,9 +281,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                     ))}
                   </ul>
                 ) : (
-                  <p className="workspace-empty">{view === "day"
-                    ? "На цю дату записів немає. Перевірте «Тиждень» або «Поручення»."
-                    : "У цій черзі записів немає."}</p>
+                  <EmptyDay day={view === "day"} />
                 )}
                 {(page > 1 || state.data.total > 12) && (
                   <div className="care-actions">
@@ -296,8 +305,12 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                   </div>
                 )}
               </>
+            ) : state.error ? (
+              <ReadState state={state} />
             ) : (
-              <ReadState state={state} queue />
+              <FilterLoading empty={state.previousData?.total === 0 && <EmptyDay day={state.previousData.dayView} />}>
+                Завантаження…
+              </FilterLoading>
             )}
             </StableResults>
           </section>
@@ -355,6 +368,7 @@ export function CaseloadPage({ currentUser }) {
     [date, term, mine, cursor],
   );
   const state = useRead(read, pilot === true && term === search);
+  const emptyNotice = <p className="workspace-empty">За цими умовами карток немає.</p>;
   const home = safeReturn(location.state?.returnTo, "/");
   if (pilot === null) return <p role="status">Завантаження…</p>;
   if (!pilot)
@@ -445,7 +459,7 @@ export function CaseloadPage({ currentUser }) {
                   ))}
                 </ul>
               ) : (
-                <p className="workspace-empty">За цими умовами карток немає.</p>
+                emptyNotice
               )}
               {(cursor || state.data.next_cursor) && (
                 <div className="care-actions">
@@ -473,8 +487,13 @@ export function CaseloadPage({ currentUser }) {
             </>
           )}
         </>
-      ) : (
+      ) : state.error ? (
         <ReadState state={state} />
+      ) : (
+        <FilterLoading typing={term !== search} empty={state.previousData?.total === 0 &&
+          state.previousData.coverage_status !== "current_only" && emptyNotice}>
+          Завантаження…
+        </FilterLoading>
       )}
       </StableResults>
     </div>

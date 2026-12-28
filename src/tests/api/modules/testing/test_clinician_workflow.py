@@ -5,6 +5,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import func, select
 
 from app.api.modules.testing.interactive.models import QuestionnaireAttempt
+from app.api.modules.testing.interactive.service import QuestionnaireService
 from app.api.modules.testing.workflow.models import AssessmentHistory
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import User
@@ -95,6 +96,47 @@ async def test_preview_is_read_only_private_and_uses_source_questions(
         await session.scalar(select(func.count()).select_from(QuestionnaireAttempt))
         == before
     )
+
+
+@pytest.mark.asyncio
+async def test_empty_queue_skips_row_lookup_but_keeps_totals_and_page(
+    client, authenticated_user, respondent_user, session, monkeypatch
+):
+    admin = headers(authenticated_user)
+    person = User(
+        username="queue-" + uuid4().hex,
+        password=respondent_user.password,
+        role=UserRole.respondent,
+        is_active=True,
+        last_name="Навчальний",
+    )
+    session.add(person)
+    await session.commit()
+    vid, _ = await published(client, admin)
+    assert (await assign(client, admin, vid, person.id)).is_success
+
+    async def unexpected_list(*args, **kwargs):
+        pytest.fail("The queue count already excludes every row")
+
+    monkeypatch.setattr(QuestionnaireService, "list", unexpected_list)
+    response = await client.get(
+        "/testing/workflow/queue",
+        headers=admin,
+        params={
+            "respondent_id": str(person.id),
+            "view": "reviewed",
+            "page": 2,
+            "page_size": 5,
+            "search": "Навчальний",
+        },
+    )
+    assert response.json() == {
+        "counts": {"assigned": 1, "in_progress": 0, "pending": 0, "reviewed": 0},
+        "total": 0,
+        "items": [],
+        "page": 2,
+        "page_size": 5,
+    }
 
 
 @pytest.mark.asyncio

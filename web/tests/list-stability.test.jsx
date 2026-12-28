@@ -3,15 +3,16 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { questionnaires, reporting, selection, tasks, testing, training, users, workspace } from "../src/api/index.js";
+import { adaptation, careCertificates, questionnaires, reporting, selection, tasks, testing, training, users, workflow, workspace } from "../src/api/index.js";
 import { ClinicalWorkflowContext } from "../src/lib/clinical-workflow.jsx";
 import { GuidanceHost, GuidanceProvider, GuideSlot } from "../src/help/Guidance.jsx";
 import { GuideContext } from "../src/help/guide-context.js";
+import FilterLoading from "../src/components/FilterLoading.jsx";
 import StableResults from "../src/components/StableResults.jsx";
 import { ProcessWorkspaceContext } from "../src/lib/use-process-workspace.js";
 import { AttemptList } from "../src/pages/Questionnaires.jsx";
 import { CaseJournal } from "../src/pages/SelectionCases.jsx";
-import { CaseloadPage } from "../src/pages/ProcessDay.jsx";
+import ProcessDay, { CaseloadPage } from "../src/pages/ProcessDay.jsx";
 import PsychologistsPage from "../src/pages/Psychologists.jsx";
 import RespondentReport from "../src/pages/RespondentReport.jsx";
 import TasksPage from "../src/pages/Tasks.jsx";
@@ -153,6 +154,58 @@ it("starts a new wait when the training journal is retried", async () => {
   await waitFor(() => expect(calls).toHaveLength(2));
   await calls[1].resolve({ items: [], total: 0 });
   expect(document.activeElement).toBe(region);
+});
+
+it("delays only the visible indicator and replaces the empty placeholder on a slow request", () => {
+  vi.useFakeTimers();
+  try {
+    const { unmount } = render(<FilterLoading empty={<p>Немає записів</p>}>Оновлюємо…</FilterLoading>);
+    const status = screen.getByRole("status");
+    act(() => vi.advanceTimersByTime(179));
+    expect(status.classList.contains("sr-only")).toBe(true);
+    expect(screen.getByText("Немає записів").closest("[inert][aria-hidden=true]")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(1));
+    expect(status.classList.contains("sr-only")).toBe(false);
+    expect(screen.queryByText("Немає записів")).toBeNull();
+    unmount();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("keeps empty day queues quiet, cancels displaced switches and never replays old records", async () => {
+  const calls = deferred(vi.spyOn(workspace, "day"));
+  vi.spyOn(workspace, "caseload").mockResolvedValue({ scope: "mine", total: 0 });
+  vi.spyOn(users, "birthdays").mockResolvedValue([]);
+  vi.spyOn(adaptation, "pending").mockResolvedValue([]);
+  vi.spyOn(careCertificates, "pending").mockResolvedValue([]);
+  const queue = vi.spyOn(workflow, "queue").mockResolvedValue({ items: [], counts: {}, total: 0 });
+  const user = userEvent.setup();
+  const router = open(<ProcessDay currentUser={{ role: "admin" }} />, "/?view=week", "/");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  const empty = { items: [], total: 0, can_register_basis: true };
+  await calls[0].resolve(empty);
+  const region = screen.getByRole("group", { name: "Записи черги" });
+  const location = router.state.location;
+  await user.click(button("Тиждень"));
+  expect(router.state.location).toBe(location);
+  await user.click(button("Поручення"));
+  expect(within(region).getByText("У цій черзі записів немає.").closest("[inert]")).toBeTruthy();
+  expect(region.getAttribute("aria-busy")).toBe("true");
+  await user.click(button("Підставу не внесено"));
+  expect(calls[1].args[1].aborted).toBe(true);
+  const item = { kind: "task", id: "one", label: "Робочий запис", state: "assigned" };
+  await calls[2].resolve({ ...empty, total: 1, items: [item] });
+  await calls[1].resolve(empty);
+  expect(screen.getByText(item.label)).toBeTruthy();
+  await user.click(button("День"));
+  expect(screen.queryByText(item.label)).toBeNull();
+  expect(region.querySelector("[inert]")).toBeNull();
+  await calls[3].reject(failure(403));
+  expect(within(region).getByRole("alert").textContent).toContain("Збій 403");
+  expect(screen.queryByRole("button", { name: "Підставу не внесено" })).toBeNull();
+  expect(queue).toHaveBeenCalledTimes(1);
 });
 
 it("keeps the task counters in place while the list reloads", async () => {
