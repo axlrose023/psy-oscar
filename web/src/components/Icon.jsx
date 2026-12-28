@@ -25,6 +25,7 @@ const paths = {
   search: "M21 21l-5-5",
   logout: "M9 3H4v18h5M10 12h12m-5-5 5 5-5 5",
   eye: "M2 12c4-9 16-9 20 0-4 9-16 9-20 0Z",
+  "eye-off": "M2 12c4-9 16-9 20 0-4 9-16 9-20 0Z",
   lock: "M6 10h12v11H6zM8 10V7a4 4 0 0 1 8 0v3",
   download: "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
   upload: "M12 16V4m-5 5 5-5 5 5M4 16v5h16v-5",
@@ -52,7 +53,8 @@ export default function Icon({ name, size = 20, ...props }) {
       {["people", "user"].includes(name) && (
         <circle cx={name === "people" ? 9 : 13} cy="7" r="4" />
       )}
-      {name === "eye" && <circle cx="12" cy="12" r="3" />}
+      {["eye", "eye-off"].includes(name) && <circle cx="12" cy="12" r="3" />}
+      {name === "eye-off" && <path d="M3 3 21 21" />}
       {name === "search" && <circle cx="10.5" cy="10.5" r="7.5" />}
       {name === "help" && <circle cx="12" cy="12" r="10" />}
       <path d={paths[name] || paths.survey} />

@@ -707,6 +707,30 @@ it("blocks losing an unsaved conclusion, then saves it with its revision", async
   await screen.findByText("Список призначень");
 });
 
+it("shows the crossed eye while the password is hidden and preserves the input when toggled", async () => {
+  const user = userEvent.setup();
+  render(<LoginPage onLogin={vi.fn()} />);
+  const input = screen.getByLabelText("Пароль");
+  await user.type(input, "synthetic-password");
+  const toggle = screen.getByRole("button", { name: "Показати пароль" });
+  expect(input.type).toBe("password");
+  expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  expect(toggle.querySelector('path[d="M3 3 21 21"]')).toBeTruthy();
+  toggle.focus();
+  await user.keyboard("{Enter}");
+  expect(input.type).toBe("text");
+  expect(input.value).toBe("synthetic-password");
+  expect(toggle.getAttribute("aria-label")).toBe("Приховати пароль");
+  expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  expect(toggle.querySelector('path[d="M3 3 21 21"]')).toBeNull();
+  await user.keyboard(" ");
+  expect(input.type).toBe("password");
+  expect(input.value).toBe("synthetic-password");
+  expect(toggle.getAttribute("aria-label")).toBe("Показати пароль");
+  expect(toggle.querySelector('path[d="M3 3 21 21"]')).toBeTruthy();
+  expect(login).not.toHaveBeenCalled();
+});
+
 it("keeps login usable after server errors and awaits the account check", async () => {
   const user = userEvent.setup(),
     onLogin = vi

@@ -69,7 +69,7 @@ export default function LoginScreen({ onLogin }) {
                   aria-pressed={visible}
                   onClick={() => setVisible(!visible)}
                 >
-                  <Icon name="eye" />
+                  <Icon name={visible ? "eye" : "eye-off"} />
                 </button>
               </span>
             </label>
