@@ -1,0 +1,45 @@
+.create-account-form { min-width: 0; }
+.create-account-roles {
+  display: grid;
+  min-inline-size: 0;
+  gap: 10px;
+  border: 0;
+  margin: 0 0 18px;
+  padding: 0;
+}
+.create-account-roles legend { margin-bottom: 12px; font-weight: 650; }
+.create-account-role {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+  padding: 13px;
+  border: 1px solid var(--border, #d5d6cc);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+.create-account-role:has(input:checked) {
+  border-color: #70794e;
+  background: color-mix(in srgb, #70794e 11%, var(--surface, #fff));
+}
+.create-account-role:has(input:focus-visible) {
+  outline: 2px solid #70794e;
+  outline-offset: 3px;
+}
+.create-account-role input { margin: 8px 0 0; accent-color: #596344; }
+.create-account-icon { display: grid; place-items: center; min-height: 28px; color: var(--text-dim); }
+.create-account-role strong { display: block; line-height: 1.6; }
+.create-account-role small { display: block; color: var(--text-dim); font-size: .875rem; line-height: 1.4; }
+.create-account-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #70794e 12%, var(--surface, #fff));
+  overflow-wrap: anywhere;
+}
+.create-account-notice svg { flex: none; }
+.drawer-footer.create-account-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

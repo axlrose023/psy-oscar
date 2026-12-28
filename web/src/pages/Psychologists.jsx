@@ -14,6 +14,7 @@ import ConfirmDialog from "../components/ConfirmDialog.jsx";
 import ArchiveDialog from "../components/ArchiveDialog.jsx";
 import StaffAccessDrawer from "../components/StaffAccessDrawer.jsx";
 import AdaptiveDrawer from "../components/AdaptiveDrawer.jsx";
+import CreateAccount from "../components/CreateAccount.jsx";
 import useOpenWork from "../lib/use-open-work.js";
 import { fmtKyivDateTime } from "../lib/people.js";
 
@@ -127,7 +128,7 @@ function PsychologistForm({ user, onClose, onSaved }) {
         body[k] = form[k] || null;
       });
       await users.update(saved.id || user.id, body);
-      onSaved();
+      onSaved(isNew ? form.username : null);
       onClose();
     } catch (err) {
       setError(err.message);
@@ -401,6 +402,8 @@ function PsychologistForm({ user, onClose, onSaved }) {
 export default function PsychologistsPage({ accountAdmin = true }) {
   const { enabled: reportsEnabled } = useClinicalWorkflow();
   const location = useLocation();
+  const [showCreate, setShowCreate] = useState(false);
+  const [created, setCreated] = useState(null);
   const [ratingFor, setRatingFor] = useState(null);
   const [rating, setRating] = useState("");
   const [ratingError, setRatingError] = useState("");
@@ -494,12 +497,20 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           </span>
         </div>
         {accountAdmin && (
-          <button className="btn primary" onClick={() => setEditUser(null)}>
+          <button className="btn primary" onClick={() => {
+            setCreated(null);
+            setShowCreate(true);
+          }}>
             <Icon name="plus" />
-            Додати психолога
+            Додати користувача
           </button>
         )}
       </div>
+      {created && (
+        <p className="create-account-notice" role="status"><Icon name="check" size={18} />
+          <span>{created.admin ? "Адміністратора" : "Психолога"} створено. Логін <strong>{created.username}</strong></span>
+        </p>
+      )}
       <div className="filterbar">
         <label className="field grow">
           <span className="field-label">Пошук</span>
@@ -708,12 +719,22 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           </div>
         )}
       </StableResults>
+      {accountAdmin && showCreate && (
+        <CreateAccount onClose={() => setShowCreate(false)} onPsychologist={() => {
+          setShowCreate(false);
+          setEditUser(null);
+        }} onCreated={(username) => {
+          setCreated({ admin: true, username });
+          setShowCreate(false);
+        }} />
+      )}
       {editUser !== undefined && (
         <PsychologistForm
           key={editUser?.id || "new"}
           user={editUser}
           onClose={() => setEditUser(undefined)}
-          onSaved={() => {
+          onSaved={(username) => {
+            if (username) setCreated({ admin: false, username });
             setEditUser(undefined);
             setRefresh((n) => n + 1);
           }}

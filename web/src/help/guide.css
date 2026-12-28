@@ -370,3 +370,74 @@
     margin-inline: 20px;
   }
 }
+
+.guide-panel .guide-panel-head .guide-rights-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 42px;
+  margin-inline-start: auto;
+  padding-inline: 8px;
+  color: var(--text, #222);
+}
+
+.guide-panel .guide-panel-head .guide-rights-link[hidden] {
+  display: none;
+}
+
+.guide-role-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  padding: clamp(12px, 3vw, 18px);
+  border: 1px solid var(--border, var(--line, #d5d6cc));
+  border-inline-start: 3px solid var(--accent, #54603d);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent, #54603d) 7%, var(--surface, #fff));
+}
+
+.guide-role-card > svg {
+  margin-block-start: 3px;
+  color: var(--accent, #54603d);
+}
+
+.guide-role-label {
+  display: block;
+  color: var(--text-soft, var(--text));
+  font-size: .875rem;
+}
+
+.guide-role-card h3 {
+  margin: 0 0 8px;
+}
+
+.guide-role-card p:last-child {
+  margin-block-end: 0;
+}
+
+.guide-rights-list,
+.guide-other-roles dl {
+  margin-block: 4px 12px;
+  padding-inline-start: 1.25rem;
+}
+
+.guide-other-roles {
+  margin-block-start: 14px;
+  padding-block-start: 12px;
+  border-block-start: 1px solid var(--border, var(--line, #d5d6cc));
+}
+
+.guide-other-roles dl {
+  display: grid;
+  gap: 8px;
+}
+
+.guide-other-roles dt {
+  font-weight: 650;
+}
+
+.guide-other-roles dd {
+  margin: 0;
+}

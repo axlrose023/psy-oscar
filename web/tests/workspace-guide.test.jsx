@@ -192,6 +192,30 @@ test("search, related links and steps honor mode and capabilities", () => {
   expect(ids("Видати примірник", { ...full, capabilities: { ...full.capabilities, issueReport: true } })).toContain("reports");
 });
 
+test("the guide shows the signed-in role and each granted permission from the first visit", async () => {
+  const admin = { id: "office-admin", role: "admin", can_review_selection: true };
+  await mount(admin);
+  await click(button("Мої права", container.querySelector(".guide-intro")));
+  let panel = container.querySelector(".guide-rights");
+  expect(panel.querySelector(".guide-role-card h3").textContent).toBe("Адміністратор");
+  expect(panel.textContent).toContain("Розглядати повторні справи ППВ");
+  expect(panel.textContent).not.toContain("Вносити записи до службового календаря");
+  expect(panel.querySelector("details").textContent).toContain("на екрані, який передає психолог");
+  await click(button("До інструкції", panel));
+  expect(container.querySelector(".guide-panel h2").textContent).toBe("Усі теми");
+  await mount({ ...second, calendar_registrar: true });
+  await click(container.querySelector(".topbar-guide"));
+  const heading = container.querySelector(".guide-panel h2").textContent;
+  await click(button("Мої права", container.querySelector(".guide-panel-head")));
+  panel = container.querySelector(".guide-rights");
+  expect(panel.querySelector(".guide-role-card h3").textContent).toBe("Психолог");
+  expect(panel.textContent).toContain("Вносити записи до службового календаря");
+  expect(panel.textContent).not.toContain("Розглядати повторні справи ППВ");
+  await click(button("До інструкції", panel));
+  expect(container.querySelector(".guide-panel h2").textContent).toBe(heading);
+  expect(document.activeElement).toBe(button("Мої права", container.querySelector(".guide-panel-head")));
+});
+
 test("first steps use verified account keys and postpone the feedback invite until a new visit", async () => {
   await mount();
   expect(button("Написати відгук")).toBeUndefined();

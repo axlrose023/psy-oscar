@@ -11,6 +11,7 @@ import { GuidanceProvider } from "./Guidance.jsx";
 import { useGuidance } from "./guidance-context.js";
 import { availableGoals } from "./guidance.js";
 import { hasProcessEntry, overviewForTopic, processContextFor, processOverviews } from "./process-overviews.js";
+import AccountRights from "./AccountRights.jsx";
 import "./guide.css";
 
 function wasIntroduced(key) {
@@ -41,6 +42,7 @@ export function WorkspaceGuide({ user, overlay, initialVerified = false, childre
     calendar: features.calendar === true, listCalendar: features.calendar !== true,
     admin: user.role === "admin", staff: user.role === "admin" || user.can_manage_staff,
     selectionReview: user.can_review_selection,
+    staffAuthority: user.can_manage_staff, calendarRegistrar: user.calendar_registrar,
     rating: user.can_edit_rating,
     feedback: user.role === "psychologist" && user.product_feedback?.can_send,
     feedbackInbox: user.product_feedback?.can_read,
@@ -97,7 +99,7 @@ export function WorkspaceGuide({ user, overlay, initialVerified = false, childre
       mode,
       context: { topic: request?.topic, capabilities: request?.localCapabilities },
     },
-    introPending: user.role === "psychologist" && !intro.seen,
+    introPending: ["admin", "psychologist"].includes(user.role) && !intro.seen,
     deferFeedback: intro.dismissedOn === pathname,
     finishIntro,
   };
@@ -146,24 +148,34 @@ export function GuideDashboardInvite() {
   const guide = useGuide();
   if (guide?.deferFeedback) return null;
   if (!guide?.introPending) return <FeedbackDashboardInvite />;
+  const admin = guide.environment.capabilities.admin;
   return (
     <aside className="guide-intro" aria-label="Перші кроки в Oscar">
       <Icon name="help" size={22} />
       <div>
         <h2>Почнімо роботу в Oscar</h2>
-        <p>{guide.environment.mode === "processes"
+        <p>{admin ? "Ви увійшли як адміністратор. Перегляньте свої права, щоб дізнатися, з чого почати."
+          : guide.environment.mode === "processes"
           ? "Маєте заплановану зустріч? Відкрийте її в «Моя робота». Шукаєте людину? Натисніть «Знайти респондента»."
           : "Oscar показує короткі підказки під час роботи. Для покрокової настанови оберіть робочу ціль."}</p>
       </div>
       <div className="guide-intro-actions">
-        <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={(event) => {
+        {admin && <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={(event) => {
+          guide.show(event.currentTarget, "rights");
+          guide.finishIntro();
+        }}>Мої права</button>}
+        {!admin && <button type="button" className="btn ghost" aria-haspopup="dialog" onClick={(event) => {
           guide.show(event.currentTarget, "goals");
           guide.finishIntro();
-        }}>Показати, куди натискати</button>
-        <button type="button" className="text-btn" aria-haspopup="dialog" onClick={(event) => {
+        }}>Показати, куди натискати</button>}
+        {!admin && <button type="button" className="text-btn" aria-haspopup="dialog" onClick={(event) => {
           guide.show(event.currentTarget, "process-catalog");
           guide.finishIntro();
-        }}>Оглянути процеси роботи</button>
+        }}>Оглянути процеси роботи</button>}
+        {!admin && <button type="button" className="text-btn" aria-haspopup="dialog" onClick={(event) => {
+          guide.show(event.currentTarget, "rights");
+          guide.finishIntro();
+        }}>Мої права</button>}
         <button type="button" className="text-btn" onClick={() => {
           guide.finishIntro();
           document.getElementById("workspace-guide-button")?.focus({ preventScroll: true });
@@ -241,6 +253,8 @@ export function GuidePanel({ inline = false }) {
   const [id, setId] = useState(() => visibleArticle(request.topic, environment)?.id ??
     (request.topic === "selection-review" ? "selection" : null));
   const [query, setQuery] = useState("");
+  const [rightsOpen, setRightsOpen] = useState(request.topic === "rights");
+  const rightsOrigin = useRef(null);
   const [choosing, setChoosing] = useState(request.topic === "goals");
   const [allGoals, setAllGoals] = useState(false);
   const [selected, setSelected] = useState(null);
@@ -269,7 +283,7 @@ export function GuidePanel({ inline = false }) {
   const processContext = topic === originTopic ? request.process : overviewForTopic(topic);
   const articleOverview = catalog.find(({ id }) => id === processContext);
   const showProcessPage = processPage && (processPage.kind !== "article" || !article);
-  const view = selected ? "preview" : choosing ? allGoals ? "allGoals" : "primary"
+  const view = rightsOpen ? "rights" : selected ? "preview" : choosing ? allGoals ? "allGoals" : "primary"
     : showProcessPage ? `process:${overview?.id ?? "catalog"}`
     : topic ? "article:" + topic : "topics";
   const searching = query.trim().length > 0;
@@ -284,11 +298,12 @@ export function GuidePanel({ inline = false }) {
     const body = scroll.current;
     const opener = saved?.id && [...body.querySelectorAll("[data-guide-return]")]
       .find((button) => button.dataset.guideReturn === saved.id && !button.closest("[hidden]"));
+    const trigger = saved?.trigger?.isConnected ? saved.trigger : null;
     if (saved?.details) {
       body.querySelectorAll("details").forEach((detail, index) => { detail.open = saved.details[index]; });
     }
     body.scrollTop = saved?.top ?? 0;
-    (opener || (saved && search.current) || heading.current)?.focus({ preventScroll: true });
+    (trigger || opener || (saved && search.current) || heading.current)?.focus({ preventScroll: true });
   }, [view]);
 
   function showTopics() {
@@ -342,12 +357,21 @@ export function GuidePanel({ inline = false }) {
     >
       <header className="guide-panel-head">
         <span id={dialogTitle}>Інструкція</span>
+        <button type="button" className="text-btn guide-rights-link" hidden={rightsOpen} onClick={(event) => {
+          rightsOrigin.current = { trigger: event.currentTarget, top: scroll.current.scrollTop };
+          setRightsOpen(true);
+        }}>
+          <Icon name="lock" size={17} /> Мої права
+        </button>
         <button type="button" className="drawer-close" aria-label="Закрити інструкцію" title="Закрити інструкцію" onClick={dismiss}>
           <Icon name="close" size={20} />
         </button>
       </header>
       <div ref={scroll} className="guide-panel-body">
-        {choosing || selected ? (
+        {rightsOpen ? <AccountRights heading={heading} capabilities={environment.capabilities} onBack={() => {
+          returnTo.current = rightsOrigin.current;
+          setRightsOpen(false);
+        }} /> : choosing || selected ? (
           <div className="guidance-goals">
             {selected ? <>
               <h2 ref={heading} tabIndex={-1}>{selected.title}</h2>

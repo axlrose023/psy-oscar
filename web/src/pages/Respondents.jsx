@@ -9,7 +9,7 @@ import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useState, useCallback, useEffect, useId, useRef } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import FilterMultiSelect from "../components/FilterMultiSelect.jsx";
 import { users } from "../api/index.js";
 import { PERSONNEL_CATEGORIES, MILITARY_RANKS } from "../data.js";
@@ -537,6 +537,14 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   }
   const { features } = useUiFeatures();
   const location = useLocation();
+  const navigate = useNavigate();
+  const registerFromStaff = currentUser?.role === "admin" && location.state?.registerRespondent === true;
+  useEffect(() => {
+    if (!registerFromStaff) return;
+    const state = { ...location.state };
+    delete state.registerRespondent;
+    navigate(location.pathname + location.search + location.hash, { replace: true, state });
+  }, [registerFromStaff, location, navigate]);
   const [view, setView] = useListView("", {
     q: "",
     category: "",
@@ -568,7 +576,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
     setView({ page: typeof next === "function" ? next(page) : next });
   const [response, setResponse] = useState(null);
   const [refresh, setRefresh] = useState(0);
-  const [editUser, setEditUser] = useState(undefined),
+  const [editUser, setEditUser] = useState(registerFromStaff ? null : undefined),
     [archiveTarget, setArchiveTarget] = useState(null),
     [actionErr, setActionErr] = useState(null),
     [busy, setBusy] = useState(false),
