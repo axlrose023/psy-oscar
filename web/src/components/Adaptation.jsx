@@ -1,5 +1,4 @@
-import { useReadKey } from "../hooks/useListView.js";
-import { readErrorMessage } from "../lib/request-errors.js";
+import useAdaptationQueue from "../hooks/useAdaptationQueue.js";
 import FilterLoading from "./FilterLoading.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
@@ -900,36 +899,17 @@ export function AdaptationList() {
   </div>;
 }
 
-export function AdaptationQueue({ initiallyOpen = false }) {
-  const location = useLocation(), previous = location.state?.adaptationQueue;
-  const [open, setOpen] = useState(initiallyOpen || !!previous),
-    [view, setView] = useState(previous?.view || "all"),
-    [offset, setOffset] = useState(previous?.offset || 0),
-    [retry, setRetry] = useState(0),
-    [response, setResponse] = useState(null);
-  const key = useReadKey(`${open}:${view}:${offset}:${retry}`);
-  const current = response?.key === key ? response : null;
-  const data = current?.data;
-  const err = current?.error;
-  const navigate = useNavigate();
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    adaptation
-      .queue(view, offset)
-      .then((v) => {
-        if (live) setResponse({ key, data: v });
-      })
-      .catch((e) => {
-        if (live) setResponse({ key, error: readErrorMessage(e) });
-      });
-    return () => {
-      live = false;
-    };
-  }, [open, view, offset, key]);
+export function AdaptationQueue(props) {
+  const queue = useAdaptationQueue(props);
+  return <AdaptationQueueList queue={queue} />;
+}
+
+export function AdaptationQueueList({ queue }) {
+  const { desk, open, setOpen, view, offset, select, response, data, error: err, pending, retry } = queue;
+  const location = useLocation(), navigate = useNavigate();
   return (
     <div>
-    <GuideSlot ambient goals="adapt" number={1} target={open ? undefined : "adapt.queue"}
+    <GuideSlot ambient={!desk} goals="adapt" number={1} target={open ? undefined : "adapt.queue"}
       action={!open ? "Розкрийте «Строки адаптації»."
         : err ? "Натисніть «Повторити», щоб завантажити чергу."
         : "Оберіть період і відкрийте рядок потрібної людини й етапу."} />
@@ -945,8 +925,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           className="select"
           value={view}
           onChange={(e) => {
-            setView(e.target.value);
-            setOffset(0);
+            select(e.target.value, 0);
           }}
         >
           <option value="all">Усі відкриті етапи</option>
@@ -956,10 +935,10 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           <option value="overdue">Прострочені</option>
         </select>
       </label>
-      <StableResults label="Етапи адаптації" keepRows={open && response?.data?.items.length} holdScroll className="care-stack" pending={open && !current}>
-      {err && <LoadError message={err} onRetry={() => setRetry(retry + 1)} />}
-      {open && !current && (
-        <FilterLoading empty={response?.data?.items.length === 0 && <p>Етапів за цим відбором немає.</p>}>
+      <StableResults label="Етапи адаптації" keepRows={open && response?.data?.items?.length} holdScroll className="care-stack" pending={open && pending}>
+      {err && <LoadError message={err} onRetry={retry} />}
+      {open && pending && (
+        <FilterLoading empty={response?.data?.items?.length === 0 && <p>Етапів за цим відбором немає.</p>}>
           Завантаження черги…
         </FilterLoading>
       )}
@@ -983,10 +962,10 @@ export function AdaptationQueue({ initiallyOpen = false }) {
       {data && !data.items.length && <p>Етапів за цим відбором немає.</p>}
       {(offset > 0 || data?.more) && (
         <div className="care-actions">
-          <button data-results-nav type="button" className="btn ghost small" disabled={!offset} onClick={() => setOffset(offset - 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!offset} onClick={() => select(view, offset - 20)}>
             Назад
           </button>
-          <button data-results-nav type="button" className="btn ghost small" disabled={!data?.more} onClick={() => setOffset(offset + 20)}>
+          <button data-results-nav type="button" className="btn ghost small" disabled={!data?.more} onClick={() => select(view, offset + 20)}>
             Далі
           </button>
         </div>
@@ -999,20 +978,25 @@ export function AdaptationQueue({ initiallyOpen = false }) {
 
 const pendingCertificates = () => adaptation.pending();
 export function AdaptationRegister() {
+  const request = useRetryLoad(pendingCertificates);
+  return <AdaptationRegisterList request={request} />;
+}
+
+export function AdaptationRegisterList({ request, active }) {
   const guidanceAction = useGuidanceAction();
-  const { data, error: loadError, loading, retried, retry, update } = useRetryLoad(pendingCertificates);
+  const { data, error: loadError, loading, retried, retry, update } = request;
   const list = data || [];
   const [err, setError] = useState(""),
     [registered, setRegistered] = useState(""),
     [item, choose] = useState(null),
     [key, setKey] = useState(null),
     [busy, saving] = useState(false);
-  if (!list.length && !loadError && !retried && !err && !registered) return null;
+  if (!list.length && !loadError && !retried && !err && !registered && !active) return null;
   return (
     <section className="care-card">
       <h3>Реєстрація довідок адаптації</h3>
       {list.length > 0 && <GuideTrigger topic="registry" capabilities={{ adaptationRegister: !!item?.can_register, registryGuidance: !!item?.can_register }} />}
-      <GuideSlot goals="registry" record="certificate" recordId={item?.id}
+      <GuideSlot enabled={active !== false} goals="registry" record="certificate" recordId={item?.id}
         action={registered ? "Довідку зареєстровано. Звірте номер."
           : "Перевірте підписаний скан. Вкажіть дату й номер та підтвердьте реєстрацію."} />
       {registered && <p role="status">Довідку зареєстровано за № {registered}.</p>}

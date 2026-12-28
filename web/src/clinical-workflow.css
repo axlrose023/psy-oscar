@@ -119,14 +119,12 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 }
 
 /* Reset per region, so a nested one never inherits the height of its parent. */
-.stable-results { --settled-height: initial; --reserved-height: initial; --reserve: 0px; min-width: 0; display: flow-root; }
-/* In one column a gap would look like the end of the page, so there the next section may move. */
-@media screen and (min-width: 851px) { .stable-results { --reserve: var(--reserved-height, 0px); } }
+.stable-results { --settled-height: initial; --scroll-floor: initial; min-width: 0; display: flow-root; }
 .result-body { display: contents; }
 /* Keep clipped mobile table headings inside the scroller in both states.
    Changing their containing block mid-refresh can reset window.scrollY. */
 .stable-results:has(> .result-body) { position: relative; }
-/* Rows are locked at once. The visible signs of waiting come later and fade in, so that a quick
+/* Rows are locked at once. The visible signs of waiting come later, so that a quick
    answer changes the rows without a flash. */
 .stable-results:has(> .result-body[inert]) { cursor: progress; }
 .stable-results:has(> .results-updating) { box-shadow: inset 0 2px var(--line-strong); }
@@ -141,15 +139,12 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   color: white;
   font-size: 13px;
   pointer-events: none;
-  animation: wait-appears 140ms ease-out;
 }
 .stable-results:has(> .results-updating) > .result-body[inert] > *,
 .calendar-load-status:has(.results-updating) + .ready-calendar [inert] {
   opacity: .75;
-  animation: wait-dims 140ms ease-out;
 }
 @keyframes wait-appears { from { opacity: 0; } }
-@keyframes wait-dims { from { opacity: 1; } }
 @keyframes wait-underlines { from { text-decoration-color: transparent; } }
 /* A value that is still being read. The previous one is already gone. */
 .value-wait { animation: wait-appears 140ms ease-out 300ms backwards; }
@@ -177,11 +172,11 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
 /* The section tabs of the full-page record stay on top of the list. */
 .dossier-full-page .stable-results[tabindex], .dossier-full-page .recovery-history h4 { scroll-margin-block-start: 69px; }
 @media screen {
-  .stable-results.holds-scroll { min-height: max(var(--scroll-floor, 0px), var(--reserve)); }
+  .stable-results.holds-scroll { min-height: var(--scroll-floor, 0px); }
   .stable-results.holds-scroll[aria-busy="true"] { min-height: max(var(--settled-height, 100px), var(--scroll-floor, 0px)); }
   /* An empty result or an error must not shorten a scrolled page and pull its filters down. */
-  .stable-results.report-results { min-height: max(100dvh, var(--scroll-floor, 0px)); }
-  .stable-results.report-results[aria-busy="true"] { min-height: max(100dvh, var(--settled-height, 0px), var(--scroll-floor, 0px)); }
+  .stable-results.report-results { min-height: var(--scroll-floor, 0px); }
+  .stable-results.report-results[aria-busy="true"] { min-height: max(var(--settled-height, 0px), var(--scroll-floor, 0px)); }
 }
 .results-past-end { position: sticky; top: 16px; margin: 16px 0 0; }
 .stable-results.person-results { display: flex; flex-direction: column; gap: 20px; }
@@ -192,8 +187,11 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   .results-past-end { display: none; }
   .respondent-report > .stable-results { display: block; min-height: 0 !important; }
 }
+.result-summary { min-height: 20px; color: var(--text-dim); font-size: 13px; line-height: 20px; }
+[aria-busy=true] > .result-summary { color: var(--text-bright); }
+@media print { [aria-busy=true] > .result-summary { display: none; } }
 .queue-results { min-height: 116px; }
-@media screen { .queue-results.holds-scroll { min-height: max(116px, var(--scroll-floor, 0px), var(--reserve)); } }
+@media screen { .queue-results.holds-scroll { min-height: max(116px, var(--scroll-floor, 0px)); } }
 .day-more { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 10px; }
 .day-more > .btn:last-child { margin-inline-start: auto; }
 .queue-results .workspace-empty, .queue-results .filter-wait {
@@ -972,6 +970,9 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   padding: 28px 36px 48px;
   max-width: 1500px;
   margin: auto;
+}
+@media screen {
+  .page.training-page { min-height: max(100%, var(--scroll-floor, 0px)); }
 }
 .training-page .workspace-page-heading h1 {
   font-size: 28px;

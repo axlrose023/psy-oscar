@@ -1,3 +1,4 @@
+import { pageScroller, useScrollFloor } from "../hooks/useScrollFloor.js";
 import { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
 import FilterLoading from "./FilterLoading.jsx";
 import { focusElsewhere } from "../lib/focus.js";
@@ -6,7 +7,7 @@ const controls = "a, button, input, select, textarea, summary, label";
 
 // React removes the old rows before it updates aria-busy on their parent. The browser may
 // lay out the short page in between and clamp the scroll, so mark the region first.
-class ReserveBeforeUpdate extends Component {
+class ReadingPosition extends Component {
   getSnapshotBeforeUpdate(previous) {
     const { pending, region, holdsScroll } = this.props;
     if (!previous.pending && pending) region.current?.setAttribute("aria-busy", "true");
@@ -15,12 +16,10 @@ class ReserveBeforeUpdate extends Component {
   }
   componentDidUpdate(_, __, position) {
     if (!position) return;
-    // The reader left the filters. Keeping the old height here could leave a
-    // whole screen of empty space, even with the new result above it.
-    this.props.waitingHeight.current = 0;
-    this.props.region.current.style.removeProperty("--scroll-floor");
-    const { scroller, anchor, edge, y } = position;
-    if (!anchor?.isConnected) return;
+    const { scroller, anchor, edge, y, readingKey } = position;
+    const keep = readingKey !== undefined && anchor?.isConnected && anchor.dataset.readingKey === readingKey;
+    if (!keep) this.props.region.current.style.removeProperty("--scroll-floor");
+    if (!anchor?.isConnected || (readingKey !== undefined && !keep)) return;
     // Measure the remaining displacement *after* layout. Some engines have
     // already anchored the scroll or clamped it to the new end of the page.
     const delta = anchor.getBoundingClientRect()[edge] - y;
@@ -33,12 +32,6 @@ function scrollParent(node) {
   let parent = node.parentElement;
   while (parent && !/auto|scroll/.test(getComputedStyle(parent).overflowY)) parent = parent.parentElement;
   return parent;
-}
-
-// A record opened as a page uses the same body as the drawer, but there the page scrolls.
-function pageScroller(node) {
-  const drawer = node.closest(".drawer-body");
-  return drawer && /auto|scroll/.test(getComputedStyle(drawer).overflowY) ? drawer : node.closest(".content");
 }
 
 // Sample at commit, not at request time: the reader may have scrolled or
@@ -56,23 +49,32 @@ function readingPosition(node) {
     if (rect.top < bottom && rect.bottom > top) return { scroller, anchor: focused, edge: "top", y: rect.top };
   }
   if (box.top >= top) return null;
-  // When the next section occupies most of the viewport, preserve its
-  // position. Some results (reports) include that section inside the region.
+  // Keep the heading the reader can see now. A different report section
+  // may reuse that DOM node, so check its identity again after the commit.
+  const heading = node.querySelector("[data-reading-key]");
+  if (heading) {
+    const rect = heading.getBoundingClientRect();
+    if (rect.top >= top && rect.bottom <= bottom)
+      return { scroller, anchor: heading, edge: "top", y: rect.top, readingKey: heading.dataset.readingKey };
+  }
   const y = section ? section.getBoundingClientRect().top : box.bottom;
-  if (y <= (top + bottom) / 2) return { scroller, anchor: section || node, edge: section ? "top" : "bottom", y };
+  if (section ? y < bottom : y <= (top + bottom) / 2)
+    return { scroller, anchor: section || node, edge: section ? "top" : "bottom", y };
   return { scroller };
 }
 
-// The new rows are in place at once; only the room left by a shorter result closes gradually, so
-// that the section below can be followed by eye. A longer result is never held back.
-function closeGap(node, from) {
-  const to = node.getBoundingClientRect().height;
-  if (from <= to || !node.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
-  return node.animate({ minHeight: [`${from}px`, `${to}px`] }, { duration: 200, easing: "ease-out" });
+function ResultSummary({ text, pending, previous }) {
+  if (text === undefined) return null;
+  return <div role="status" className="result-summary">
+    {!pending ? text : previous ? <>
+      <span className="sr-only">Оновлення · показано попередні дані</span>
+      <span aria-hidden="true">Попередні дані</span>
+    </> : "Завантаження…"}
+  </div>;
 }
 
-// Only opt-in lists keep their last successful render. A different person or
-// permission scope, an empty response or an error discards it immediately.
+// Only opt-in lists keep their last successful render. Changing the scope
+// remounts the preview, even if a new request is already pending.
 // Never feed old data back into the page's navigation or action logic.
 class ResultContent extends Component {
   state = { rows: null };
@@ -83,11 +85,12 @@ class ResultContent extends Component {
 
   render() {
     const { rows } = this.state;
-    if (!rows) return this.props.children;
-    const waiting = !!this.props.pending;
+    const { pending, summary, children } = this.props;
+    const waiting = !!pending;
     return <>
-      <ResultBody locked={waiting}>{rows}</ResultBody>
-      {waiting && <FilterLoading preview typing={this.props.typing}>Оновлення · показано попередні дані</FilterLoading>}
+      <ResultSummary text={summary} pending={waiting} previous={!!rows} />
+      {rows ? <ResultBody locked={waiting}>{rows}</ResultBody> : children}
+      {rows && waiting && summary === undefined && <FilterLoading preview typing={this.props.typing}>Оновлення · показано попередні дані</FilterLoading>}
     </>;
   }
 }
@@ -114,80 +117,44 @@ function blockAction(event) {
 // With holdScroll the region also never ends above the visible area, so a shorter result
 // keeps the filters in place; the spare room goes as the reader scrolls back.
 // pastEnd does the same and shows its note there meanwhile.
-// With reserve the region stays as tall as its tallest result so far, for lists that have another
-// section below: it moves once, when a longer list appears, and not at every switch. In one column
-// CSS keeps no such room, and there that section follows a shorter result smoothly.
 // With a label, the buttons marked data-results-nav (pages, retry) lead to the start of
 // the new results, unless the reader has moved on to another control. The attribute may name
 // the id of a closer heading when one region holds several lists.
-export default function StableResults({ pending, keepRows, scope, typing, className = "", label, holdScroll = false, reserve = false, pastEnd, children }) {
+export default function StableResults({ pending, keepRows, scope, typing, summary, className = "", label, holdScroll = false, pastEnd, children }) {
   const region = useRef(null);
-  const turnedBy = useRef(null);
-  const wasPending = useRef(pending);
+  useResultNavigation(region, label, pending);
   const marker = useRef(null);
-  const tallest = useRef({ width: 0, height: 0 });
-  const waitingHeight = useRef(0);
   const [past, setPast] = useState(false);
   const showsEnd = !!pastEnd;
   const holdsScroll = showsEnd || holdScroll;
 
   useLayoutEffect(() => {
     const node = region.current;
-    if (pending) {
-      waitingHeight.current = node.getBoundingClientRect().height;
-      return;
-    }
+    if (pending) return;
     const measure = () => {
-      if (!node.getClientRects().length) return;
-      const box = node.getBoundingClientRect();
-      node.style.setProperty("--settled-height", `${box.height}px`);
-      if (!reserve) return;
-      // The box itself may be stretched by a held scroll, so measure what is inside.
-      const height = Math.max(0, ...Array.from(node.querySelectorAll(":scope > *, :scope > .result-body > *"), (child) =>
-        child.getBoundingClientRect().bottom + (Number.parseFloat(getComputedStyle(child).marginBottom) || 0) - box.top));
-      const known = tallest.current;
-      tallest.current = { width: box.width, height: known.width === box.width ? Math.max(known.height, height) : height };
-      node.style.setProperty("--reserved-height", `${tallest.current.height}px`);
+      if (node.getClientRects().length) node.style.setProperty("--settled-height", node.getBoundingClientRect().height + "px");
     };
     measure();
-    const closing = reserve ? closeGap(node, waitingHeight.current) : null;
-    waitingHeight.current = 0;
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
     observer?.observe(node);
-    return () => {
-      closing?.cancel();
-      observer?.disconnect();
-    };
-  }, [pending, reserve]);
+    return () => observer?.disconnect();
+  }, [pending]);
 
-  useLayoutEffect(() => {
-    const node = region.current;
-    const scroller = holdsScroll && pageScroller(node);
-    if (!scroller || typeof ResizeObserver === "undefined") return;
-    const measure = () => {
-      // The region height minus what is still below the visible area.
-      const below = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
-      const floor = scroller.scrollTop > 0 ? node.getBoundingClientRect().height - below : 0;
-      node.style.setProperty("--scroll-floor", `${Math.max(0, floor)}px`);
-      if (!showsEnd) return;
-      const last = marker.current ? marker.current.previousElementSibling : node.lastElementChild;
-      // ResultBody is display: contents. Its own box is always empty, even
-      // when the final section of the report is still in the viewport.
-      const end = last?.matches(".result-body") ? last.lastElementChild : last;
-      setPast(!pending && !!end && end.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top + 40);
-    };
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    observer.observe(scroller);
-    // The held region keeps its own height, so watch its content for the end marker.
-    for (const child of node.children) observer.observe(child);
-    scroller.addEventListener("scroll", measure, { passive: true });
-    return () => {
-      observer.disconnect();
-      scroller.removeEventListener("scroll", measure);
-    };
-  }, [holdsScroll, showsEnd, pending]);
+  useScrollFloor(region, { enabled: holdsScroll, marker: showsEnd ? marker : null, pending, setPast });
 
+  return <div ref={region} className={`stable-results ${holdScroll ? "holds-scroll " : ""}${className}`} aria-busy={pending || undefined}
+    {...(label ? { role: "group", "aria-label": label, tabIndex: -1 } : {})}>
+    <ReadingPosition region={region} pending={!!pending} holdsScroll={holdsScroll} />
+    {keepRows
+      ? <ResultContent key={scope} pending={pending} typing={typing} summary={summary}>{children}</ResultContent>
+      : <><ResultSummary text={summary} pending={pending} />{children}</>}
+    {past && pastEnd && <p ref={marker} className="results-past-end">{pastEnd}</p>}
+  </div>;
+}
+
+function useResultNavigation(region, label, pending) {
+  const turnedBy = useRef(null);
+  const wasPending = useRef(pending);
   useEffect(() => {
     if (!label) return;
     const remember = (event) => {
@@ -203,7 +170,7 @@ export default function StableResults({ pending, keepRows, scope, typing, classN
       document.removeEventListener("click", remember, true);
       window.removeEventListener("popstate", forget);
     };
-  }, [label]);
+  }, [label, region]);
 
   useLayoutEffect(() => {
     const settled = wasPending.current && !pending;
@@ -234,14 +201,5 @@ export default function StableResults({ pending, keepRows, scope, typing, classN
     if (scroller && start.getBoundingClientRect().top < scroller.getBoundingClientRect().top + margin) {
       start.scrollIntoView({ block: "start", behavior: "instant" });
     }
-  }, [pending]);
-
-  return <div ref={region} className={`stable-results ${holdScroll ? "holds-scroll " : ""}${className}`} aria-busy={pending || undefined}
-    {...(label ? { role: "group", "aria-label": label, tabIndex: -1 } : {})}>
-    <ReserveBeforeUpdate region={region} pending={!!pending} holdsScroll={holdsScroll} waitingHeight={waitingHeight} />
-    {keepRows
-      ? <ResultContent key={scope} pending={pending} typing={typing}>{children}</ResultContent>
-      : children}
-    {past && pastEnd && <p ref={marker} className="results-past-end">{pastEnd}</p>}
-  </div>;
+  }, [pending, region]);
 }

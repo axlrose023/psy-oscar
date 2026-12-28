@@ -1,5 +1,6 @@
 .app .reports-page {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 16px;
   max-width: 1280px;
@@ -539,6 +540,26 @@
   .report-sections {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+@media (max-width: 340px) {
+  .reports-page { overflow-wrap: anywhere; }
+  .report-filter-grid > .report-direction,
+  .report-direction .mantine-Input-wrapper, .report-direction .mantine-InputWrapper-label {
+    min-width: 0;
+    max-width: 100%;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reports-page .workspace-section-head, .report-section-toggle, .report-total { flex-wrap: wrap; }
+  .report-dates, .report-periods, .report-metrics, .report-filter-grid > .field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .reports-page .btn, .reports-page .text-btn, .report-section-toggle {
+    max-width: 100%;
+    white-space: normal;
+  }
+  .report-periods button { min-width: 0; }
+  .report-range { min-width: 0; white-space: normal; text-align: start; }
 }
 
 .report-row-actions:empty {

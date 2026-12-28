@@ -18,13 +18,8 @@ import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
 import { EVENT_STATUSES, eventTimeRange, formatPlanningDate } from "../lib/planning-calendar.js";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import FilterLoading from "../components/FilterLoading.jsx";
-import WorkQueue from "../components/WorkQueue.jsx";
 import StableResults from "../components/StableResults.jsx";
-import {
-  AdaptationQueue,
-  AdaptationRegister,
-} from "../components/Adaptation.jsx";
-import { CareRegistrationQueue } from "../components/CareCertificates.jsx";
+import DeskQueues, { DeskTools } from "../components/DeskQueues.jsx";
 import BrowserNotes from "../components/BrowserNotes.jsx";
 import WorkspaceOrganizer from "../components/WorkspaceOrganizer.jsx";
 import BasisFields from "../components/BasisFields.jsx";
@@ -57,6 +52,7 @@ function useRead(read, enabled = true) {
     ...(enabled && result?.read === read && result.version === version
       ? result
       : {}),
+    lastSuccess: result?.data,
     previousData: result?.data ?? result?.previousData,
     retry: reload,
   };
@@ -128,7 +124,7 @@ function Birthdays() {
     </details>
   );
 }
-// A long queue starts with its first rows, so that the sections below stay within reach.
+// A compact first page can expand without a second request.
 const PREVIEW = 5;
 function DayRows({ data, view, page, all, patch, onOpen, returnRowRef }) {
   const id = useId();
@@ -241,10 +237,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
     page = Math.max(1, Number(params.get("page")) || 1),
     all = params.get("all") === "1";
   const read = useCallback(
-    async (signal) => ({
-      ...await workspace.day({ date, view, page, limit: 12 }, signal),
-      dayView: view === "day",
-    }),
+    (signal) => workspace.day({ date, view, page, limit: 12 }, signal),
     [date, view, page],
   );
   const state = useRead(read);
@@ -291,11 +284,33 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
       </header>
       <GuideDashboardInvite />
       <div className="day-layout">
+        <DeskTools className="day-aside" label={<>Супровід{count.data && ` · ${count.data.total}`}, нотатки й дати</>}>
+          <section className="care-card">
+            <h2>Поточний супровід</h2>
+            {count.data ? (
+              <Link
+                className="caseload-count"
+                to={"/workspace/caseload?as_of=" + today}
+                state={{ returnTo }}
+              >
+                <span>{scopes[count.data.scope]}</span>
+                <b>{count.data.total}</b>
+                <span aria-hidden="true">›</span>
+              </Link>
+            ) : (
+              <ReadState state={count} />
+            )}
+            {!count.error && count.data?.scope === "mine" && count.data.total === 0 && (
+              <p className="hint">На сьогодні за вами нікого не закріплено. Якщо очікуєте закріплення, зверніться до уповноваженого керівника.</p>
+            )}
+          </section>
+          <BrowserNotes userId={currentUser.id} />
+          <WorkspaceOrganizer userId={currentUser.id} />
+          <Birthdays />
+        </DeskTools>
         <div className="day-main">
+          <DeskQueues day={state} currentUser={currentUser}>
           <section className="care-card day-agenda">
-            <GuideSlot ambient goals="work" number={2} target="day.period" action={state.error
-              ? "Перевірте повідомлення та повторіть завантаження."
-              : "Виберіть дату або потрібну чергу. Відкрийте запис, щоб продовжити роботу."} />
             <div className="workspace-section-head">
               <h2>Моя робота</h2>
               <label className="field">
@@ -328,7 +343,8 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                   </button>
                 ))}
             </div>
-            <StableResults label="Записи черги" holdScroll reserve={!all && page === 1} scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error} className="queue-results">
+            <StableResults label="Записи черги" holdScroll scope={currentUser.id} keepRows={!state.error && !!state.previousData} summary={state.data ? `Усього · ${state.data.total}` : ""}
+              pending={!state.data && !state.error} className="queue-results">
             {state.data ? (
               <>
                 {state.data.items.length ? (
@@ -340,44 +356,12 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                   <div className="day-more"><DayPager page={page} total={state.data.total} patch={patch} /></div>
                 )}
               </>
-            ) : state.error ? (
-              <ReadState state={state} />
-            ) : (
-              <FilterLoading empty={state.previousData?.total === 0 && <EmptyDay day={state.previousData.dayView} />}>
-                Завантаження…
-              </FilterLoading>
-            )}
+            ) : state.error ? <ReadState state={state} /> : null}
             </StableResults>
           </section>
-          <WorkQueue compact />
-          <AdaptationQueue />
-          <AdaptationRegister />
-          <CareRegistrationQueue />
+          </DeskQueues>
         </div>
-        <aside className="day-aside">
-          <section className="care-card">
-            <h2>Поточний супровід</h2>
-            {count.data ? (
-              <Link
-                className="caseload-count"
-                to={"/workspace/caseload?as_of=" + today}
-                state={{ returnTo }}
-              >
-                <span>{scopes[count.data.scope]}</span>
-                <b>{count.data.total}</b>
-                <span aria-hidden="true">›</span>
-              </Link>
-            ) : (
-              <ReadState state={count} />
-            )}
-            {!count.error && count.data?.scope === "mine" && count.data.total === 0 && (
-              <p className="hint">На сьогодні за вами нікого не закріплено. Якщо очікуєте закріплення, зверніться до уповноваженого керівника.</p>
-            )}
-          </section>
-          <BrowserNotes userId={currentUser.id} />
-          <WorkspaceOrganizer userId={currentUser.id} />
-          <Birthdays />
-        </aside>
+
       </div>
     </div>
   );

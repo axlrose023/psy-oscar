@@ -1,10 +1,12 @@
+import { useRetryFocus } from "../lib/focus.js";
 import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
+import { useScrollFloor } from "../hooks/useScrollFloor.js";
 import useTrainingUnits from "../hooks/useTrainingUnits.js";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { training } from "../api/index.js";
 import { Materials } from "../components/TrainingExtras.jsx";
@@ -62,6 +64,10 @@ function weekAt(day, offset = 0) {
 export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEventId }) {
   const guidance = useGuidance();
   const trainingScope = useId();
+  // The annual plan drops the week controls above StableResults. While
+  // the tabs are visible, account for the whole page, including the filters.
+  const page = useRef(null), tabs = useRef(null);
+  useScrollFloor(page, { selector: tabs });
   const navigate = useNavigate(),
     [params, setParams] = useSearchParams(),
     [view, setView] = useListView("ppsp", {
@@ -93,6 +99,13 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
     retry,
   ]));
   const current = loaded?.scope === scope ? loaded : null;
+  const planTrigger = useRef(null);
+  const restorePlanFocus = useRetryFocus(!editingPlan && !!current, () =>
+    planTrigger.current?.isConnected ? planTrigger.current : tabs.current?.querySelector("[aria-pressed=true]"));
+  function editPlan(plan, trigger) {
+    planTrigger.current = trigger;
+    setEditingPlan(plan);
+  }
   const error = current?.error;
   const sessionData = loaded?.tab === "journal" ? loaded.data : null;
   const planData = loaded?.tab === "plans" ? loaded.data : null;
@@ -173,7 +186,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
     });
   }
   return (
-    <div className="page training-page" id={trainingScope}>
+    <div ref={page} className="page training-page" id={trainingScope}>
       <div className="workspace-page-heading">
         <div>
           <span className="workspace-eyebrow">Планування та проведення</span>
@@ -188,9 +201,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
             action={guidance?.run?.confirmed["event.complete"] ? "Заняття завершено. Звірте статус у журналі й підсумок у «Звіт»."
               : guidance?.run?.confirmed["training.save"] ? "Облік збережено. Після заняття скористайтеся «До завершення заняття» → «Виконано». Години перевірте у «Звіт»."
               : guidance?.run?.confirmed["event.plan"] ? "Заняття заплановано. Коли його проведено, відкрийте «Внести облік» у журналі."
-              : view.tab === "report" ? "Звірте години за період або відкрийте «Журнал занять»."
-              : view.tab === "plans" ? "Натисніть «Запланувати заняття» або «Додати тему»."
-              : "Перевірте «Журнал занять» або натисніть «Запланувати заняття»."} />
+              : "У журналі заплануйте заняття, у річному плані додайте тему, у звіті звірте години."} />
           <button
             className="btn ghost"
             onClick={openSchedule}
@@ -200,7 +211,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           <button
             className="btn primary"
             data-guide="training.add"
-            onClick={() => view.tab === "plans" ? setEditingPlan({}) : onNewEvent(undefined, view.from || (view.year === Number(today.slice(0, 4)) ? today : from), view.tab === "journal" ? view.unit : "")}
+            onClick={(e) => view.tab === "plans" ? editPlan({}, e.currentTarget) : onNewEvent(undefined, view.from || (view.year === Number(today.slice(0, 4)) ? today : from), view.tab === "journal" ? view.unit : "")}
           >
             <Icon name="plus" size={17} />
             {view.tab === "plans" ? "Додати тему" : "Запланувати заняття"}
@@ -208,7 +219,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
         </div>
       </div>
       <div className="workspace-section-head">
-        <div className="workspace-segments">
+        <div ref={tabs} className="workspace-segments">
           {[
             ["journal", "Журнал занять"],
             ["plans", "Річний план"],
@@ -481,7 +492,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
                           {p.can_edit && (
                             <button
                               className="text-btn"
-                              onClick={() => setEditingPlan(p)}
+                              onClick={(e) => editPlan(p, e.currentTarget)}
                             >
                               Редагувати
                             </button>
@@ -784,7 +795,10 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           unitListId={unitListId}
           year={view.year}
           initial={editingPlan.id ? editingPlan : undefined}
-          onClose={() => setEditingPlan(null)}
+          onClose={() => {
+            restorePlanFocus();
+            setEditingPlan(null);
+          }}
           onSaved={(year) => {
             if (year !== view.year) setView({ year, from: "", to: "", page: 1 });
             refresh();

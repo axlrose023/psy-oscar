@@ -789,7 +789,7 @@ function Results({
           aria-labelledby="report-rows-heading"
         >
           <div className="workspace-section-head">
-            <h2 id="report-rows-heading" tabIndex={-1} ref={rowsHeading}>
+            <h2 data-reading-key={section} id="report-rows-heading" tabIndex={-1} ref={rowsHeading}>
               {sections[section]}
             </h2>
             <span className="hint report-range">

@@ -624,7 +624,7 @@ export const adaptation = {
     request("PUT", `/adaptation/${period}/extra/${id}`, body),
   meeting: (period, id, body) =>
     post(`/adaptation/${period}/stages/${id}/meetings`, body),
-  queue: (view, offset = 0) => get("/adaptation/queue", { view, offset }),
+  queue: (view, offset = 0, overview) => get("/adaptation/queue", { view, offset, overview }),
   fromEvent: (id) => get(`/adaptation/meetings/${id}`),
   preview: (period, id, form) =>
     get(`/adaptation/${period}/stages/${id}/forms/${form}`),

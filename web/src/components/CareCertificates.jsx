@@ -252,14 +252,19 @@ export default function CareCertificates({ visit, onIssued, disabled, registryRe
 
 const pendingCertificates = () => careCertificates.pending();
 export function CareRegistrationQueue() {
+  const request = useRetryLoad(pendingCertificates);
+  return <CareRegistrationQueueList request={request} />;
+}
+
+export function CareRegistrationQueueList({ request, showEmpty = false }) {
   const location = useLocation();
   const queue = useRef(null);
-  const { data, error, loading, retried, retry } = useRetryLoad(pendingCertificates);
+  const { data, error, loading, retried, retry } = request;
   const rows = data || [];
   useEffect(() => {
     if (location.hash === "#care-registration" && !focusElsewhere(queue.current)) queue.current.focus();
   }, [location.hash, data]);
-  if (!rows.length && !error && !retried && location.hash !== "#care-registration") return null;
+  if (!showEmpty && !rows.length && !error && !retried && location.hash !== "#care-registration") return null;
   return (
     <section className="care-card care-stack" id="care-registration" ref={queue} tabIndex={-1}>
       <h2>Довідки Г.IX до реєстрації</h2>

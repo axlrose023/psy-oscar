@@ -3,11 +3,8 @@ import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import ProcessDay from "./ProcessDay.jsx";
 import { GuideDashboardInvite } from "../help/Guide.jsx";
-import {
-  AdaptationQueue,
-  AdaptationRegister,
-} from "../components/Adaptation.jsx";
-import { useEffect, useState } from "react";
+import DeskQueues, { DeskTools } from "../components/DeskQueues.jsx";
+import { Fragment, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { events, tasks, users } from "../api/index.js";
 import { ACTIVITY_TYPES, TASK_STATUSES } from "../data.js";
@@ -15,8 +12,6 @@ import { StatusBadge } from "../components/StatusBadge.jsx";
 import BrowserNotes from "../components/BrowserNotes.jsx";
 import WorkspaceOrganizer from "../components/WorkspaceOrganizer.jsx";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
-import WorkQueue from "../components/WorkQueue.jsx";
-import { CareRegistrationQueue } from "../components/CareCertificates.jsx";
 
 const DAY_MS = 86400000;
 
@@ -80,6 +75,7 @@ export default function Dashboard(props) {
 function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const navigate = useNavigate();
+  const Queues = workspaceEnabled ? DeskQueues : Fragment;
   const [calendar] = useState(() => {
     const now = new Date();
     const today = new Date(now);
@@ -190,6 +186,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
               todayEvents: today.items || [],
               upcomingEvents: upcoming.items || [],
               stats: {
+                todayTotal: today.total,
                 weekTotal: week.total || 0,
                 weekDone: weekDone.total || 0,
                 overdue: overdue.total || 0,
@@ -278,14 +275,72 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
       </div>
       <GuideDashboardInvite />
       <div className="dash">
+        <DeskTools className="dash-rail" label="Нотатки й дати">
+          <WorkspaceOrganizer userId={currentUser?.id} />
+          <BrowserNotes key={currentUser?.id} userId={currentUser?.id} />
+
+          {/* Дні народження */}
+          <div className="rail-block">
+            <div className="rail-title">
+              <span>Дні народження</span>
+              <b>30 дн.</b>
+            </div>
+            {birthdays === null && (
+              <div
+                style={{
+                  fontSize: 13,
+                  color: "var(--text-faint)",
+                  padding: "8px 0",
+                }}
+              >
+                Завантаження…
+              </div>
+            )}
+            {birthdays?.length === 0 && (
+              <div
+                style={{
+                  fontSize: 13,
+                  color: "var(--text-faint)",
+                  padding: "8px 0",
+                }}
+              >
+                — немає —
+              </div>
+            )}
+            {birthdays?.slice(0, 5).map((b) => {
+              const today = b.days_until === 0;
+              const bd = b.birth_date.split("-");
+              const dayStr = today
+                ? "Сьогодні"
+                : b.days_until === 1
+                  ? "Завтра"
+                  : `${bd[2]}.${bd[1]}`;
+              const age = b.birthday_on ? Number(b.birthday_on.slice(0, 4)) - Number(bd[0]) : null;
+              return (
+                <div key={b.id} className={"bday" + (today ? " today" : "")}>
+                  <div className="bday-when">{dayStr}</div>
+                  <div>
+                    <div className="bday-name">{shortName(b)}</div>
+                    {b.military_rank && (
+                      <div className="bday-meta">{b.military_rank}</div>
+                    )}
+                  </div>
+                  {age !== null && <div className="bday-age">{age} р.</div>}
+                </div>
+              );
+            })}
+          </div>
+        </DeskTools>
         <div className="dash-main">
           {/* Metrics */}
           <div className="metrics">
             <Metric
               label="Сьогодні"
-              value={todayEvents ? todayEvents.length : "…"}
+              value={stats?.todayTotal ?? "…"}
               cap={
-                todayEvents
+                stats && stats.todayTotal > todayEvents.length
+                  ? `показано ${todayEvents.length}`
+                  : todayEvents
                   ? `${todayEvents.filter((e) => e.is_controlled).length} контр.`
                   : "—"
               }
@@ -318,14 +373,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
             />
           </div>
 
-          {workspaceEnabled && (
-            <>
-              <WorkQueue compact />
-              <AdaptationQueue />
-              <AdaptationRegister />
-              <CareRegistrationQueue />
-            </>
-          )}
+          <Queues {...(workspaceEnabled ? { currentUser } : {})}>
           {/* Заходи сьогодні */}
           <GuideSlot goals="work" number={2} target="day.planning"
             action={todayEvents?.length ? "У «Сьогодні» відкрийте потрібний рядок. Для іншої дати натисніть «Календар»."
@@ -333,7 +381,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
           <div className="section-head" style={{ marginTop: 20 }}>
             <h2>Сьогодні · {formatShortDate(calendar.todayIso)}</h2>
             <span className="counter">
-              {formatDayLong(calendar.todayIso)} · {todayEvents?.length ?? "…"}{" "}
+              {formatDayLong(calendar.todayIso)} · {stats?.todayTotal ?? "…"}{" "}
               заходів
             </span>
             <div className="actions">
@@ -403,7 +451,7 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
           {/* Активні задачі */}
           <div className="section-head">
             <h2>Активні задачі</h2>
-            <span className="counter">{activeTasks?.length ?? "…"}</span>
+            <span className="counter">Показано · {activeTasks?.length ?? "…"}</span>
             <div className="actions">
               <button
                 type="button"
@@ -477,65 +525,8 @@ function LegacyDashboard({ onOpenEvent, onOpenTask, currentUser }) {
               );
             })}
           </div>
+          </Queues>
         </div>
-
-        {/* Rail */}
-        <aside className="dash-rail">
-          <WorkspaceOrganizer userId={currentUser?.id} />
-          <BrowserNotes key={currentUser?.id} userId={currentUser?.id} />
-
-          {/* Дні народження */}
-          <div className="rail-block">
-            <div className="rail-title">
-              <span>Дні народження</span>
-              <b>30 дн.</b>
-            </div>
-            {birthdays === null && (
-              <div
-                style={{
-                  fontSize: 13,
-                  color: "var(--text-faint)",
-                  padding: "8px 0",
-                }}
-              >
-                Завантаження…
-              </div>
-            )}
-            {birthdays?.length === 0 && (
-              <div
-                style={{
-                  fontSize: 13,
-                  color: "var(--text-faint)",
-                  padding: "8px 0",
-                }}
-              >
-                — немає —
-              </div>
-            )}
-            {birthdays?.slice(0, 5).map((b) => {
-              const today = b.days_until === 0;
-              const bd = b.birth_date.split("-");
-              const dayStr = today
-                ? "Сьогодні"
-                : b.days_until === 1
-                  ? "Завтра"
-                  : `${bd[2]}.${bd[1]}`;
-              const age = b.birthday_on ? Number(b.birthday_on.slice(0, 4)) - Number(bd[0]) : null;
-              return (
-                <div key={b.id} className={"bday" + (today ? " today" : "")}>
-                  <div className="bday-when">{dayStr}</div>
-                  <div>
-                    <div className="bday-name">{shortName(b)}</div>
-                    {b.military_rank && (
-                      <div className="bday-meta">{b.military_rank}</div>
-                    )}
-                  </div>
-                  {age !== null && <div className="bday-age">{age} р.</div>}
-                </div>
-              );
-            })}
-          </div>
-        </aside>
       </div>
     </>
   );

@@ -3,7 +3,7 @@
 import base64
 import hashlib
 import json
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from datetime import date as Date
 from typing import Literal
 from uuid import UUID
@@ -22,7 +22,7 @@ from app.api.modules.care.routes import private_response, staff
 from app.api.modules.events.calendar_access import peers
 from app.api.modules.events.enums import EventStatus
 from app.api.modules.events.models import Event, EventAssignee
-from app.api.modules.events.schedule import mark_due
+from app.api.modules.events.schedule import due_condition
 from app.api.modules.tasks.models import Task, TaskAssignee
 from app.api.modules.users.gateway import matches_person
 from app.api.modules.users.models import (
@@ -82,6 +82,7 @@ class Day(BaseModel):
     total: int
     page: int
     can_register_basis: bool
+    overdue_total: int
 
 
 async def permitted(uow, user):
@@ -234,8 +235,25 @@ async def workday(
     day = date or kyiv_day()
     covered = await subordinate_ids(db, user, kyiv_day())
     can_register = covered is None or bool(covered - {user.id})
+    own_event = or_(
+        Event.psychologist_id == user.id,
+        Event.assignees.any(EventAssignee.user_id == user.id),
+    )
+    # The same cutoff as the scheduler, including events it hasn't processed yet.
+    # Reading a dashboard must never write history or commit a status change.
+    due = due_condition(datetime.now(UTC))
+    overdue = or_(Event.status == EventStatus.OVERDUE, due)
     result = Day(
-        date=day, page=page, total=0, items=[], can_register_basis=can_register
+        date=day,
+        page=page,
+        total=0,
+        items=[],
+        can_register_basis=can_register,
+        overdue_total=await db.scalar(
+            select(func.count(Event.id)).where(
+                own_event, Event.is_archived.is_(False), overdue
+            )
+        ),
     )
     if view == "tasks":
         visibility = [
@@ -280,12 +298,6 @@ async def workday(
                 )
             )
         return result
-    own_event = or_(
-        Event.psychologist_id == user.id,
-        Event.assignees.any(EventAssignee.user_id == user.id),
-    )
-    if view == "overdue" and await mark_due(db, condition=own_event):
-        await db.commit()
     a = RespondentAssignment
     own_people = select(a.respondent_id).where(
         a.psychologist_id == user.id,
@@ -316,6 +328,7 @@ async def workday(
             Event.start_time,
             Event.activity_type,
             Event.status,
+            due,
             Event.content,
             person.last_name,
             person.first_name,
@@ -342,21 +355,20 @@ async def workday(
         if covered is not None:
             q = q.where(Event.psychologist_id.in_(covered - {user.id}))
     else:
-        q = q.where(
-            or_(
-                Event.psychologist_id == user.id,
-                Event.assignees.any(EventAssignee.user_id == user.id),
-            )
-        )
+        q = q.where(own_event)
         if view == "overdue":
-            q = q.where(Event.status == "overdue")
+            q = q.where(overdue)
         else:
             q = q.where(
                 Event.date.between(
                     day, day + timedelta(days=6) if view == "week" else day
                 )
             )
-    result.total = await db.scalar(select(func.count()).select_from(q.subquery()))
+    result.total = (
+        result.overdue_total
+        if view == "overdue"
+        else await db.scalar(select(func.count()).select_from(q.subquery()))
+    )
     if result.total <= (page - 1) * limit:
         return result
     for (
@@ -365,6 +377,7 @@ async def workday(
         start,
         activity,
         status,
+        is_due,
         content,
         last,
         first,
@@ -387,7 +400,7 @@ async def workday(
                 kind=kind,
                 id=key,
                 label=title or "",
-                state=status,
+                state=EventStatus.OVERDUE if is_due else status,
                 due_on=when,
                 start=start.strftime("%H:%M") if start else None,
                 source=activity,

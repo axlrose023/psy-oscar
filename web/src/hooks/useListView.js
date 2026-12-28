@@ -24,7 +24,7 @@ export function useUrlParams() {
   });
   const params = useMemo(() => new URLSearchParams(search), [search]);
   // change() gets the latest parameters and edits them in place. It also runs while rendering.
-  const edit = useCallback((change, state) => {
+  const edit = useCallback((change, state, { replace = true } = {}) => {
     const latest = writing.get(router) ?? router?.state.location ?? rendered;
     const next = new URLSearchParams(latest.search);
     // The router has already left this page, so the filter would land on another one.
@@ -39,7 +39,7 @@ export function useUrlParams() {
     async function write() {
       if (router) writing.set(router, target);
       try {
-        await navigate("?" + target.search, { replace: true, preventScrollReset: true, state: target.state });
+        await navigate("?" + target.search, { replace, preventScrollReset: true, state: target.state });
       } finally {
         if (router && writing.get(router) === target) writing.delete(router);
       }
@@ -58,7 +58,7 @@ export function useUrlParams() {
 // URL is the source of truth, including Back and opening/closing a dossier.
 // Typing shows at once and asks the server after a pause: meanwhile `applied` keeps the previous
 // filters. Any other change, Reset or Back does not wait and takes the typed text along.
-export default function useListView(prefix, defaults) {
+export default function useListView(prefix, defaults, onWrite) {
   const [params, edit] = useUrlParams();
   const field = (key) => (prefix ? `${prefix}_${key}` : key);
   const read = (source) => Object.fromEntries(
@@ -86,6 +86,7 @@ export default function useListView(prefix, defaults) {
     return () => clearTimeout(timer);
   }, [typed]);
   const write = (patch, state) => edit((next) => {
+    onWrite?.(next);
     const changes = typeof patch === "function" ? patch(read(next)) : patch;
     for (const [key, value] of Object.entries(changes)) {
       if (value === defaults[key] || value === "" || value == null)

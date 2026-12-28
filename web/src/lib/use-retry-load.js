@@ -20,6 +20,9 @@ export default function useRetryLoad(load) {
   const current = response?.load === load && response.attempt === attempt ? response : null;
   return {
     data: current?.data,
+    // Display-only during a retry of the same source. A rejection replaces
+    // the response, so even a further retry cannot revive a refused value.
+    lastSuccess: response?.load === load ? response.data : undefined,
     error: current?.error || "",
     loading: !current,
     retried: attempt > 0,

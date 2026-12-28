@@ -53,6 +53,7 @@ beforeEach(() => {
   vi.spyOn(users, "respondentFilters").mockResolvedValue({ departments: [], psychologists: [] });
   vi.spyOn(users, "birthdays").mockResolvedValue([]);
   vi.spyOn(adaptation, "pending").mockResolvedValue([]);
+  vi.spyOn(adaptation, "queue").mockResolvedValue({ items: [], more: false, overdue_total: 0 });
   vi.spyOn(careCertificates, "pending").mockResolvedValue([]);
   vi.spyOn(questionnaires, "list").mockResolvedValue({ items: [], total: 0 });
   vi.spyOn(tasks, "worklist").mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50, groups: {}, statuses: {} });
@@ -126,9 +127,56 @@ it("keeps the changes of two lists on one page", async () => {
   await screen.findByText(/На цю дату записів немає/);
   await act(async () => {
     button("Тиждень").click();
-    button(/^Оцінені/).click();
+    button(/^Тестування/).click();
   });
-  await waitFor(() => expect(query(router)).toEqual({ view: "week", queue_view: "reviewed" }));
+  await userEvent.click(button(/^Оцінені/));
+  await waitFor(() => expect(query(router)).toEqual({ desk: "tests", view: "week", queue_view: "reviewed" }));
+  expect(screen.queryByText("Тиждень")).toBeNull();
+  await act(() => router.navigate(-1));
+  expect(button("Тиждень").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("button", { name: /^Оцінені/ })).toBeNull();
+});
+
+it("uses whole-queue totals, keeps a legacy link on the tests panel and returns to the opened row", async () => {
+  vi.mocked(tasks.worklist).mockResolvedValue({ total: 21, items: [] });
+  const day = vi.spyOn(workspace, "day").mockResolvedValue({ items: [], total: 0, overdue_total: 17 });
+  vi.mocked(workflow.queue).mockImplementation(async ({ view }) => ({
+    items: [{ id: "try1", title: "Приклад", respondent_name: "Олена", status: "scored" }],
+    counts: { pending: 12, reviewed: 1, in_progress: 0, assigned: 0 },
+    total: view === "pending" ? 12 : 1,
+  }));
+  const router = open(<ProcessDay currentUser={currentUser} />, ["/?date=2026-12-01&queue_view=reviewed"], "/");
+  await row(/Олена.*Приклад/);
+  expect(button(/Моя робота.*17/)).toBeTruthy();
+  expect(button(/Тестування.*12/).getAttribute("aria-pressed")).toBe("true");
+  expect(careCertificates.pending).not.toHaveBeenCalled();
+  expect(adaptation.pending).not.toHaveBeenCalled();
+  await userEvent.click(button(/^Очікують висновку/));
+  await waitFor(() => expect(query(router)).toEqual({ date: "2026-12-01", desk: "tests" }));
+  expect(day).toHaveBeenCalledOnce();
+  expect(screen.getByRole("link", { name: /Задачі.*21/ }).getAttribute("href")).toBe("/tasks?group=overdue");
+  expect(tasks.worklist).toHaveBeenCalledOnce();
+  expect(workflow.queue).toHaveBeenCalledTimes(2);
+  await userEvent.click(button(/Олена.*Приклад/));
+  expect(router.state.location.state.returnTo).toBe("/?date=2026-12-01&desk=tests");
+  await act(() => router.navigate(-1));
+  await waitFor(() => expect(document.activeElement).toBe(button(/Олена.*Приклад/)));
+});
+
+it("keeps both registrar destinations available, including an old return hash and empty queues", async () => {
+  vi.spyOn(workspace, "day").mockResolvedValue({ items: [], total: 0, overdue_total: 0 });
+  const user = { ...currentUser, role: "psychologist", calendar_registrar: true };
+  const router = open(<ProcessDay currentUser={user} />, ["/?desk=work#care-registration"], "/");
+  await screen.findByText("Довідок до реєстрації немає.");
+  expect(button(/^Довідки Г.IX.*0/).getAttribute("aria-pressed")).toBe("true");
+  await userEvent.click(button(/^Довідки адаптації.*0/));
+  expect(router.state.location.hash).toBe("");
+  expect(query(router)).toEqual({ desk: "register" });
+  expect(screen.getByText("Довідок до реєстрації немає.")).toBeTruthy();
+  await act(() => router.navigate(-1));
+  expect(screen.getByRole("heading", { name: "Довідки Г.IX до реєстрації" })).toBeTruthy();
+  expect(careCertificates.pending).toHaveBeenCalledOnce();
+  expect(adaptation.pending).toHaveBeenCalledOnce();
 });
 
 it("keeps both report sections that are switched off together", async () => {
@@ -299,49 +347,41 @@ function layout(sizes, view = 600) {
   vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockImplementation(() => 100 + sizes.rows);
 }
 
-it("reserves the tallest result, not the height that a held scroll has added", () => {
+it.each([false, true])("releases the old height immediately, reduced motion %s", (reduced) => {
+  vi.stubGlobal("matchMedia", () => ({ matches: reduced }));
   const sizes = { rows: 400, width: 700 };
   layout(sizes);
-  const view = (pending, reserve = true) => <StableResults label="Записи" reserve={reserve} pending={pending}><p data-rows>Рядки</p></StableResults>;
+  const view = (pending) => <StableResults label="Записи" keepRows pending={pending}><p>{sizes.rows}</p></StableResults>;
   const { rerender } = render(view(false));
   const region = screen.getByRole("group", { name: "Записи" });
-  const reserved = () => region.style.getPropertyValue("--reserved-height");
-  const show = (next, reserve) => { rerender(view(true, reserve)); Object.assign(sizes, next); rerender(view(false, reserve)); };
-  expect(reserved()).toBe("400px");
-  show({ rows: 60, stretched: 900 });
-  expect(reserved()).toBe("400px");
-  show({ rows: 900 }, false);
-  expect(reserved()).toBe("400px");
-  show({ rows: 80, stretched: 0, width: 300 });
-  expect(reserved()).toBe("80px");
+  rerender(view(true));
+  expect(screen.getByText("400").closest("[inert]")).toBeTruthy();
+  sizes.rows = 60;
+  rerender(view(false));
+  expect(screen.getByText("60")).toBeTruthy();
+  expect(region.style.getPropertyValue("--settled-height")).toBe("60px");
+  expect(region.style.getPropertyValue("--reserved-height")).toBe("");
 });
 
-it.each([["a shorter result", 400, 100, false, true], ["a longer result", 100, 400, false, false], ["reduced motion", 400, 100, true, false]])(
-  "closes the gap under a list gradually only when it should: %s", (_, from, to, reduced, moves) => {
-    vi.stubGlobal("matchMedia", (query) => ({ matches: reduced && query.includes("reduced-motion") }));
-    const cancel = vi.fn(), animate = vi.fn(() => ({ cancel }));
-    HTMLElement.prototype.animate = animate;
-    try {
-      const view = (rows, pending) => {
-        layout({ rows, width: 300 });
-        return <StableResults reserve keepRows pending={pending}><p data-rows>{pending ? "" : rows}</p></StableResults>;
-      };
-      const { rerender } = render(view(from, false));
-      rerender(view(from, true));
-      expect(animate).not.toHaveBeenCalled();
-      rerender(view(to, false));
-      // The new rows never wait for the movement.
-      expect(screen.getByText(String(to))).toBeTruthy();
-      if (!moves) return expect(animate).not.toHaveBeenCalled();
-      expect(animate).toHaveBeenCalledExactlyOnceWith({ minHeight: [from + "px", to + "px"] }, expect.objectContaining({ duration: 200 }));
-      expect(cancel).not.toHaveBeenCalled();
-      // The next request takes over at once.
-      rerender(view(to, true));
-      expect(cancel).toHaveBeenCalledOnce();
-    } finally {
-      delete HTMLElement.prototype.animate;
-    }
-  });
+it.each([["events", 360], ["visits", 200]])("tracks only an unchanged report heading on commit to %s", (key, scroll) => {
+  const view = (pending, section) => <main className="content">
+    <StableResults pastEnd="Кінець" pending={pending}>
+      <h2 data-reading-key={section}>Розділ</h2>
+    </StableResults>
+  </main>;
+  const { container, rerender } = render(view(true, "events"));
+  const scroller = container.firstChild, list = scroller.firstChild;
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600 });
+  list.getBoundingClientRect = () => ({ top: -100, bottom: 950 });
+  const heading = screen.getByText("Розділ");
+  heading.getBoundingClientRect = () => {
+    const top = (list.hasAttribute("aria-busy") ? 290 : 450) - scroller.scrollTop;
+    return { top, bottom: top + 40 };
+  };
+  scroller.scrollTop = 200;
+  rerender(view(false, key));
+  expect(scroller.scrollTop).toBe(scroll);
+});
 
 it("holds the scroll of the day queue when a shorter list arrives", async () => {
   vi.spyOn(workspace, "day").mockResolvedValue({ items: records(5), total: 5 });
@@ -465,4 +505,137 @@ it("restores the scroll of a page only when its lists have loaded", async () => 
   } finally {
     delete HTMLElement.prototype.scrollTo;
   }
+});
+
+it("ignores fractional observer feedback without rounding away the first floor or keeping it after scrolling up", () => {
+  const observers = [];
+  vi.stubGlobal("ResizeObserver", class {
+    constructor(measure) { this.measure = measure; }
+    observe(node) { if (node.matches(".content")) observers.push(this.measure); }
+    disconnect() {}
+  });
+  render(<main className="content"><StableResults holdScroll><p>Записи</p></StableResults></main>);
+  const scroller = screen.getByRole("main"), box = scroller.querySelector(".stable-results");
+  Object.defineProperties(scroller, { clientHeight: { value: 600 }, scrollHeight: { value: 800 } });
+  scroller.scrollTop = 200;
+  let height = 397.8;
+  box.getBoundingClientRect = () => ({ height });
+  const writes = vi.spyOn(box.style, "setProperty");
+  expect(observers).toHaveLength(1);
+  observers[0]();
+  for (height of [397, 397.4, 397.6, 397.8, 398.2, 396.794, 397.8]) observers[0]();
+  expect(writes).toHaveBeenCalledOnce();
+  expect(box.style.getPropertyValue("--scroll-floor")).toBe("397.8px");
+  height = 420.5;
+  observers[0]();
+  expect(box.style.getPropertyValue("--scroll-floor")).toBe("420.5px");
+  scroller.scrollTop = 150;
+  fireEvent.scroll(scroller);
+  expect(box.style.getPropertyValue("--scroll-floor")).toBe("372.5px");
+  // WebKit at 200% may shift half a CSS pixel even when scrollTop and
+  // the current height are both returned as integers.
+  vi.stubGlobal("devicePixelRatio", 2);
+  height = 420;
+  scroller.scrollTop = 100;
+  fireEvent.scroll(scroller);
+  expect(box.style.getPropertyValue("--scroll-floor")).toBe("322px");
+  scroller.scrollTop = 0;
+  fireEvent.scroll(scroller);
+  expect(box.style.getPropertyValue("--scroll-floor")).toBe("0px");
+});
+
+it.each([403, 404, 503])("marks previous desk totals only during the same read scope and drops them on %i", async (status) => {
+  const day = vi.spyOn(workspace, "day").mockResolvedValue({ items: [], total: 0, overdue_total: 17 });
+  const tests = vi.mocked(workflow.queue).mockResolvedValue({ items: [], counts: { pending: 0 }, total: 0 });
+  open(<ProcessDay currentUser={currentUser} />, ["/"], "/");
+  const work = await row(/Моя робота.*17/);
+  const testing = button(/Тестування.*0/);
+  const fail = Object.assign(new Error("Помилка черги"), { status });
+  for (const [api, tab, filter, old, result] of [
+    [day, work, "Тиждень", "17", { items: [], total: 0, overdue_total: 8 }],
+    [tests, testing, /^Оцінені/, "0", { items: [], total: 0, counts: { pending: 8 } }],
+  ]) {
+    const first = Promise.withResolvers(), second = Promise.withResolvers();
+    api.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await userEvent.click(tab);
+    await userEvent.click(button(filter));
+    const number = tab.querySelector("b");
+    expect(number.getAttribute("aria-busy")).toBe("true");
+    expect(number.title).toMatch(/Оновлення/);
+    expect(number.textContent.endsWith(old)).toBe(true);
+    await act(async () => { first.reject(fail); });
+    expect(tab.textContent).toContain("Не завантажено");
+    expect(tab.querySelector("b")).toBeNull();
+    await userEvent.click(within(document.querySelector(".desk-panel")).getByRole("button", { name: "Повторити" }));
+    expect(tab.querySelector("b").textContent).toBe("…");
+    await act(async () => { second.resolve(result); });
+    expect(tab.querySelector("b").textContent).toBe("8");
+  }
+});
+
+it("retries only the missing tasks total without taking focus on completion", async () => {
+  vi.spyOn(workspace, "day").mockResolvedValue({ items: [], total: 0, overdue_total: 7 });
+  const second = Promise.withResolvers();
+  vi.mocked(tasks.worklist).mockRejectedValueOnce(new Error("Збій")).mockReturnValueOnce(second.promise);
+  open(<ProcessDay currentUser={currentUser} />, ["/"], "/");
+  const retry = await row("Повторити завантаження задач");
+  const link = screen.getByRole("link", { name: /Задачі.*Не завантажено/ });
+  retry.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(document.activeElement).toBe(link);
+  const work = button(/Моя робота.*7/);
+  work.focus();
+  await act(async () => { second.resolve({ total: 13 }); });
+  expect(document.activeElement).toBe(work);
+  expect(link.textContent).toContain("13");
+  expect(tasks.worklist).toHaveBeenCalledTimes(2);
+  expect(workspace.day).toHaveBeenCalledOnce();
+});
+
+it("reads only the authorized adaptation aggregate until opened, shares the full queue total and clears it after denial", async () => {
+  vi.spyOn(workspace, "day").mockResolvedValue({ items: [], total: 0, overdue_total: 7 });
+  const read = vi.mocked(adaptation.queue).mockResolvedValueOnce({ overdue_total: 26 })
+    .mockResolvedValueOnce({ items: [], more: false, overdue_total: 27 })
+    .mockRejectedValueOnce(Object.assign(new Error("Немає доступу"), { status: 403 }));
+  open(<ProcessDay currentUser={currentUser} />, ["/"], "/");
+  const stages = await row(/Строки адаптації.*26/);
+  expect(read).toHaveBeenCalledWith("all", 0, "only");
+  await userEvent.click(stages);
+  await row(/Строки адаптації.*27/);
+  expect(read).toHaveBeenLastCalledWith("all", 0, "include");
+  await userEvent.click(button(/^Моя робота/));
+  expect(read).toHaveBeenCalledTimes(2);
+  await userEvent.click(stages);
+  await row(/Строки адаптації.*Не завантажено/);
+  expect(stages.querySelector("b")).toBeNull();
+  await userEvent.click(within(document.querySelector(".desk-panel")).getByRole("button", { name: "Повторити" }));
+  await row(/Строки адаптації.*0/);
+});
+
+it.each([401, 403, 404, 503])("keeps the task number while refreshing after a save, clears it on %i and ignores late replies", async (status) => {
+  vi.spyOn(workspace, "day").mockResolvedValue({ items: [], total: 0, overdue_total: 9 });
+  const late = Promise.withResolvers(), denied = Promise.withResolvers(), retry = Promise.withResolvers();
+  const load = vi.mocked(tasks.worklist).mockResolvedValueOnce({ total: 3, items: [] })
+    .mockReturnValueOnce(late.promise).mockReturnValueOnce(denied.promise).mockReturnValueOnce(retry.promise);
+  open(<ProcessDay currentUser={currentUser} />, ["/"], "/");
+  const link = await screen.findByRole("link", { name: /Задачі.*3/ });
+  const refresh = () => act(async () => { window.dispatchEvent(new Event("oscar:day-updated")); });
+  link.focus();
+  await refresh();
+  expect(link.querySelector("b").textContent).toBe("3");
+  expect(link.querySelector("b").getAttribute("aria-busy")).toBe("true");
+  expect(link.textContent).toContain("Оновлення · попереднє значення");
+  expect(document.activeElement).toBe(link);
+  await refresh();
+  await act(async () => { denied.reject(Object.assign(new Error("Збій"), { status })); });
+  expect(link.querySelector("b")).toBeNull();
+  expect(link.textContent).toContain("Не завантажено");
+  await userEvent.click(button("Повторити завантаження задач"));
+  expect(link.querySelector("b").textContent).toBe("…");
+  await act(async () => { retry.resolve({ total: 0 }); });
+  await act(async () => { late.resolve({ total: 97 }); });
+  expect(link.querySelector("b").textContent).toBe("0");
+  expect(link.querySelector("b").hasAttribute("aria-busy")).toBe(false);
+  expect(load).toHaveBeenCalledTimes(4);
+  expect(load).toHaveBeenLastCalledWith({ group: "overdue", view: "list" });
 });

@@ -3,7 +3,7 @@ import json
 from datetime import UTC, date, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, update
+from sqlalchemy import and_, func, select, update
 
 from app.api.common.dates import kyiv_day
 from app.api.modules.events.enums import ActivityType, EventStatus
@@ -121,14 +121,17 @@ STATE_NAMES = {
 }
 
 
-async def mark_due(db, instant=None, condition=None):
-    instant = instant or datetime.now(UTC)
-    stmt = update(Event).where(
+def due_condition(instant):
+    return and_(
         Event.is_controlled.is_(True),
         Event.is_archived.is_(False),
         Event.execution_deadline <= instant,
         Event.status.in_(DUE_STATES),
     )
+
+
+async def mark_due(db, instant=None, condition=None):
+    stmt = update(Event).where(due_condition(instant or datetime.now(UTC)))
     if condition is not None:
         stmt = stmt.where(condition)
     ids = list(

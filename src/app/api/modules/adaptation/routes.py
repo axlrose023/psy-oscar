@@ -531,6 +531,7 @@ async def queue(
     user: User = staff,
     view: Literal["all", "due", "overdue", "future", "provisional"] = "all",
     offset: int = Query(0, ge=0),
+    overview: Literal["only", "include"] | None = None,
 ):
     today = kyiv_day()
     db = uow.session
@@ -564,6 +565,15 @@ async def queue(
             visible_period(user, today),
         )
     )
+    summary = {}
+    if overview:
+        # Count stages before the selected view and offset, with exactly the
+        # queue's visibility, calendar and completion rules. No person payload.
+        summary["overdue_total"] = await db.scalar(
+            q.with_only_columns(func.count(stage.id)).where(state == "overdue")
+        )
+        if overview == "only":
+            return summary
     if view != "all":
         q = q.where(state == view)
     rows = (await db.execute(
@@ -576,6 +586,7 @@ async def queue(
             for pid, sid, ordinal, person, first, last, current in rows[:20]
         ],
         "more": len(rows) > 20,
+        **summary,
     }
 
 

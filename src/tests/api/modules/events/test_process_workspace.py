@@ -1,7 +1,10 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from app.api.common.dates import kyiv_day
+from app.api.modules.events.models import Event, EventAssignee, EventHistory
 from app.api.modules.users.enums import UserRole
 from app.settings import get_config
 from tests.fixtures.users.admin import _create_user
@@ -247,3 +250,71 @@ async def test_private_draft_is_versioned_and_never_completes_the_visit(
     assert written.status_code == 200
     assert (await client.get(url, headers=headers)).json()["fields"] == {}
     assert (await client.put(url, headers=headers, json=body)).status_code == 409
+
+
+async def test_overdue_summary_matches_visible_queue_without_writes(
+    client, uow, monkeypatch
+):
+    owner, headers = await new_psychologist(uow, client, "overview-owner")
+    peer, denied = await new_psychologist(uow, client, "overview-peer")
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "workspace_processes_enabled", True)
+    monkeypatch.setattr(cfg, "workspace_process_users", {owner.id})
+    now = datetime.now(UTC)
+    today = kyiv_day()
+
+    def event(status, *, author=owner, archived=False, controlled=True, days=-1):
+        return Event(
+            activity_type="aid",
+            date=today,
+            execution_deadline=now + timedelta(days=days),
+            status=status,
+            is_controlled=controlled,
+            is_archived=archived,
+            psychologist_id=author.id,
+            created_by_id=author.id,
+        )
+
+    visible = [
+        event("draft"),
+        event("planned"),
+        event("postponed", author=peer),
+        event("overdue", controlled=False),
+    ]
+    hidden = [
+        event("planned", author=peer),
+        event("completed"),
+        event("cancelled"),
+        event("planned", days=1),
+        event("planned", controlled=False),
+        event("overdue", archived=True),
+    ]
+    db = uow.session
+    db.add_all(visible + hidden)
+    await db.flush()
+    db.add_all([EventAssignee(event_id=e.id, user_id=owner.id) for e in visible[1:3]])
+    await db.commit()
+    path = "/workspace/day"
+    assert (await client.get(path, headers=denied)).status_code == 403
+    for view in ["day", "week", "tasks", "overdue", "overdue"]:
+        response = await client.get(
+            path, headers=headers, params={"view": view, "limit": 1}
+        )
+        assert response.status_code == 200, response.text
+        data = response.json()
+        assert data["overdue_total"] == len(visible)
+        if view == "overdue":
+            assert data["total"] == len(visible)
+            assert len(data["items"]) == 1
+
+    rows = (await client.get(path + "?view=overdue", headers=headers)).json()["items"]
+    assert {row["id"] for row in rows} == {str(e.id) for e in visible}
+    assert {row["state"] for row in rows} == {"overdue"}
+    ids = [event.id for event in visible + hidden]
+    assert not await db.scalar(
+        select(EventHistory.id).where(EventHistory.event_id.in_(ids))
+    )
+    assert (
+        await db.scalar(select(Event.status).where(Event.id == visible[1].id))
+        == "planned"
+    )

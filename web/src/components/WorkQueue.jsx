@@ -1,19 +1,11 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
+import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
 import { useLocation, useNavigate } from "react-router-dom";
-import { workflow } from "../api/index.js";
 import Icon from "./Icon.jsx";
-import { readErrorMessage } from "../lib/request-errors.js";
-import FilterLoading from "./FilterLoading.jsx";
 import StableResults from "./StableResults.jsx";
-import useListView, { useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
+import useWorkQueue, { views } from "../hooks/useWorkQueue.js";
 import { attemptWorkPath, isActiveAttempt } from "../lib/test-labels.js";
 
-const views = [
-  ["pending", "Очікують висновку"],
-  ["in_progress", "Продовжити"],
-  ["assigned", "Призначені"],
-  ["reviewed", "Оцінені"],
-];
 function EmptyQueue({ counts, view }) {
   return (
     <p className="workspace-empty">
@@ -25,36 +17,26 @@ function EmptyQueue({ counts, view }) {
   );
 }
 
-export default function WorkQueue({ respondentId, compact = false }) {
+export default function WorkQueue(props) {
+  const queue = useWorkQueue(props);
+  return <TestingQueue queue={queue} />;
+}
+
+export function TestingQueue({ queue }) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [filters, setFilters] = useListView("queue", { view: "pending", page: 1 });
-  const { page } = filters;
-  const view = views.some(([id]) => id === filters.view) ? filters.view : "pending";
-  const [response, setResponse] = useState(null), [retry, setRetry] = useState(0);
-  const requestKey = useReadKey(JSON.stringify([view, page, respondentId, compact, retry]));
-  const current = response?.key === requestKey ? response : null;
-  const data = current?.data;
-  const counts = response?.respondentId === respondentId ? response?.data?.counts : null;
-  const error = current?.error;
-  useEffect(() => {
-    const controller = new AbortController();
-    workflow
-      .queue({
-        view,
-        page,
-        page_size: compact ? 5 : 10,
-        respondent_id: respondentId,
-      }, controller.signal)
-      .then((d) => {
-        if (!controller.signal.aborted) setResponse({ key: requestKey, respondentId, view, data: d });
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setResponse({ key: requestKey, respondentId, error: readErrorMessage(e) });
-      });
-    return () => controller.abort();
-  }, [view, page, respondentId, compact, requestKey]);
-  useLastAvailablePage(page, data?.total, compact ? 5 : 10, setFilters);
+  const { respondentId, compact, page, view, setFilters, data, counts, error, pending, previous, retry } = queue;
+  const [opened, remember] = useOpenedRow();
+  const returning = useRef(opened || location.state?.focusAttempt);
+  const list = useRef(null);
+  useLayoutEffect(() => {
+    if (pending) return;
+    const id = returning.current;
+    returning.current = null;
+    if (!id || !list.current || focusElsewhere(list.current)) return;
+    const index = data.items.findIndex((item) => item.id === id);
+    list.current.children[index]?.focus({ preventScroll: true });
+  }, [data, pending]);
   return (
     <section className="workspace-queue" aria-label="Робоча черга психолога">
       <div className="workspace-section-head">
@@ -86,41 +68,38 @@ export default function WorkQueue({ respondentId, compact = false }) {
             }}
           >
             {label}
-            <span aria-hidden={!current || undefined}>{counts?.[id] ?? "—"}</span>
+            <span aria-hidden={pending || undefined}>{counts?.[id] ?? "—"}</span>
           </button>
         ))}
       </div>
-      <StableResults label="Черга тестувань" holdScroll reserve={compact} scope={respondentId} keepRows={response?.data?.items.length} pending={!current} className="queue-results">
+      <StableResults label="Черга тестувань" holdScroll scope={respondentId} keepRows={!!previous?.data} summary={data ? `Усього · ${data.total}` : ""} pending={pending} className="queue-results">
       {error ? (
         <p className="ef-error" role="alert">
           {error}{" "}
-          <button data-results-nav className="text-btn" onClick={() => setRetry((n) => n + 1)}>
+          <button data-results-nav className="text-btn" onClick={retry}>
             Повторити
           </button>
         </p>
-      ) : !data ? (
-        <FilterLoading empty={counts && response.data.total === 0 && <EmptyQueue counts={counts} view={response.view} />}>
-          Завантаження черги…
-        </FilterLoading>
-      ) : !data.items.length ? (
+      ) : !data ? null : !data.items.length ? (
         <EmptyQueue counts={data.counts} view={view} />
       ) : (
-        <div className="workspace-queue-list">
+        <div className="workspace-queue-list" ref={list}>
           {data.items.map((a) => (
             <button
               key={a.id}
               className="workspace-queue-row"
-              onClick={() =>
+              onClick={() => {
+                remember(a.id);
                 navigate(
                   attemptWorkPath(a) + (view === "pending" ? "?section=conclusion" : ""),
                   {
                     state: {
                       returnTo: location.pathname + location.search,
-                      returnState: location.state,
+                      returnState: { ...location.state, focusAttempt: a.id },
                     },
                   },
-                )
-              }
+                );
+              }}
             >
               <span className="workspace-row-icon">
                 <Icon name={view === "pending" ? "edit" : "survey"} />

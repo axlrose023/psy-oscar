@@ -150,6 +150,8 @@ async def test_period_calendar_revisions_and_frozen_document(
         )
     ).json()
     assert any(row["id"] == two["id"] for row in provisional["items"])
+    overview = "/adaptation/queue?overview=only"
+    assert (await client.get(overview, headers=psych)).json() == {"overdue_total": 0}
     assert (
         routes.status(date(2020, 1, 1), date(2020, 1, 2), None, standard=False)
         == "overdue"
@@ -167,6 +169,8 @@ async def test_period_calendar_revisions_and_frozen_document(
         await client.get("/adaptation/queue", headers=psych, params={"view": "overdue"})
     ).json()
     assert any(row["id"] == two["id"] for row in q["items"])
+    assert set(q) == {"items", "more"}
+    assert (await client.get(overview, headers=psych)).json() == {"overdue_total": 1}
     f = await client.post(
         stage + "/scans",
         headers=psych,
@@ -310,3 +314,71 @@ async def test_period_calendar_revisions_and_frozen_document(
     assert (await client.get("/events/" + event, headers=psych)).json()[
         "respondent_name"
     ] is None
+
+
+@pytest.mark.asyncio
+async def test_adaptation_overview_uses_full_authorised_queue(
+    client,
+    uow,
+    user,
+    psychologist_user,
+    respondent_user,
+    authenticated_user,
+    authenticated_psychologist,
+    monkeypatch,
+):
+    from app.api.modules.adaptation.models import AdaptationPeriod, AdaptationStage
+    from app.settings import get_config
+
+    cfg = get_config()
+    monkeypatch.setattr(cfg, "care_leaders", {user.id})
+    head = {"Authorization": "Bearer " + authenticated_user["access_token"]}
+    psych = {"Authorization": "Bearer " + authenticated_psychologist["access_token"]}
+    db = uow.session
+    for closed in (True, False):
+        period = AdaptationPeriod(
+            respondent_id=respondent_user.id,
+            psychologist_id=psychologist_user.id,
+            basis="Тест",
+            first_contract=False,
+            closed=closed,
+            revision=1,
+            history=[],
+        )
+        db.add(period)
+        await db.flush()
+        for ordinal in range(1, 30):
+            db.add(
+                AdaptationStage(
+                    period_id=period.id,
+                    ordinal=ordinal,
+                    reason="Тест",
+                    revision=1,
+                    starts=date(2020, 1, 1),
+                    ends=date(2020, 1, 31),
+                    completed=date(2020, 1, 2) if ordinal == 29 else None,
+                    notes={},
+                    history=[],
+                )
+            )
+    await db.commit()
+    path = "/adaptation/queue"
+    summary = path + "?overview=only"
+    # Being responsible without a current assignment is insufficient.
+    assert (await client.get(summary, headers=psych)).json() == {"overdue_total": 0}
+    assert (await client.get(summary, headers=head)).json() == {"overdue_total": 26}
+    for view, offset, size in [
+        ("overdue", 0, 20),
+        ("overdue", 20, 6),
+        ("future", 0, 0),
+    ]:
+        response = await client.get(
+            path,
+            headers=head,
+            params={"view": view, "offset": offset, "overview": "include"},
+        )
+        data = response.json()
+        assert data["overdue_total"] == 26
+        assert len(data["items"]) == size
+    monkeypatch.setattr(cfg, "care_leaders", set())
+    assert (await client.get(summary, headers=head)).json() == {"overdue_total": 0}
