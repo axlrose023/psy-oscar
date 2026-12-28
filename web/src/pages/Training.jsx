@@ -99,11 +99,16 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
     retry,
   ]));
   const current = loaded?.scope === scope ? loaded : null;
-  const planTrigger = useRef(null);
-  const restorePlanFocus = useRetryFocus(!editingPlan && !!current, () =>
-    planTrigger.current?.isConnected ? planTrigger.current : tabs.current?.querySelector("[aria-pressed=true]"));
+  const selected = params.get("event");
+  const sessionOpen = selected && selected !== openCalendarEventId;
+  const drawerTrigger = useRef(null);
+  const restoreDrawerFocus = useRetryFocus(!editingPlan && !materialPlan && !sessionOpen && !!current, () => {
+    const trigger = drawerTrigger.current;
+    drawerTrigger.current = null;
+    return trigger?.isConnected ? trigger : tabs.current?.querySelector("[aria-pressed=true]");
+  });
   function editPlan(plan, trigger) {
-    planTrigger.current = trigger;
+    drawerTrigger.current = trigger;
     setEditingPlan(plan);
   }
   const error = current?.error;
@@ -112,7 +117,6 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
   const sessions = current && sessionData;
   const plans = current && planData;
   const report = view.tab === "report" ? current?.data : null;
-  const selected = params.get("event");
   const { state } = useLocation();
   const returnReport = state?.fromReport && safeReturn(state.returnTo, null);
   const trainingReturn = returnReport || safeReturn(state?.trainingReturn, null);
@@ -123,6 +127,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
         : state.returnState });
       return;
     }
+    if (drawerTrigger.current) restoreDrawerFocus();
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
@@ -204,17 +209,19 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
               : "У журналі заплануйте заняття, у річному плані додайте тему, у звіті звірте години."} />
           <button
             className="btn ghost"
+            tabIndex={0}
             onClick={openSchedule}
           >
             Розклад
           </button>
           <button
-            className="btn primary"
+            className="btn primary training-add"
+            tabIndex={0}
             data-guide="training.add"
             onClick={(e) => view.tab === "plans" ? editPlan({}, e.currentTarget) : onNewEvent(undefined, view.from || (view.year === Number(today.slice(0, 4)) ? today : from), view.tab === "journal" ? view.unit : "")}
           >
-            <Icon name="plus" size={17} />
-            {view.tab === "plans" ? "Додати тему" : "Запланувати заняття"}
+            <span aria-hidden={view.tab !== "plans"}><Icon name="plus" size={17} />Додати тему</span>
+            <span aria-hidden={view.tab === "plans"}><Icon name="plus" size={17} />Запланувати заняття</span>
           </button>
         </div>
       </div>
@@ -227,6 +234,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           ].map(([id, label]) => (
             <button
               key={id}
+              tabIndex={0}
               className={view.tab === id ? "active" : ""}
               data-guide={"training." + id}
               aria-pressed={view.tab === id}
@@ -397,13 +405,14 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
                       <td data-label="Облік">
                         <button
                           className="btn ghost small"
-                          onClick={() =>
+                          onClick={(e) => {
+                            drawerTrigger.current = e.currentTarget;
                             setParams((previous) => {
                               const next = new URLSearchParams(previous);
                               next.set("event", r.id);
                               return next;
-                            })
-                          }
+                            });
+                          }}
                         >
                           {r.recorded || r.status === "cancelled" ? "Переглянути" : "Внести облік"}
                         </button>
@@ -484,7 +493,10 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
                           {p.can_read_materials && (
                             <button
                               className="text-btn"
-                              onClick={() => setMaterialPlan(p)}
+                              onClick={(e) => {
+                                drawerTrigger.current = e.currentTarget;
+                                setMaterialPlan(p);
+                              }}
                             >
                               Матеріали
                             </button>
@@ -776,7 +788,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           </div>
         ))}
       </StableResults>
-      {selected && selected !== openCalendarEventId && (
+      {sessionOpen && (
         <TrainingSessionForm
           unitListId={unitListId}
           key={selected}
@@ -788,7 +800,10 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
         />
       )}
       {materialPlan && (
-        <Materials plan={materialPlan} onClose={() => setMaterialPlan(null)} />
+        <Materials plan={materialPlan} onClose={() => {
+          restoreDrawerFocus();
+          setMaterialPlan(null);
+        }} />
       )}
       {editingPlan && (
         <TrainingPlanForm
@@ -796,7 +811,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           year={view.year}
           initial={editingPlan.id ? editingPlan : undefined}
           onClose={() => {
-            restorePlanFocus();
+            restoreDrawerFocus();
             setEditingPlan(null);
           }}
           onSaved={(year) => {

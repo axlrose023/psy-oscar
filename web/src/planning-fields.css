@@ -135,8 +135,25 @@ body[data-theme="pryzma"] .badge.postponed {
   grid-template-columns: auto minmax(0, 1fr);
   width: min(100%, 21.5rem);
 }
+/* Both labels size one grid cell using the actual font and available width. */
+.training-page .btn.training-add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.training-add > span {
+  grid-area: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+  overflow-wrap: anywhere;
+}
+.training-add > span[aria-hidden="true"] { visibility: hidden; }
 @media (max-width: 360px) {
   .training-page > .workspace-page-heading .catalog-actions .btn { padding-inline: 8px; }
+}
+@media (max-width: 16rem) {
+  .training-page > .workspace-page-heading .catalog-actions { grid-template-columns: minmax(0, 1fr); }
 }
 .training-filters .catalog-actions {
   margin-top: .75rem;

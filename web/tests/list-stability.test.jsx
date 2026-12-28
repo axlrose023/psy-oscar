@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { MantineProvider } from "@mantine/core";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { adaptation, careCertificates, questionnaires, reporting, selection, tasks, testing, training, users, workflow, workspace } from "../src/api/index.js";
+import { adaptation, careCertificates, questionnaires, reporting, selection, tasks, testing, training, trainingExtras, users, workflow, workspace } from "../src/api/index.js";
 import { ClinicalWorkflowContext } from "../src/lib/clinical-workflow.jsx";
 import { GuidanceHost, GuidanceProvider, GuideSlot } from "../src/help/Guidance.jsx";
 import { GuideContext } from "../src/help/guide-context.js";
@@ -619,4 +619,54 @@ it("holds the scrolled training page when annual filters remove the week control
   expect(page.style.getPropertyValue("--scroll-floor")).toBe("0px");
   await userEvent.click(button("Журнал занять"));
   expect(screen.getByLabelText("Підрозділ").value).toBe("ABC");
+});
+
+it("keeps one accessible training action and preserves the topic until discard is confirmed", async () => {
+  vi.spyOn(training, "units").mockResolvedValue([]);
+  vi.spyOn(training, "plans").mockResolvedValue([]);
+  const report = deferred(vi.spyOn(training, "report"));
+  const user = userEvent.setup();
+  open(<TrainingPage />, "/planning/ppsp?ppsp_tab=plans", "/planning/ppsp");
+  await screen.findByText("Річний план ще не внесено");
+  const add = button("Додати тему");
+  await user.click(add);
+  const topic = screen.getByLabelText("Тема заняття");
+  await user.type(topic, "Практичне заняття");
+  await user.click(button("Скасувати"));
+  const dialog = screen.getByRole("dialog", { name: "Закрити тему без збереження?" });
+  // WebKit skips implicit button stops in its default keyboard mode.
+  expect(within(dialog).getAllByRole("button").map((b) => b.getAttribute("tabindex"))).toEqual(["0", "0", "0"]);
+  await user.click(within(dialog).getByRole("button", { name: "Продовжити редагування" }));
+  expect(topic.value).toBe("Практичне заняття");
+  await user.click(button("Скасувати"));
+  await user.click(button("Відкинути зміни"));
+  await waitFor(() => expect(document.activeElement).toBe(add));
+  const tab = button("Звіт");
+  await user.click(tab);
+  await waitFor(() => expect(report).toHaveLength(1));
+  expect(button("Запланувати заняття")).toBe(add);
+  expect(screen.queryByRole("button", { name: "Додати тему" })).toBeNull();
+  expect(document.activeElement).toBe(tab);
+});
+
+it("returns focus to the journal or materials row when its drawer closes", async () => {
+  vi.spyOn(training, "units").mockResolvedValue([]);
+  const row = { id: "event", title: "Навчання", date: "2026-12-28", status: "planned" };
+  vi.spyOn(training, "sessions").mockResolvedValue({ items: [row], total: 1 });
+  vi.spyOn(training, "detail").mockResolvedValue({ ...row, attendance: [], event_status: "planned" });
+  vi.spyOn(training, "plans").mockResolvedValue([{ id: "plan", topic: "Тема", can_read_materials: true }]);
+  vi.spyOn(trainingExtras, "materials").mockResolvedValue({ items: [] });
+  const user = userEvent.setup();
+  open(<TrainingPage />, "/planning/ppsp", "/planning/ppsp");
+  const record = await screen.findByRole("button", { name: "Внести облік" });
+  await user.click(record);
+  await screen.findByText("Зберегти облік");
+  await user.click(within(document.querySelector(".drawer-head")).getByRole("button", { name: "Закрити" }));
+  await waitFor(() => expect(document.activeElement).toBe(record));
+  await user.click(button("Річний план"));
+  const materials = await screen.findByRole("button", { name: "Матеріали" });
+  await user.click(materials);
+  await screen.findByText("Матеріалів ще немає.");
+  await user.click(button("Закрити"));
+  await waitFor(() => expect(document.activeElement).toBe(materials));
 });

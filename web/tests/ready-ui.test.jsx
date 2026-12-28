@@ -115,6 +115,26 @@ it("uses the Mantine assignment drawer without changing the form payload", async
   ).toBeTruthy();
 });
 
+it("consumes Escape in a discard confirmation without closing its underlying drawer", async () => {
+  vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{ width: 1, height: 1 }]);
+  const close = vi.fn(), cancel = vi.fn();
+  function Draft() {
+    useOverlayAccessibility();
+    return (
+      <AdaptiveDrawer title="Додати тему" onClose={close}>
+        <ConfirmDialog title="Є незбережені зміни" cancelText="Продовжити редагування"
+          onCancel={cancel} onConfirm={() => {}} />
+      </AdaptiveDrawer>
+    );
+  }
+  render(wrap(<Draft />));
+  const resume = await screen.findByRole("button", { name: "Продовжити редагування" });
+  resume.focus();
+  await userEvent.keyboard("{Escape}");
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(close).not.toHaveBeenCalled();
+});
+
 function DateHarness() {
   useOverlayAccessibility();
   const [open, setOpen] = useState(true),

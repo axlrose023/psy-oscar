@@ -3439,6 +3439,36 @@ body[data-theme="pryzma"] .table th {
 .confirm-dialog .qt-notice {
   margin-bottom: 0;
 }
+@media (max-width: 480px) {
+  .confirm-layer {
+    padding: 8px;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .confirm-dialog {
+    max-height: 100%;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+  }
+  .confirm-head { gap: 6px; padding: 12px; }
+  .confirm-head h2 { font-size: 18px; }
+  .confirm-head .drawer-close { flex-shrink: 0; }
+  .confirm-message, .confirm-content { padding: 12px 12px 0; }
+  .confirm-actions {
+    margin-top: 0;
+    padding: 12px;
+    flex-wrap: wrap;
+  }
+  .confirm-actions > .btn {
+    flex: 1 1 max-content;
+    min-width: 0;
+    padding-inline: 8px;
+    white-space: normal;
+  }
+}
+@media (max-width: 240px) {
+  .confirm-head h2 { font-size: 16px; }
+}
 .app {
   --navigation-width: 72px;
 }

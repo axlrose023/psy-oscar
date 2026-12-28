@@ -1,5 +1,17 @@
 import { createPortal } from "react-dom";
 import { useId } from "react";
+
+function dialogButton(disabled) {
+  return {
+    type: "button",
+    disabled,
+    // WebKit can skip implicit button stops. Keep disabled controls out of the focus trap.
+    tabIndex: disabled ? undefined : 0,
+    // Escape belongs to the top dialog, not the Mantine drawer behind its portal.
+    "data-mantine-stop-propagation": true,
+  };
+}
+
 export default function ConfirmDialog({
   title,
   className = "",
@@ -31,8 +43,7 @@ export default function ConfirmDialog({
           <h2 id={titleId}>{title}</h2>
           <button
             className="drawer-close"
-            type="button"
-            disabled={cancelDisabled}
+            {...dialogButton(cancelDisabled)}
             aria-label="Закрити"
             onClick={onCancel}
           >
@@ -45,8 +56,7 @@ export default function ConfirmDialog({
           {cancelText !== null && (
             <button
               className="btn ghost"
-              type="button"
-              disabled={cancelDisabled}
+              {...dialogButton(cancelDisabled)}
               data-dialog-cancel
               onClick={onCancel}
             >
@@ -55,8 +65,7 @@ export default function ConfirmDialog({
           )}
           <button
             className={`btn ${danger ? "danger" : "primary"}`}
-            type="button"
-            disabled={disabled}
+            {...dialogButton(disabled)}
             onClick={onConfirm}
           >
             {confirmText}
