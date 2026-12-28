@@ -1,4 +1,4 @@
-import { useReadKey } from "../hooks/useListView.js";
+import { useReadKey, useUrlParams } from "../hooks/useListView.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import LoadError from "../components/LoadError.jsx";
@@ -18,7 +18,6 @@ import {
   useLocation,
   useNavigate,
   useParams,
-  useSearchParams,
 } from "react-router-dom";
 import { selection } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
@@ -384,7 +383,7 @@ function RelatedCases({ person, current, transfer = false }) {
 
 export function CaseJournal() {
   const guidanceAction = useGuidanceAction();
-  const [params, setParams] = useSearchParams(),
+  const [params, edit] = useUrlParams(),
     navigate = useNavigate(),
     location = useLocation();
   const person = params.get("respondent") || "",
@@ -464,15 +463,12 @@ export function CaseJournal() {
   }, [request, person, state, since, until, offset, ownerFilter, review, invalidPeriod]);
   useEffect(() => {
     if (!emptyPage) return;
-    const next = new URLSearchParams(query);
     const previous = Math.max(0, offset - 25);
-    if (previous) next.set("offset", previous);
-    else next.delete("offset");
-    setParams(next, {
-      replace: true,
-      state: { ...location.state, selectionReturn: { id: returnFrom.id } },
-    });
-  }, [emptyPage, offset, query, setParams, location.state, returnFrom]);
+    edit((next) => {
+      if (previous) next.set("offset", previous);
+      else next.delete("offset");
+    }, { ...location.state, selectionReturn: { id: returnFrom.id } });
+  }, [emptyPage, offset, edit, location.state, returnFrom]);
   useEffect(() => {
     if (!list || emptyPage || !returnFrom || focusedReturn.current) return;
     focusedReturn.current = true;
@@ -484,18 +480,18 @@ export function CaseJournal() {
     target.focus();
   }, [list, emptyPage, returnFrom]);
   function filter(key, value) {
-    const next = new URLSearchParams(params);
-    if (value) next.set(key, value);
-    else next.delete(key);
-    if (key !== "offset") next.delete("offset");
-    setParams(next, { replace: true, state: location.state });
+    edit((next) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+      if (key !== "offset") next.delete("offset");
+    });
   }
   function resetRestrictedFilters() {
-    const next = new URLSearchParams(params);
-    if (!latestList?.owners.length) next.delete("owner");
-    if (!latestList?.can_review_selection) next.delete("review");
-    next.delete("offset");
-    setParams(next, { replace: true, state: location.state });
+    edit((next) => {
+      if (!latestList?.owners.length) next.delete("owner");
+      if (!latestList?.can_review_selection) next.delete("review");
+      next.delete("offset");
+    });
   }
   function journalState(index = 0) {
     return {

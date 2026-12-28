@@ -1,7 +1,7 @@
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
-import useListView, { useDebouncedSearch, useReadKey } from "../hooks/useListView.js";
+import useListView, { useReadKey } from "../hooks/useListView.js";
 import { kyivDateTime } from "../lib/dates.js";
 import {
   kyivCalendarDay,
@@ -88,17 +88,17 @@ export default function TasksPage({
       localStorage.getItem("tasks_view") ||
       (window.matchMedia?.("(max-width: 700px)").matches ? "list" : "kanban"),
   );
-  const [filters, update] = useListView("", { group: "all", q: "", status: "", page: 1 });
+  const [filters, update, { type, typing, applied }] = useListView("", { group: "all", q: "", status: "", page: 1 });
   const quickFilters = [
     { id: "all", label: "Усі" }, { id: "active", label: "Активні" },
     { id: "mine", label: "Мої" }, { id: "overdue", label: "Прострочені" },
   ];
   const filter = quickFilters.some((v) => v.id === filters.group) ? filters.group : "all";
   const status = view === "list" && KANBAN_COLS.some((c) => c.id === filters.status) ? filters.status : "";
-  const search = useDebouncedSearch(filters.q.trim());
+  const search = applied.q.trim();
   const [revision, setRevision] = useState(0);
   const key = useReadKey(JSON.stringify({
-    view: view === "kanban" ? "board" : "list", group: filter, status, search, page: view === "list" ? filters.page : 1,
+    view: view === "kanban" ? "board" : "list", group: filter, status, search, page: view === "list" ? applied.page : 1,
   }), revision);
   const [response, setResponse] = useState(null);
   const [dragging, setDragging] = useState(null);
@@ -122,7 +122,7 @@ export default function TasksPage({
     };
   }, [key, search, reload]);
 
-  const current = search === filters.q.trim() && response?.key === key ? response : null;
+  const current = !typing && response?.key === key ? response : null;
   const data = current?.data;
   // Only the search changes group totals. Mark those counts as previous while it changes.
   const groups = response?.data?.groups;
@@ -225,7 +225,7 @@ export default function TasksPage({
         <label className="field">
           <span className="field-label">Пошук за назвою</span>
           <input className="input" type="search" maxLength={200} value={filters.q}
-            onChange={(e) => update({ q: e.target.value, page: 1 })} />
+            onChange={(e) => type({ q: e.target.value, page: 1 })} />
         </label>
         {view === "list" && (
           <label className="field">
@@ -239,7 +239,7 @@ export default function TasksPage({
       </div>
 
       <StableResults label="Перелік задач" holdScroll className="page-body"
-        scope={currentUser?.id} typing={search !== filters.q.trim()} keepRows={response?.data?.items.length && !actionError} pending={!current}>
+        scope={currentUser?.id} typing={typing} keepRows={response?.data?.items.length && !actionError} pending={!current}>
         {actionError && !revisionModal && (
           <p className="ef-error" role="alert">
             {actionError}
@@ -258,7 +258,7 @@ export default function TasksPage({
           </div>
         )}
         {!current && (
-          <FilterLoading typing={search !== filters.q.trim()} empty={emptyGroup && (view === "kanban"
+          <FilterLoading typing={typing} empty={emptyGroup && (view === "kanban"
             ? <KanbanBoard tasks={[]} counts={{}} isAdmin={isAdmin} />
             : <TaskList tasks={[]} />)}>
             Завантаження задач…

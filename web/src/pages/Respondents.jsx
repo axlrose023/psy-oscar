@@ -7,7 +7,7 @@ import { GuideTrigger } from "../help/Guide.jsx";
 import { respondentPassword } from "../lib/passwords.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
-import useListView, { useDebouncedSearch, useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
+import useListView, { useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useState, useCallback, useEffect, useId, useRef } from "react";
@@ -547,7 +547,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
     delete state.registerRespondent;
     navigate(location.pathname + location.search + location.hash, { replace: true, state });
   }, [registerFromStaff, location, navigate]);
-  const [view, setView] = useListView("", {
+  const [view, setView, { type, typing, applied }] = useListView("", {
     q: "",
     category: "",
     inactive: false,
@@ -555,7 +555,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
     psychologists: "",
     page: 1,
   });
-  const { q: search, category, inactive: showInactive, page } = view;
+  const { q: search, category, inactive: showInactive } = view;
   const departments = selectedValues(view.departments);
   const psychologists = selectedValues(view.psychologists);
   const filterCount =
@@ -571,8 +571,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   const [options, setOptions] = useState(null);
   const [optionsError, setOptionsError] = useState("");
   const [optionsRetry, setOptionsRetry] = useState(0);
-  const query = useDebouncedSearch(search);
-  const setSearch = (q) => setView({ q, page: 1 });
+  const { page } = applied;
   const setPage = (next) =>
     setView({ page: typeof next === "function" ? next(page) : next });
   const [response, setResponse] = useState(null);
@@ -582,8 +581,9 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
     [actionErr, setActionErr] = useState(null),
     [busy, setBusy] = useState(false);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
-  const queryKey = useReadKey(JSON.stringify([page, query, category, showInactive, view.departments, view.psychologists, refresh]));
-  const loading = search !== query || response?.key !== queryKey;
+  const query = JSON.stringify(applied);
+  const queryKey = useReadKey(query, refresh);
+  const loading = typing || response?.key !== queryKey;
   const data = loading ? null : response.data;
   useLastAvailablePage(page, data?.total, 20, setView);
   const focusedReturn = useRef(null);
@@ -623,17 +623,18 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      const psychologistIds = selectedValues(view.psychologists);
+      const filters = JSON.parse(query);
+      const psychologistIds = selectedValues(filters.psychologists);
       users
         .list({
           role: "respondent",
-          page,
+          page: filters.page,
           page_size: 20,
-          search: query || undefined,
-          personnel_category: category || undefined,
-          is_active: showInactive ? undefined : true,
-          is_archived: showInactive ? undefined : false,
-          departments: selectedValues(view.departments),
+          search: filters.q || undefined,
+          personnel_category: filters.category || undefined,
+          is_active: filters.inactive ? undefined : true,
+          is_archived: filters.inactive ? undefined : false,
+          departments: selectedValues(filters.departments),
           psychologist_ids: psychologistIds.filter((id) => id !== "none"),
           without_psychologist: psychologistIds.includes("none") || undefined,
         })
@@ -654,16 +655,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
       active = false;
       clearTimeout(timer);
     };
-  }, [
-    page,
-    query,
-    category,
-    showInactive,
-    refresh,
-    view.departments,
-    view.psychologists,
-    queryKey,
-  ]);
+  }, [query, queryKey]);
   async function archive() {
     setBusy(true);
     try {
@@ -723,7 +715,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
                 placeholder="ПІБ, логін або ІПН"
                 value={search}
                 maxLength={200}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => type({ q: e.target.value, page: 1 })}
               />
               {search && (
                 <button
@@ -731,7 +723,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
                   className="directory-search-clear"
                   aria-label="Очистити пошук"
                   onClick={() => {
-                    setSearch("");
+                    setView({ q: "", page: 1 });
                     searchField.current?.focus();
                   }}
                 >
@@ -880,7 +872,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
         </div>
       </section>
       <StableResults label="Список респондентів" holdScroll className="page-body" pending={loading}
-        scope={currentUser?.id} typing={search !== query} keepRows={response?.data?.items.length && !actionErr}>
+        scope={currentUser?.id} typing={typing} keepRows={response?.data?.items.length && !actionErr}>
         {!loading && actionErr && (
           <p className="ef-error" role="alert">
             {actionErr}{" "}
@@ -890,7 +882,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           </p>
         )}
         {loading ? (
-          <FilterLoading typing={search !== query} empty={response?.data?.total === 0 && emptyNotice}>
+          <FilterLoading typing={typing} empty={response?.data?.total === 0 && emptyNotice}>
             Завантаження респондентів…
           </FilterLoading>
         ) : !actionErr && !data?.items.length && emptyNotice}

@@ -90,7 +90,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
           </button>
         ))}
       </div>
-      <StableResults label="Черга тестувань" holdScroll scope={respondentId} keepRows={response?.data?.items.length} pending={!current} className="queue-results">
+      <StableResults label="Черга тестувань" holdScroll reserve={compact} scope={respondentId} keepRows={response?.data?.items.length} pending={!current} className="queue-results">
       {error ? (
         <p className="ef-error" role="alert">
           {error}{" "}

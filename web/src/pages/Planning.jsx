@@ -1,4 +1,4 @@
-import { useDebouncedSearch, useReadKey } from "../hooks/useListView.js";
+import { useDebouncedSearch, useReadKey, useUrlParams } from "../hooks/useListView.js";
 import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
@@ -22,7 +22,7 @@ import {
 import { lazy, Suspense } from "react";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { useClinicalWorkflow } from "../lib/clinical-workflow.jsx";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 const CalendarPlanning = lazy(() => import("./CalendarPlanning.jsx"));
 const GROUP_STUDY_TYPES = ["spd", "screening"];
 
@@ -127,7 +127,7 @@ export default function PlanningPage({ onNewEvent, ...props }) {
       setCursor(dateInPeriod(cursor, period));
     setLegacy(false);
   }
-  const [params, setParams] = useSearchParams();
+  const [params, edit] = useUrlParams();
   const requested = params.get("activity") || "";
   const activities = useMemo(
     () =>
@@ -153,31 +153,19 @@ export default function PlanningPage({ onNewEvent, ...props }) {
   useEffect(() => {
     if (!autoNew) return;
     onNewEvent(undefined, undefined, initialActivityType, unit);
-    setParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        next.delete("new");
-        return next;
-      },
-      { replace: true, state: location.state },
-    );
-  }, [autoNew, initialActivityType, onNewEvent, setParams, unit, location.state]);
+    edit((next) => next.delete("new"));
+  }, [autoNew, initialActivityType, onNewEvent, edit, unit]);
   const calendarScope = params.get("area") || "";
   // Only typing is debounced. A status click with a settled search is immediate.
   const textFilters = JSON.stringify([search, unit]);
   const typing = useDebouncedSearch(textFilters, 250) !== textFilters;
   function updateFilters(changes) {
-    setParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        for (const [key, value] of Object.entries(changes)) {
-          if (value) next.set(key, value);
-          else next.delete(key);
-        }
-        return next;
-      },
-      { replace: true, preventScrollReset: true, state: location.state },
-    );
+    edit((next) => {
+      for (const [key, value] of Object.entries(changes)) {
+        if (value) next.set(key, value);
+        else next.delete(key);
+      }
+    });
   }
   function openEvent(id, tab) {
     const planningView = {
@@ -192,11 +180,7 @@ export default function PlanningPage({ onNewEvent, ...props }) {
       psychologist,
       pagination,
     };
-    setParams(params, {
-      replace: true,
-      preventScrollReset: true,
-      state: { ...location.state, planningView },
-    });
+    edit(() => {}, { ...location.state, planningView });
     props.onOpenEvent(id, tab);
   }
   const planning = {

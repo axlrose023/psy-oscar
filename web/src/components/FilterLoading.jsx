@@ -7,7 +7,7 @@ export default function FilterLoading({ children, empty, typing = false, announc
   useEffect(() => {
     // The delay used to coalesce keystrokes is not server latency.
     if (typing) return;
-    const timer = setTimeout(() => setSlow(true), 180);
+    const timer = setTimeout(() => setSlow(true), 300);
     return () => clearTimeout(timer);
   }, [typing]);
 

@@ -162,7 +162,7 @@ it("delays only the visible indicator and replaces the empty placeholder on a sl
   try {
     const { unmount } = render(<FilterLoading empty={<p>Немає записів</p>}>Оновлюємо…</FilterLoading>);
     const status = screen.getByRole("status");
-    act(() => vi.advanceTimersByTime(179));
+    act(() => vi.advanceTimersByTime(299));
     expect(status.classList.contains("sr-only")).toBe(true);
     expect(screen.getByText("Немає записів").closest("[inert][aria-hidden=true]")).toBeTruthy();
     act(() => vi.advanceTimersByTime(1));

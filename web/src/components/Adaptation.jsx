@@ -956,7 +956,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           <option value="overdue">Прострочені</option>
         </select>
       </label>
-      <StableResults label="Етапи адаптації" keepRows={open && response?.data?.items.length} holdScroll={initiallyOpen} className="care-stack" pending={open && !current}>
+      <StableResults label="Етапи адаптації" keepRows={open && response?.data?.items.length} holdScroll className="care-stack" pending={open && !current}>
       {err && <LoadError message={err} onRetry={() => setRetry(retry + 1)} />}
       {open && !current && (
         <FilterLoading empty={response?.data?.items.length === 0 && <p>Етапів за цим відбором немає.</p>}>

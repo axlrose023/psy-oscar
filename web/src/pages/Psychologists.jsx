@@ -3,7 +3,7 @@ import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { passwordHint, validNewPassword } from "../lib/passwords.js";
-import useListView, { useDebouncedSearch, useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
+import useListView, { useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
 import { useState, useEffect, useRef } from "react";
 import { useRetryFocus } from "../lib/focus.js";
 import { users } from "../api/index.js";
@@ -410,9 +410,8 @@ export default function PsychologistsPage({ accountAdmin = true }) {
   const [ratingFor, setRatingFor] = useState(null);
   const [rating, setRating] = useState("");
   const [ratingError, setRatingError] = useState("");
-  const [view, setView] = useListView("", { q: "", inactive: false, page: 1 });
-  const { q: search, inactive: showInactive, page } = view;
-  const query = useDebouncedSearch(search);
+  const [view, setView, { type, typing, applied }] = useListView("", { q: "", inactive: false, page: 1 });
+  const { q: query, inactive: showInactive, page } = applied;
   const [response, setResponse] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [accessUser, setAccessUser] = useState(null),
@@ -428,7 +427,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
   const transferPlans = transferWork?.items.filter((item) =>
     item.href.startsWith("/responsibility/plans/") || item.href.startsWith("/care/plans/"));
   const queryKey = useReadKey(JSON.stringify([page, query, showInactive, refresh, accountAdmin]));
-  const loading = search !== query || response?.key !== queryKey;
+  const loading = typing || response?.key !== queryKey;
   const data = loading ? null : response.data;
   const editTrigger = useRef(null);
   const restoreAfterSave = useRetryFocus(!loading, () => editTrigger.current);
@@ -531,14 +530,14 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             className="input"
             placeholder="ПІБ, логін або ІПН"
             maxLength={200}
-            value={search}
-            onChange={(e) => setView({ q: e.target.value, page: 1 })}
+            value={view.q}
+            onChange={(e) => type({ q: e.target.value, page: 1 })}
           />
         </label>
         <label className="respondent-archive-filter">
           <input
             type="checkbox"
-            checked={showInactive}
+            checked={view.inactive}
             onChange={(e) => {
               setView({ inactive: e.target.checked, page: 1 });
             }}
@@ -547,7 +546,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
         </label>
       </div>
       <StableResults label="Список психологів" holdScroll className="page-body" pending={loading}
-        scope={accountAdmin} typing={search !== query} keepRows={response?.data?.items.length && !error && !accessError}>
+        scope={accountAdmin} typing={typing} keepRows={response?.data?.items.length && !error && !accessError}>
         {!loading && accessError && (
           <p className="ef-error" role="alert">
             Дані про доступ недоступні. {accessError}{" "}
@@ -571,7 +570,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           </p>
         )}
         {loading ? (
-          <FilterLoading typing={search !== query} empty={response?.data?.total === 0 && emptyNotice}>
+          <FilterLoading typing={typing} empty={response?.data?.total === 0 && emptyNotice}>
             Завантаження психологів…
           </FilterLoading>
         ) : !error && !data?.items.length && emptyNotice}

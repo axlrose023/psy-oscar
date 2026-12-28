@@ -8,7 +8,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { attemptActionLabel, attemptWorkPath, editionLabel, isActiveAttempt } from "../lib/test-labels.js";
 import { useUiFeatures } from "../lib/ui-features.js";
-import useListView, { useDebouncedSearch, useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
+import useListView, { useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
 import AttemptDataTable from "../components/AttemptDataTable.jsx";
 import FilePicker from "../components/FilePicker.jsx";
 import { recordActivation } from "../lib/record-activation.js";
@@ -73,20 +73,19 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
   const { pathname, search: queryString, state } = useLocation();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
   const { features } = useUiFeatures();
-  const [view, setView] = useListView(
+  const [view, setView, { type, typing, applied }] = useListView(
     respondentId ? "person_attempt" : "attempt",
     { q: "", status: "", page: 1 },
   );
-  const { q: search, status, page } = view;
-  const query = useDebouncedSearch(search);
-  const setSearch = (q) => setView({ q, page: 1 });
+  const { q: search } = view;
+  const { q: query, status, page } = applied;
   const setPage = (next) =>
     setView({ page: typeof next === "function" ? next(page) : next });
   const [response, setResponse] = useState(null),
     [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const queryKey = useReadKey(JSON.stringify([page, query, status, respondentId, refresh, retry]));
-  const loading = search !== query || response?.key !== queryKey;
+  const loading = typing || response?.key !== queryKey;
   const data = loading ? null : response.data;
   useLastAvailablePage(page, data?.total, 10, setView);
   useEffect(() => {
@@ -158,7 +157,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
             placeholder="Респондент або методика"
             maxLength={200}
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => type({ q: e.target.value, page: 1 })}
           />
         </label>
         <label className="field">
@@ -166,7 +165,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           <select
             className="select"
             data-guide="attempt.status"
-            value={status}
+            value={view.status}
             onChange={(e) => {
               setView({ status: e.target.value, page: 1 });
             }}
@@ -181,7 +180,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
         </label>
         <button
           className="btn ghost"
-          disabled={!status && !search}
+          disabled={!view.status && !search}
           onClick={() => {
             setView({ status: "", q: "", page: 1 });
           }}
@@ -189,8 +188,8 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           Скинути фільтри
         </button>
       </div>
-      <StableResults label="Список тестувань" holdScroll={!respondentId} pending={loading}
-        scope={respondentId} typing={search !== query} keepRows={response?.data?.items.length && !error}>
+      <StableResults label="Список тестувань" holdScroll pending={loading}
+        scope={respondentId} typing={typing} keepRows={response?.data?.items.length && !error}>
       {!loading && error && (
         <p role="alert" className="ef-error">
           {error}{" "}
@@ -200,7 +199,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
         </p>
       )}
       {loading ? (
-        <FilterLoading typing={search !== query} empty={response?.data?.total === 0 && emptyNotice}>
+        <FilterLoading typing={typing} empty={response?.data?.total === 0 && emptyNotice}>
           Завантаження тестувань…
         </FilterLoading>
       ) : !error && !data?.items.length && emptyNotice}

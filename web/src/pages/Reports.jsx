@@ -1,4 +1,4 @@
-import { useReadKey } from "../hooks/useListView.js";
+import { useReadKey, useUrlParams } from "../hooks/useListView.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults, { ResultBody } from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -8,7 +8,6 @@ import {
   Link,
   useLocation,
   useParams,
-  useSearchParams,
 } from "react-router-dom";
 import { reporting } from "../api/index.js";
 import { adaptationStagePath, safeReturn } from "../lib/clinical-workflow.jsx";
@@ -540,6 +539,10 @@ function Copies({
     </>
   );
 }
+// The place of the number stays, a quick answer replaces it without showing the dots.
+function ValueWait() {
+  return <span className="value-wait">…</span>;
+}
 function Results({
   data,
   previewRead,
@@ -664,7 +667,7 @@ function Results({
         </div>
         </StableResults>
         <div className="report-total">
-          <strong>{data.pending ? "…" : data.people}</strong>
+          <strong>{data.pending ? <ValueWait /> : data.people}</strong>
           <span>Підтверджено осіб за період</span>
         </div>
         <div className="report-metrics">
@@ -679,7 +682,7 @@ function Results({
               aria-controls="report-records"
               onClick={() => showRows(k)}
             >
-              <span>{sections[k]}</span> <strong>{data.counts[k] ?? "…"}</strong>
+              <span>{sections[k]}</span> <strong>{data.counts[k] ?? <ValueWait />}</strong>
             </button>
           ))}
         </div>
@@ -688,7 +691,7 @@ function Results({
         )}
         <small className="sub">
           Станом на{" "}
-          {data.pending ? "…" : new Date(data.as_of).toLocaleString("uk-UA", {
+          {data.pending ? <ValueWait /> : new Date(data.as_of).toLocaleString("uk-UA", {
             timeZone: "Europe/Kyiv",
           })}
           {waiting && <FilterLoading inline> · {status}</FilterLoading>}
@@ -719,7 +722,7 @@ function Results({
                 </p>
               </>
             ) : annual ? (
-              <p>{data.pending ? "…" : "Даних за рік немає."}</p>
+              <p>{data.pending ? <ValueWait /> : "Даних за рік немає."}</p>
             ) : (
               <button
                 type="button"
@@ -737,7 +740,7 @@ function Results({
           <details className="report-extra">
             <summary>Додаткові показники</summary>
             {Object.hasOwn(data.counts, "training") && !trainingHours.length && (
-              <p>ППсП · {data.pending ? "–" : "занять немає"}</p>
+              <p>ППсП · {data.pending ? <ValueWait /> : "занять немає"}</p>
             )}
             {trainingHours.map((v) => (
               <p key={v.minutes || "unknown"}>
@@ -747,7 +750,7 @@ function Results({
               </p>
             ))}
             {Object.hasOwn(data.counts, "tests") && (
-              <p>Іменний скринінг · осіб: {data.pending ? "–" : data.named_screening ?? 0}</p>
+              <p>Іменний скринінг · осіб: {data.pending ? <ValueWait /> : data.named_screening ?? 0}</p>
             )}
             {data.recovery_attendance && (
               <p>
@@ -909,7 +912,7 @@ function Results({
 export default function Reports({ onOpenRecord, onAccessDenied, sourceRevision = 0 }) {
   const location = useLocation();
   const { id } = useParams(),
-    [params, setParams] = useSearchParams();
+    [params, edit] = useUrlParams();
   const [optionState, setOptionState] = useState(null);
   const [data, setData] = useState(null);
   const [hasPreview, setHasPreview] = useState(false);
@@ -938,11 +941,12 @@ export default function Reports({ onOpenRecord, onAccessDenied, sourceRevision =
   const available = Object.keys(sections).filter(
     (k) => !id || options?.personal?.sections.includes(k),
   );
-  const requestedSections = params.get("sections")?.split(",");
-  const selection = available.filter(
-    (key) => !requestedSections || requestedSections.includes(key),
-  );
-  const selected = selection.length ? selection : available;
+  const sectionsIn = (source) => {
+    const requested = source.get("sections")?.split(",");
+    const selection = available.filter((key) => !requested || requested.includes(key));
+    return selection.length ? selection : available;
+  };
+  const selected = sectionsIn(params);
   const requestedDirections = params.get("direction")?.split(",") || [];
   const allowedDirections = options?.personal?.directions;
   const directions = ACTIVITY_TYPES.filter(({ value }) => requestedDirections.includes(value))
@@ -987,18 +991,21 @@ export default function Reports({ onOpenRecord, onAccessDenied, sourceRevision =
     setFailure({ key: failedRequest, error });
   }, [onAccessDenied]);
   function patch(values) {
-    setParams(
-      (previous) => {
-        const p = new URLSearchParams(previous);
-        if (!Object.hasOwn(values, "view")) p.delete("page");
-        for (const [k, v] of Object.entries(values)) {
-          if (v !== null && v !== undefined) p.set(k, v);
-          else p.delete(k);
-        }
-        return p;
-      },
-      { replace: true, preventScrollReset: true, state: location.state },
-    );
+    edit((p) => {
+      if (!Object.hasOwn(values, "view")) p.delete("page");
+      for (const [k, v] of Object.entries(values)) {
+        if (v !== null && v !== undefined) p.set(k, v);
+        else p.delete(k);
+      }
+    });
+  }
+  function toggleSection(key, checked) {
+    edit((p) => {
+      const others = sectionsIn(p).filter((s) => s !== key);
+      // At least one section always stays.
+      if (checked || others.length) p.set("sections", (checked ? [...others, key] : others).join(","));
+      p.delete("page");
+    });
   }
   useEffect(() => {
     let live = true;
@@ -1265,14 +1272,7 @@ export default function Reports({ onOpenRecord, onAccessDenied, sourceRevision =
                   type="checkbox"
                   checked={selected.includes(k)}
                   disabled={selected.length === 1 && selected.includes(k)}
-                  onChange={(e) =>
-                    patch({
-                      sections: (e.target.checked
-                        ? [...selected, k]
-                        : selected.filter((s) => s !== k)
-                      ).join(","),
-                    })
-                  }
+                  onChange={(e) => toggleSection(k, e.target.checked)}
                 />
                 <span>{sections[k]}</span>
               </label>

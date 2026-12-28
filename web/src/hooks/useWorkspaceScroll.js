@@ -23,20 +23,24 @@ export default function useWorkspaceScroll(ref, pathname, enabled) {
     const stop = () => {
       restoring = false;
       observer?.disconnect();
+      element.style.overflowAnchor = "";
     };
     const restore = () => {
       element.scrollTo?.(0, top);
-      if (element.scrollHeight - element.clientHeight >= top) stop();
+      // Lists that are still loading would grow above the restored place and push it away.
+      if (element.scrollHeight - element.clientHeight >= top && !element.querySelector('.stable-results[aria-busy="true"]')) stop();
     };
     const observer =
       top && typeof MutationObserver !== "undefined"
         ? new MutationObserver(restore)
         : null;
-    observer?.observe(element, { childList: true, subtree: true });
+    if (observer) element.style.overflowAnchor = "none";
+    observer?.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-busy"] });
     const timer = setTimeout(stop, 5000);
     element.addEventListener("scroll", remember, { passive: true });
     element.addEventListener("wheel", stop, { passive: true });
     element.addEventListener("touchstart", stop, { passive: true });
+    element.addEventListener("pointerdown", stop, { passive: true });
     element.addEventListener("keydown", stop);
     restore();
     return () => {
@@ -45,6 +49,7 @@ export default function useWorkspaceScroll(ref, pathname, enabled) {
       element.removeEventListener("scroll", remember);
       element.removeEventListener("wheel", stop);
       element.removeEventListener("touchstart", stop);
+      element.removeEventListener("pointerdown", stop);
       element.removeEventListener("keydown", stop);
     };
   }, [ref, pathname, enabled]);

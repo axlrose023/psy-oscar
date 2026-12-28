@@ -308,6 +308,8 @@ button svg {
 .content {
   background: #fff;
   overflow: auto;
+  /* A list that starts or stops fitting on the screen must not change the page width. */
+  scrollbar-gutter: stable;
   min-width: 0;
   overscroll-behavior: contain;
 }

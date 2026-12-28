@@ -21,6 +21,20 @@ function scrollParent(node) {
   return parent;
 }
 
+// A record opened as a page uses the same body as the drawer, but there the page scrolls.
+function pageScroller(node) {
+  const drawer = node.closest(".drawer-body");
+  return drawer && /auto|scroll/.test(getComputedStyle(drawer).overflowY) ? drawer : node.closest(".content");
+}
+
+// The new rows are in place at once; only the room left by a shorter result closes gradually, so
+// that the section below can be followed by eye. A longer result is never held back.
+function closeGap(node, from) {
+  const to = node.getBoundingClientRect().height;
+  if (from <= to || !node.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
+  return node.animate({ minHeight: [`${from}px`, `${to}px`] }, { duration: 200, easing: "ease-out" });
+}
+
 // Only opt-in lists keep their last successful render. A different person or
 // permission scope, an empty response or an error discards it immediately.
 // Never feed old data back into the page's navigation or action logic.
@@ -64,36 +78,55 @@ function blockAction(event) {
 // With holdScroll the region also never ends above the visible area, so a shorter result
 // keeps the filters in place; the spare room goes as the reader scrolls back.
 // pastEnd does the same and shows its note there meanwhile.
+// With reserve the region stays as tall as its tallest result so far, for lists that have another
+// section below: it moves once, when a longer list appears, and not at every switch. In one column
+// CSS keeps no such room, and there that section follows a shorter result smoothly.
 // With a label, the buttons marked data-results-nav (pages, retry) lead to the start of
 // the new results, unless the reader has moved on to another control. The attribute may name
 // the id of a closer heading when one region holds several lists.
-export default function StableResults({ pending, keepRows, scope, typing, className = "", label, holdScroll = false, pastEnd, children }) {
+export default function StableResults({ pending, keepRows, scope, typing, className = "", label, holdScroll = false, reserve = false, pastEnd, children }) {
   const region = useRef(null);
   const turnedBy = useRef(null);
   const wasPending = useRef(pending);
   const marker = useRef(null);
+  const tallest = useRef({ width: 0, height: 0 });
+  const waitingHeight = useRef(0);
   const [past, setPast] = useState(false);
   const showsEnd = !!pastEnd;
   const holdsScroll = showsEnd || holdScroll;
 
   useLayoutEffect(() => {
-    if (pending) return;
     const node = region.current;
+    if (pending) {
+      waitingHeight.current = node.getBoundingClientRect().height;
+      return;
+    }
     const measure = () => {
-      if (node.getClientRects().length) {
-        node.style.setProperty("--settled-height", `${node.getBoundingClientRect().height}px`);
-      }
+      if (!node.getClientRects().length) return;
+      const box = node.getBoundingClientRect();
+      node.style.setProperty("--settled-height", `${box.height}px`);
+      if (!reserve) return;
+      // The box itself may be stretched by a held scroll, so measure what is inside.
+      const height = Math.max(0, ...Array.from(node.querySelectorAll(":scope > *, :scope > .result-body > *"), (child) =>
+        child.getBoundingClientRect().bottom + (Number.parseFloat(getComputedStyle(child).marginBottom) || 0) - box.top));
+      const known = tallest.current;
+      tallest.current = { width: box.width, height: known.width === box.width ? Math.max(known.height, height) : height };
+      node.style.setProperty("--reserved-height", `${tallest.current.height}px`);
     };
     measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, [pending]);
+    const closing = reserve ? closeGap(node, waitingHeight.current) : null;
+    waitingHeight.current = 0;
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(node);
+    return () => {
+      closing?.cancel();
+      observer?.disconnect();
+    };
+  }, [pending, reserve]);
 
   useLayoutEffect(() => {
     const node = region.current;
-    const scroller = holdsScroll && node.closest(".content");
+    const scroller = holdsScroll && pageScroller(node);
     if (!scroller || typeof ResizeObserver === "undefined") return;
     const measure = () => {
       // The region height minus what is still below the visible area.

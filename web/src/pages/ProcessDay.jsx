@@ -2,14 +2,13 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
 import { GuideDashboardInvite } from "../help/Guide.jsx";
 import DateField from "../components/DateField.jsx";
-import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
-import { useCallback, useEffect, useState } from "react";
+import useListView, { useUrlParams } from "../hooks/useListView.js";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   Link,
   useLocation,
   useNavigate,
   useParams,
-  useSearchParams,
 } from "react-router-dom";
 import { workspace, users } from "../api/index.js";
 import { ACTIVITY_TYPES, TASK_STATUSES } from "../data.js";
@@ -88,20 +87,14 @@ const queues = {
   basis: "Підставу не внесено",
 };
 function useFilters() {
-  const [params, setParams] = useSearchParams();
-  const { state } = useLocation();
+  const [params, edit] = useUrlParams();
   function patch(fields) {
-    setParams(
-      (old) => {
-        const next = new URLSearchParams(old);
-        for (const [k, v] of Object.entries(fields)) {
-          if (v) next.set(k, v);
-          else next.delete(k);
-        }
-        return next;
-      },
-      { replace: true, preventScrollReset: true, state },
-    );
+    edit((next) => {
+      for (const [k, v] of Object.entries(fields)) {
+        if (v) next.set(k, v);
+        else next.delete(k);
+      }
+    });
   }
   return [params, patch];
 }
@@ -134,6 +127,92 @@ function Birthdays() {
     </details>
   );
 }
+// A long queue starts with its first rows, so that the sections below stay within reach.
+const PREVIEW = 5;
+function DayRows({ data, view, page, all, patch, onOpen }) {
+  const id = useId();
+  const list = useRef(null), toggle = useRef(null), asked = useRef(false);
+  const { items, total } = data;
+  const long = total > PREVIEW + 1;
+  const open = !long || all || page > 1;
+  const first = (page - 1) * 12 + 1;
+  useLayoutEffect(() => {
+    if (!asked.current) return;
+    asked.current = false;
+    // The first added row takes the place of the button. Folding brings the button back.
+    if (open) list.current.querySelectorAll("button")[PREVIEW]?.focus({ preventScroll: true });
+    else toggle.current?.scrollIntoView({ block: "nearest" });
+  }, [open]);
+  return <>
+    <ul className="day-rows" id={id} ref={list}>
+      {(open ? items : items.slice(0, PREVIEW)).map((row) => (
+        <DayRow key={row.kind + row.id} row={row} view={view} onOpen={onOpen} />
+      ))}
+    </ul>
+    {long && (
+      <div className="day-more">
+        <span className="hint">{open
+          ? `${first}–${first + items.length - 1} із ${total}`
+          : `Показано ${PREVIEW} із ${total}`}</span>
+        {open && total > 12 && <DayPager page={page} total={total} patch={patch} />}
+        <button ref={toggle} type="button" className="btn ghost small" aria-expanded={open} aria-controls={id}
+          data-results-nav={page > 1 ? "" : undefined}
+          onClick={() => {
+            asked.current = page === 1;
+            patch(open ? { all: null, page: null } : { all: "1" });
+          }}>
+          {/* Only this page opens here; a longer queue goes on with the pages. */}
+          {open ? `Показати перші ${PREVIEW}` : `Показати ще ${items.length - PREVIEW}`}
+        </button>
+      </div>
+    )}
+  </>;
+}
+function DayPager({ page, total, patch }) {
+  return <>
+    <button data-results-nav className="btn small" disabled={page === 1}
+      // An older link has no "all": the first page must not come back folded.
+      onClick={() => patch({ page: page - 1, all: "1" })}>
+      Попередня
+    </button>
+    <span>{page} / {Math.ceil(total / 12) || 1}</span>
+    <button data-results-nav className="btn small" disabled={page * 12 >= total} onClick={() => patch({ page: page + 1 })}>
+      Наступна
+    </button>
+  </>;
+}
+function DayRow({ row, view, onOpen }) {
+  return (
+    <li>
+      <button className="day-row" onClick={() => onOpen(row)}>
+        <span className="day-when">
+          {row.start || (row.due_on ? formatPlanningDate(row.due_on) : "Без строку")}
+          {row.start && view !== "day" && <small>{formatPlanningDate(row.due_on)}</small>}
+        </span>
+        <span className="day-subject">
+          <strong>
+            {row.label || ACTIVITY_TYPES.find((a) => a.value === row.source)?.label || "Захід"}
+          </strong>
+          <small>
+            {row.kind === "basis"
+              ? "Зареєструвати підставу"
+              : row.kind === "visit"
+                ? [
+                    row.control ? "Контрольний прийом" : "Індивідуальний прийом",
+                    EVENT_STATUSES.find((s) => s.value === row.state)?.label,
+                  ].filter(Boolean).join(" · ")
+                : (row.kind === "task" ? TASK_STATUSES : EVENT_STATUSES)
+                  .find((s) => s.value === row.state)?.label || ""}
+          </small>
+        </span>
+        <span className="day-open">
+          {row.kind === "visit" && (row.state === "completed" ? "Переглянути" : "Відкрити прийом")}
+          <span aria-hidden="true"> ›</span>
+        </span>
+      </button>
+    </li>
+  );
+}
 function EmptyDay({ day }) {
   return <p className="workspace-empty">{day
     ? "На цю дату записів немає. Перевірте «Тиждень» або «Поручення»."
@@ -148,7 +227,8 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
       ? params.get("view")
       : "day",
     date = params.get("date") || todayInKyiv(),
-    page = Math.max(1, Number(params.get("page")) || 1);
+    page = Math.max(1, Number(params.get("page")) || 1),
+    all = params.get("all") === "1";
   const read = useCallback(
     async (signal) => ({
       ...await workspace.day({ date, view, page, limit: 12 }, signal),
@@ -209,7 +289,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                 <DateField
                   aria-label="Дата робочого дня"
                   value={date}
-                  onChange={(iso) => patch({ date: iso, page: null })}
+                  onChange={(iso) => patch({ date: iso, page: null, all: null })}
                 />
               </label>
             </div>
@@ -227,82 +307,23 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                     aria-pressed={view === k}
                     className={view === k ? "active" : ""}
                     onClick={() => {
-                      if (view !== k || page !== 1) patch({ view: k, page: null });
+                      if (view !== k || page !== 1) patch({ view: k, page: null, all: null });
                     }}
                   >
                     {v}
                   </button>
                 ))}
             </div>
-            <StableResults label="Записи черги" scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error} className="queue-results">
+            <StableResults label="Записи черги" holdScroll reserve={!all && page === 1} scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error} className="queue-results">
             {state.data ? (
               <>
                 {state.data.items.length ? (
-                  <ul className="day-rows">
-                    {state.data.items.map((row) => (
-                      <li key={row.kind + row.id}>
-                        <button className="day-row" onClick={() => open(row)}>
-                          <span className="day-when">
-                            {row.start ||
-                              (row.due_on ? formatPlanningDate(row.due_on) : "Без строку")}
-                            {row.start && view !== "day" && (
-                              <small>{formatPlanningDate(row.due_on)}</small>
-                            )}
-                          </span>
-                          <span className="day-subject">
-                            <strong>
-                              {row.label ||
-                                ACTIVITY_TYPES.find(
-                                  (a) => a.value === row.source,
-                                )?.label ||
-                                "Захід"}
-                            </strong>
-                            <small>
-                              {row.kind === "basis"
-                                ? "Зареєструвати підставу"
-                                : row.kind === "visit"
-                                  ? [
-                                      row.control ? "Контрольний прийом" : "Індивідуальний прийом",
-                                      EVENT_STATUSES.find((s) => s.value === row.state)?.label,
-                                    ].filter(Boolean).join(" · ")
-                                  : (row.kind === "task"
-                                      ? TASK_STATUSES
-                                      : EVENT_STATUSES
-                                    ).find((s) => s.value === row.state)
-                                      ?.label || ""}
-                            </small>
-                          </span>
-                          <span className="day-open">
-                            {row.kind === "visit" && (row.state === "completed" ? "Переглянути" : "Відкрити прийом")}
-                            <span aria-hidden="true"> ›</span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                  <DayRows key={view + date} data={state.data} view={view} page={page} all={all} patch={patch} onOpen={open} />
                 ) : (
                   <EmptyDay day={view === "day"} />
                 )}
-                {(page > 1 || state.data.total > 12) && (
-                  <div className="care-actions">
-                    <button
-                      data-results-nav className="btn small"
-                      disabled={page === 1}
-                      onClick={() => patch({ page: page - 1 })}
-                    >
-                      Попередня
-                    </button>
-                    <span>
-                      {page} / {Math.ceil(state.data.total / 12) || 1}
-                    </span>
-                    <button
-                      data-results-nav className="btn small"
-                      disabled={page * 12 >= state.data.total}
-                      onClick={() => patch({ page: page + 1 })}
-                    >
-                      Наступна
-                    </button>
-                  </div>
+                {page > 1 && !state.data.items.length && (
+                  <div className="day-more"><DayPager page={page} total={state.data.total} patch={patch} /></div>
                 )}
               </>
             ) : state.error ? (
@@ -349,23 +370,25 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
 }
 export function CaseloadPage({ currentUser }) {
   const pilot = useProcessWorkspace(currentUser);
-  const [filters, patch] = useListView("", { as_of: "", search: "", mine: false, cursor: "" });
-  const { search, mine, cursor } = filters;
+  const [filters, patch, { type, typing, applied }] = useListView("", { as_of: "", search: "", mine: false, cursor: "" });
+  const { search, mine } = filters;
+  const { cursor } = applied;
   const location = useLocation();
   const date = filters.as_of || todayInKyiv();
-  const term = useDebouncedSearch(search);
+  const asOf = applied.as_of || todayInKyiv();
   const read = useCallback(
     () =>
       workspace.caseload({
-        as_of: date,
-        search: term,
-        mine,
+        as_of: asOf,
+        search: applied.search,
+        mine: applied.mine,
         cursor: cursor || undefined,
         limit: 30,
-      }).then((data) => ({ ...data, filteredMine: mine })),
-    [date, term, mine, cursor],
+      }).then((data) => ({ ...data, filteredMine: applied.mine })),
+    [asOf, applied.search, applied.mine, cursor],
   );
-  const state = useRead(read, pilot === true && term === search);
+  const settled = useRead(read, pilot === true);
+  const state = typing ? { ...settled, data: undefined, error: undefined } : settled;
   const emptyNotice = <p className="workspace-empty">За цими умовами карток немає.</p>;
   const home = safeReturn(location.state?.returnTo, "/");
   if (pilot === null) return <p role="status">Завантаження…</p>;
@@ -403,7 +426,7 @@ export function CaseloadPage({ currentUser }) {
             value={search}
             placeholder="ПІБ, логін або ІПН"
             maxLength={160}
-            onChange={(e) => patch({ search: e.target.value, cursor: null })}
+            onChange={(e) => type({ search: e.target.value, cursor: null })}
           />
         </label>
         {(mine || state.previousData?.filteredMine || state.previousData?.scope !== "mine") && (
@@ -419,7 +442,7 @@ export function CaseloadPage({ currentUser }) {
           </label>
         )}
       </div>
-      <StableResults label="Перелік КПС" holdScroll typing={term !== search} scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error}>
+      <StableResults label="Перелік КПС" holdScroll typing={typing} scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error}>
       {state.data ? (
         <>
           {state.data.coverage_status === "current_only" ? (
@@ -492,7 +515,7 @@ export function CaseloadPage({ currentUser }) {
       ) : state.error ? (
         <ReadState state={state} />
       ) : (
-        <FilterLoading typing={term !== search} empty={state.previousData?.total === 0 &&
+        <FilterLoading typing={typing} empty={state.previousData?.total === 0 &&
           state.previousData.coverage_status !== "current_only" && emptyNotice}>
           Завантаження…
         </FilterLoading>
