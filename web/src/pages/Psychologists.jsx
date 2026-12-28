@@ -546,7 +546,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
         </label>
       </div>
       <StableResults label="Список психологів" holdScroll className="page-body" pending={loading}
-        scope={accountAdmin} typing={typing} keepRows={response?.data?.items.length && !error && !accessError}>
+        scope={accountAdmin} typing={typing} previewItems={!error && !accessError && response?.data?.items}>
         {!loading && accessError && (
           <p className="ef-error" role="alert">
             Дані про доступ недоступні. {accessError}{" "}
@@ -570,7 +570,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           </p>
         )}
         {loading ? (
-          <FilterLoading typing={typing} empty={response?.data?.total === 0 && emptyNotice}>
+          <FilterLoading typing={typing}>
             Завантаження психологів…
           </FilterLoading>
         ) : !error && !data?.items.length && emptyNotice}

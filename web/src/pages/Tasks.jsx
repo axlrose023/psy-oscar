@@ -110,7 +110,7 @@ export default function TasksPage({
     let active = true;
     tasksApi.worklist(JSON.parse(key.params))
       .then((data) => {
-        if (active) setResponse({ key, data, search });
+        if (active) setResponse({ key, data });
       })
       .catch((e) => {
         if (active) setResponse({ key, error: e.message || "Помилка завантаження" });
@@ -120,14 +120,12 @@ export default function TasksPage({
       active = false;
       window.__tasksReload = null;
     };
-  }, [key, search, reload]);
+  }, [key, reload]);
 
   const current = !typing && response?.key === key ? response : null;
   const data = current?.data;
   // Only the search changes group totals. Mark those counts as previous while it changes.
   const groups = response?.data?.groups;
-  const updatingGroups = response?.search !== filters.q.trim();
-  const emptyGroup = !current && !updatingGroups && groups?.[filter] === 0;
   const allTasks = data?.items || [];
   const page = data?.page || 1;
   const totalPages = data ? Math.ceil(data.total / data.page_size) : 0;
@@ -239,7 +237,7 @@ export default function TasksPage({
       </div>
 
       <StableResults label="Перелік задач" holdScroll className="page-body"
-        scope={currentUser?.id} typing={typing} keepRows={response?.data?.items.length && !actionError} pending={!current}>
+        scope={JSON.stringify([currentUser?.id, view])} typing={typing} previewItems={!actionError && response?.data?.items} pending={!current}>
         {actionError && !revisionModal && (
           <p className="ef-error" role="alert">
             {actionError}
@@ -258,9 +256,7 @@ export default function TasksPage({
           </div>
         )}
         {!current && (
-          <FilterLoading typing={typing} empty={emptyGroup && (view === "kanban"
-            ? <KanbanBoard tasks={[]} counts={{}} isAdmin={isAdmin} />
-            : <TaskList tasks={[]} />)}>
+          <FilterLoading typing={typing}>
             Завантаження задач…
           </FilterLoading>
         )}

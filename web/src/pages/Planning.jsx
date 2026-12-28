@@ -628,7 +628,7 @@ function LegacyPlanningPage({
         <PlanningStatuses statuses={statuses} setStatuses={changeStatuses} counts={displayed?.status_counts} updating={pending} />
       </section>
 
-      <StableResults label="Перелік заходів" holdScroll className="page-body" scope={isAdmin} typing={typing} keepRows={displayed?.items.length} pending={pending}>
+      <StableResults label="Перелік заходів" holdScroll className="page-body" scope={isAdmin} typing={typing} previewItems={displayed?.items} pending={pending}>
         {!validRange ? (
           <p role="alert" className="ef-error">
             Дата завершення має бути не раніше за початок періоду.
@@ -641,7 +641,7 @@ function LegacyPlanningPage({
             </button>
           </p>
         ) : !result ? (
-          <FilterLoading typing={typing} empty={response?.data?.total === 0 && <PlanningEmpty statuses={statuses} />}>
+          <FilterLoading typing={typing}>
             Завантаження заходів…
           </FilterLoading>
         ) : filtered.length === 0 ? (

@@ -685,7 +685,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           </span>
         </div>
         <div className="toolbar-actions">
-          <GuideSlot ambient goals="person-new people" enabled={!!search && !loading && !!data && !data.items.length && !actionErr}
+          <GuideSlot goals="person-new people" enabled={!!search && !loading && !!data && !data.items.length && !actionErr}
             priority={15} number={2} target="person.new"
             action="Звірте фільтри й архів. Якщо потрібного запису немає, натисніть «Додати респондента»." />
           <button data-guide="person.new" className="btn primary" onClick={() => setEditUser(null)}>
@@ -698,9 +698,9 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
         <div className="directory-filter-row">
           <div className="directory-search">
             <GuideSlot ambient goals="people person-new visit plan adapt person-report" step="people.search" target="people.search" number={2}
-              enabled={!search || loading || !!actionErr || !data?.items.length}
+              enabled={!guidance?.run || !search || loading || !!actionErr || !data?.items.length}
               action={actionErr ? "Список не завантажився. Натисніть «Повторити» або змініть пошук."
-                : !loading && search && !data?.items.length ? "Звірте прізвище, категорію та інші фільтри." : undefined} />
+                : guidance?.run && !loading && search && !data?.items.length ? "Звірте прізвище, категорію та інші фільтри." : undefined} />
             <label htmlFor={searchId} className="directory-filter-label">
               Пошук
             </label>
@@ -872,7 +872,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
         </div>
       </section>
       <StableResults label="Список респондентів" holdScroll className="page-body" pending={loading}
-        scope={currentUser?.id} typing={typing} keepRows={response?.data?.items.length && !actionErr}>
+        scope={currentUser?.id} typing={typing} previewItems={!actionErr && response?.data?.items}>
         {!loading && actionErr && (
           <p className="ef-error" role="alert">
             {actionErr}{" "}
@@ -882,12 +882,12 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           </p>
         )}
         {loading ? (
-          <FilterLoading typing={typing} empty={response?.data?.total === 0 && emptyNotice}>
+          <FilterLoading typing={typing}>
             Завантаження респондентів…
           </FilterLoading>
         ) : !actionErr && !data?.items.length && emptyNotice}
         {!!search && !!data?.items.length && !loading && <>
-          <GuideSlot ambient goals="people person-new visit plan adapt person-report" number={3} target="people.list"
+          <GuideSlot goals="people person-new visit plan adapt person-report" number={3} target="people.list"
             action={location.state?.focusRespondent && guidance?.run?.records.person === location.state.focusRespondent
               ? "Ви повернулися до списку. Перевірте попередній відбір і завершіть настанову."
               : guidance?.run?.goal.id === "person-new" ? "Звірте імена в результатах. Якщо картка вже є, відкрийте її зі списку."

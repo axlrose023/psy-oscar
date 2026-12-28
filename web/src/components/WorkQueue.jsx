@@ -72,7 +72,7 @@ export function TestingQueue({ queue }) {
           </button>
         ))}
       </div>
-      <StableResults label="Черга тестувань" holdScroll scope={respondentId} keepRows={!!previous?.data} summary={data ? `Усього · ${data.total}` : ""} pending={pending} className="queue-results">
+      <StableResults label="Черга тестувань" holdScroll scope={respondentId} previewItems={previous?.data?.items} summary={data ? `Усього · ${data.total}` : ""} pending={pending} className="queue-results">
       {error ? (
         <p className="ef-error" role="alert">
           {error}{" "}

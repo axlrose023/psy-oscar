@@ -935,10 +935,10 @@ export function AdaptationQueueList({ queue }) {
           <option value="overdue">Прострочені</option>
         </select>
       </label>
-      <StableResults label="Етапи адаптації" keepRows={open && response?.data?.items?.length} holdScroll className="care-stack" pending={open && pending}>
+      <StableResults label="Етапи адаптації" previewItems={open && response?.data?.items} holdScroll className="care-stack" pending={open && pending}>
       {err && <LoadError message={err} onRetry={retry} />}
       {open && pending && (
-        <FilterLoading empty={response?.data?.items?.length === 0 && <p>Етапів за цим відбором немає.</p>}>
+        <FilterLoading>
           Завантаження черги…
         </FilterLoading>
       )}

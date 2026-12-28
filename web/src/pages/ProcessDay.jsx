@@ -343,7 +343,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                   </button>
                 ))}
             </div>
-            <StableResults label="Записи черги" holdScroll scope={currentUser.id} keepRows={!state.error && !!state.previousData} summary={state.data ? `Усього · ${state.data.total}` : ""}
+            <StableResults label="Записи черги" holdScroll scope={currentUser.id} previewItems={!state.error && state.previousData?.items} summary={state.data ? `Усього · ${state.data.total}` : ""}
               pending={!state.data && !state.error} className="queue-results">
             {state.data ? (
               <>
@@ -440,7 +440,7 @@ export function CaseloadPage({ currentUser }) {
           </label>
         )}
       </div>
-      <StableResults label="Перелік КПС" holdScroll typing={typing} scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error}>
+      <StableResults label="Перелік КПС" holdScroll typing={typing} scope={currentUser.id} previewItems={!state.error && state.lastSuccess?.items} pending={!state.data && !state.error}>
       {state.data ? (
         <>
           {state.data.coverage_status === "current_only" ? (
@@ -513,8 +513,7 @@ export function CaseloadPage({ currentUser }) {
       ) : state.error ? (
         <ReadState state={state} />
       ) : (
-        <FilterLoading typing={typing} empty={state.previousData?.total === 0 &&
-          state.previousData.coverage_status !== "current_only" && emptyNotice}>
+        <FilterLoading typing={typing}>
           Завантаження…
         </FilterLoading>
       )}

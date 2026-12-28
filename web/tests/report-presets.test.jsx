@@ -858,7 +858,9 @@ it("keeps the registration guidance while the case journal is filtered", async (
   await waitFor(() => expect(hint()).toContain("Натисніть «Зареєструвати справу»"));
   const before = hint();
   await user.selectOptions(screen.getByLabelText("Стан"), "open");
-  expect(screen.getByRole("button", { name: "Зареєструвати справу" }).disabled).toBe(true);
+  expect(screen.getByRole("button", { name: "Показати на екрані" })).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Зареєструвати справу" }));
+  expect(screen.queryByText("Реєстрація направлення")).toBeNull();
   expect(hint()).toBe(before);
   await act(() => router.navigate("?respondent=b&state=open"));
   expect(screen.queryByRole("button", { name: "Зареєструвати справу" })).toBeNull();

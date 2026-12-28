@@ -210,8 +210,7 @@ export default function TestingPage({
         {tab === "interviews" && "Психодіагностичних бесід немає"}
         {tab === "certificates" && "Довідок про результати ППВ немає"}
         {tab === "protocols" && "Протоколів ППВ немає"}</h2>
-      {(respondentFilter || (tab === "results" && methodicFilter) || onlyMine) &&
-        <p>Змініть фільтри, щоб перевірити інші записи.</p>}
+      <p>Перевірте респондента й фільтри журналу.</p>
     </div>
   );
 
@@ -416,7 +415,7 @@ export default function TestingPage({
         </div>
       )}
       <StableResults label="Записи журналу" holdScroll className="page-body"
-        scope={JSON.stringify([tab, respondentFilter])} keepRows={listState?.items.length} pending={tab !== "methodics" && !current}>
+        scope={JSON.stringify([tab, respondentFilter])} previewItems={displayTotal != null && listState.items} pending={tab !== "methodics" && !current}>
         {loadError && (
           <p className="ef-error" role="alert">
             Не вдалося завантажити дані: {loadError}{" "}
@@ -426,7 +425,7 @@ export default function TestingPage({
           </p>
         )}
         {tab !== "methodics" && list === null && (
-          <FilterLoading empty={displayTotal === 0 && !listState.error && emptyNotice}>
+          <FilterLoading>
             Завантаження…
           </FilterLoading>
         )}

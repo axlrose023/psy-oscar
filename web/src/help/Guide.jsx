@@ -104,12 +104,14 @@ export function WorkspaceGuide({ user, overlay, onProfile, initialVerified = fal
     finishIntro,
   };
   const topic = guideTopicFor(pathname, search);
+  // A filter can change the suggested article while the same page stays open.
+  // Keep collapse state with the page, independently of the help topic.
 
   return (
     <ProcessWorkspaceContext.Provider value={{ id: user.id, ...processState }}>
       <GuideContext.Provider value={context}>
         <GuidanceProvider overlay={overlay} environment={context.environment} articleOpen={!!request}
-          ambient topic={topic} routeKey={`${pathname}:${topic}`}>
+          ambient topic={topic} routeKey={pathname}>
           {children}
           {request && !request.inline && (
             <>

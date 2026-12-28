@@ -38,9 +38,7 @@ export function PlanningEmpty({ statuses, onShowAll }) {
     <div className="planning-empty">
       <span role="status">За вибраними умовами заходів немає.</span>
       {statuses.length > 0 && statuses.length < EVENT_STATUSES.length && (
-        onShowAll
-          ? <button type="button" className="text-btn" onClick={onShowAll}>Показати всі статуси</button>
-          : <span className="text-btn">Показати всі статуси</span>
+        <button type="button" className="text-btn" onClick={onShowAll}>Показати всі статуси</button>
       )}
     </div>
   );

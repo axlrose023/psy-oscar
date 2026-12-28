@@ -63,13 +63,11 @@ function readingPosition(node) {
   return { scroller };
 }
 
-function ResultSummary({ text, pending, previous }) {
+function ResultSummary({ text, pending }) {
   if (text === undefined) return null;
   return <div role="status" className="result-summary">
-    {!pending ? text : previous ? <>
-      <span className="sr-only">Оновлення · показано попередні дані</span>
-      <span aria-hidden="true">Попередні дані</span>
-    </> : "Завантаження…"}
+    <span aria-hidden={pending || undefined}>{text}</span>
+    {pending && !text && "Завантаження…"}
   </div>;
 }
 
@@ -79,8 +77,8 @@ function ResultSummary({ text, pending, previous }) {
 class ResultContent extends Component {
   state = { rows: null };
 
-  static getDerivedStateFromProps({ pending, children }) {
-    return pending ? null : { rows: children };
+  static getDerivedStateFromProps({ pending, children, summary }) {
+    return pending ? null : { rows: children, summary };
   }
 
   render() {
@@ -88,9 +86,9 @@ class ResultContent extends Component {
     const { pending, summary, children } = this.props;
     const waiting = !!pending;
     return <>
-      <ResultSummary text={summary} pending={waiting} previous={!!rows} />
+      <ResultSummary text={rows ? this.state.summary : summary} pending={waiting} />
       {rows ? <ResultBody locked={waiting}>{rows}</ResultBody> : children}
-      {rows && waiting && summary === undefined && <FilterLoading preview typing={this.props.typing}>Оновлення · показано попередні дані</FilterLoading>}
+      {rows && waiting && <FilterLoading preview quiet={this.props.empty} typing={this.props.typing}>Оновлення · показано попередні дані</FilterLoading>}
     </>;
   }
 }
@@ -120,7 +118,9 @@ function blockAction(event) {
 // With a label, the buttons marked data-results-nav (pages, retry) lead to the start of
 // the new results, unless the reader has moved on to another control. The attribute may name
 // the id of a closer heading when one region holds several lists.
-export default function StableResults({ pending, keepRows, scope, typing, summary, className = "", label, holdScroll = false, pastEnd, children }) {
+// An empty array is a settled list too. Never substitute a new loading
+// subtree for it. Missing data or a changed scope has no reusable preview.
+export default function StableResults({ pending, keepRows, previewItems, scope, typing, summary, className = "", label, holdScroll = false, pastEnd, children }) {
   const region = useRef(null);
   useResultNavigation(region, label, pending);
   const marker = useRef(null);
@@ -145,8 +145,8 @@ export default function StableResults({ pending, keepRows, scope, typing, summar
   return <div ref={region} className={`stable-results ${holdScroll ? "holds-scroll " : ""}${className}`} aria-busy={pending || undefined}
     {...(label ? { role: "group", "aria-label": label, tabIndex: -1 } : {})}>
     <ReadingPosition region={region} pending={!!pending} holdsScroll={holdsScroll} />
-    {keepRows
-      ? <ResultContent key={scope} pending={pending} typing={typing} summary={summary}>{children}</ResultContent>
+    {keepRows || Array.isArray(previewItems)
+      ? <ResultContent key={scope} empty={previewItems?.length === 0} pending={pending} typing={typing} summary={summary}>{children}</ResultContent>
       : <><ResultSummary text={summary} pending={pending} />{children}</>}
     {past && pastEnd && <p ref={marker} className="results-past-end">{pastEnd}</p>}
   </div>;

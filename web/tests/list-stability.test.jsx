@@ -173,22 +173,67 @@ it("starts a new wait when the training journal is retried", async () => {
   expect(document.activeElement).toBe(region);
 });
 
-it("delays only the visible indicator and replaces the empty placeholder on a slow request", () => {
+it("retains the actual empty result throughout a slow refresh and resets it on scope change", () => {
   vi.useFakeTimers();
   try {
-    const { unmount } = render(<FilterLoading empty={<p>Немає записів</p>}>Оновлюємо…</FilterLoading>);
+    const view = (pending, scope = "a") =>
+      <StableResults previewItems={[]} scope={scope} pending={pending}>
+        {pending ? <FilterLoading>Завантаження…</FilterLoading> : <p>Немає записів</p>}
+      </StableResults>;
+    const { rerender, unmount } = render(view(false));
+    const empty = screen.getByText("Немає записів");
+    rerender(view(true));
     const status = screen.getByRole("status");
-    act(() => vi.advanceTimersByTime(299));
+    expect(status.textContent).toContain("Оновлення");
     expect(status.classList.contains("sr-only")).toBe(true);
-    expect(screen.getByText("Немає записів").closest("[inert][aria-hidden=true]")).toBeTruthy();
-    act(() => vi.advanceTimersByTime(1));
-    expect(status.classList.contains("sr-only")).toBe(false);
-    expect(screen.queryByText("Немає записів")).toBeNull();
+    expect(empty.closest("[inert][aria-hidden=true]")).toBeTruthy();
+    act(() => vi.advanceTimersByTime(600));
+    expect(status.classList.contains("results-progress")).toBe(true);
+    expect(screen.getByText("Немає записів")).toBe(empty);
+    rerender(view(false));
+    expect(screen.getByText("Немає записів")).toBe(empty);
+    expect(empty.closest("[inert]")).toBeNull();
+    rerender(view(true, "b"));
+    expect(empty.isConnected).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("Завантаження…");
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("only opens a requested registration after the same journal read confirms access", async () => {
+  vi.spyOn(selection, "pending").mockResolvedValue([]);
+  const calls = deferred(vi.spyOn(selection, "list"));
+  const user = userEvent.setup();
+  const allowed = { items: [], owners: [], can_create: true, can_review_selection: true };
+  open(<CaseJournal />, "/selection", "/selection");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  await calls[0].resolve(allowed);
+  const register = button("Зареєструвати справу");
+  const state = screen.getByLabelText("Стан");
+  const form = () => screen.queryByRole("form", { name: "Реєстрація направлення" });
+  await user.selectOptions(state, "paused");
+  await user.click(register);
+  expect(form()).toBeNull();
+  expect(register.getAttribute("aria-busy")).toBe("true");
+  await user.selectOptions(state, "closed");
+  await calls[1].resolve(allowed);
+  await calls[2].resolve(allowed);
+  expect(form()).toBeNull();
+  await user.selectOptions(state, "open");
+  await user.click(register);
+  expect(form()).toBeNull();
+  await calls[3].resolve(allowed);
+  expect(form()).toBeTruthy();
+  expect(document.activeElement).toBe(screen.getByText("Реєстрація направлення"));
+  await user.click(button("Скасувати"));
+  await user.selectOptions(screen.getByLabelText("Стан"), "");
+  await user.click(button("Зареєструвати справу"));
+  await calls[4].resolve({ ...allowed, can_create: false });
+  expect(form()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Зареєструвати справу" })).toBeNull();
 });
 
 it("keeps day queues stable, cancels displaced switches and clears previous records on refusal", async () => {
@@ -207,9 +252,12 @@ it("keeps day queues stable, cancels displaced switches and clears previous reco
   await calls[0].resolve(empty);
   const region = screen.getByRole("group", { name: "Записи черги" });
   const location = router.state.location;
+  const summary = within(region).getByText("Усього · 0");
   await user.click(button("Тиждень"));
   expect(router.state.location).toBe(location);
   await user.click(button("Поручення"));
+  expect(within(region).getByText("Усього · 0")).toBe(summary);
+  expect(summary.getAttribute("aria-hidden")).toBe("true");
   expect(within(region).getByText("У цій черзі записів немає.").closest("[inert]")).toBeTruthy();
   expect(region.getAttribute("aria-busy")).toBe("true");
   await user.click(button("Підставу не внесено"));

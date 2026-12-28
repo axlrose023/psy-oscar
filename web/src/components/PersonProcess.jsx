@@ -580,7 +580,7 @@ export default function PersonProcess({
               </div>
             )}
             <StableResults label={section === "history" ? "Записи історії" : "Записи роботи"} holdScroll={section === "history"} className="person-results"
-              scope={respondentId + ":" + section} keepRows={section === "history" && page?.section === section && page.items.length && !error} pending={!data && !error}>
+              scope={respondentId + ":" + section} previewItems={section === "history" && page?.section === section && page.respondentId === respondentId && !error && page.items} pending={!data && !error}>
             {error && (
               <div className="ef-error" role="alert">
                 {error}{" "}
@@ -593,8 +593,7 @@ export default function PersonProcess({
               </div>
             )}
             {!data && !error && (
-              <FilterLoading empty={section === "history" && page?.section === section &&
-                page.respondentId === respondentId && page.items?.length === 0 && <p>За обраними умовами записів немає.</p>}>
+              <FilterLoading>
                 Завантаження…
               </FilterLoading>
             )}

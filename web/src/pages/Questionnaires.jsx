@@ -130,11 +130,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
     <div className="qt-empty">
       <Icon name="survey" size={32} />
       <h2>Тестувань не знайдено</h2>
-      <p>
-        {search || status
-          ? "Змініть пошук або фільтр."
-          : "Призначте респонденту методику, щоб розпочати обстеження."}
-      </p>
+      <p>Перевірте пошук і статус або призначте нове тестування.</p>
     </div>
   );
   return (
@@ -189,7 +185,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
         </button>
       </div>
       <StableResults label="Список тестувань" holdScroll pending={loading}
-        scope={respondentId} typing={typing} keepRows={response?.data?.items.length && !error}>
+        scope={respondentId} typing={typing} previewItems={!error && response?.data?.items}>
       {!loading && error && (
         <p role="alert" className="ef-error">
           {error}{" "}
@@ -199,7 +195,7 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
         </p>
       )}
       {loading ? (
-        <FilterLoading typing={typing} empty={response?.data?.total === 0 && emptyNotice}>
+        <FilterLoading typing={typing}>
           Завантаження тестувань…
         </FilterLoading>
       ) : !error && !data?.items.length && emptyNotice}

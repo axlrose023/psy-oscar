@@ -2,8 +2,7 @@ import { useReadKey, useUrlParams } from "../hooks/useListView.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import LoadError from "../components/LoadError.jsx";
-import { useGuidance } from "../help/guidance-context.js";
-import { useGuidanceAction } from "../help/guidance-context.js";
+import { useGuidance, useGuidanceAction } from "../help/guidance-context.js";
 import { selectionAssignmentHelp } from "../help/articles.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
@@ -382,6 +381,8 @@ function RelatedCases({ person, current, transfer = false }) {
 }
 
 export function CaseJournal() {
+  const guidance = useGuidance();
+  const guidedReview = guidance?.run?.goal.id === "review";
   const guidanceAction = useGuidanceAction();
   const [params, edit] = useUrlParams(),
     navigate = useNavigate(),
@@ -393,7 +394,7 @@ export function CaseJournal() {
     until = params.get("until") || "";
   const [result, setResult] = useState(null),
     [attempt, setAttempt] = useState(0),
-    [create, show] = useState(false),
+    [registrationRequest, setRegistrationRequest] = useState(null),
     [owner, setOwner] = useState(person),
     [busy, working] = useState(false),
     [id, setId] = useState(() => crypto.randomUUID()),
@@ -407,7 +408,12 @@ export function CaseJournal() {
   const err = invalidPeriod ? "Дата «До» має бути не раніше дати «Від»."
     : result?.request === request ? result.error : "";
   const latestList = result?.latestList;
-  const canCreate = list?.can_create ?? (result?.latestPerson === person && latestList?.can_create);
+  // The toolbar belongs to the respondent. A click during a refresh belongs
+  // to that read only: wait for its approval before mounting any form fields.
+  const canCreate = result?.latestPerson === person && latestList?.can_create && latestList.writes_enabled !== false;
+  const requested = registrationRequest === request;
+  const checkingAccess = requested && !list && !err;
+  const create = requested && canCreate && !!list;
   const emptyNotice = <p className="case-list-message">Справ за цим відбором немає.</p>;
   const listSection = useRef(null);
   const listTitle = useRef(null);
@@ -433,7 +439,7 @@ export function CaseJournal() {
     && (destination.pathname === "/respondents/" + selectionPerson
       || destination.pathname === "/respondents" && destination.searchParams.get("dossier") === selectionPerson);
   const registerButton = useRef(null);
-  const registrationTitle = useRef(null);
+  const focusRegistration = useCallback((node) => { node?.focus(); }, []);
   const registrationForm = useRef(null);
   useEffect(() => {
     if (invalidPeriod) return;
@@ -502,7 +508,7 @@ export function CaseJournal() {
   }
   async function save(e) {
     e.preventDefault();
-    if (submitting.current) return;
+    if (!create || submitting.current) return;
     submitting.current = true;
     const confirm = guidanceAction("case.create");
     const form = e.currentTarget;
@@ -517,7 +523,7 @@ export function CaseJournal() {
       const c = await selection.create(id, body);
       confirm({ case: c.id });
       mark(false);
-      show(false);
+      setRegistrationRequest(null);
       rememberOpened({ id: c.id, index: 0 });
       navigate("/selection/" + c.id, {
         state: journalState(),
@@ -538,14 +544,12 @@ export function CaseJournal() {
     }
   }
   function begin() {
-    flushSync(() => {
-      setId(crypto.randomUUID());
-      setOwner(person);
-      setRequestError(null);
-      setPendingCreate(null);
-      show(true);
-    });
-    registrationTitle.current?.focus();
+    if (checkingAccess) return;
+    setId(crypto.randomUUID());
+    setOwner(person);
+    setRequestError(null);
+    setPendingCreate(null);
+    setRegistrationRequest(request);
   }
   function changeOwner(value) {
     flushSync(() => {
@@ -559,7 +563,7 @@ export function CaseJournal() {
   }
   function cancel() {
     flushSync(() => {
-      show(false);
+      setRegistrationRequest(null);
       mark(false);
     });
     registerButton.current?.focus();
@@ -573,16 +577,17 @@ export function CaseJournal() {
       )}
       <Header title="Справи ППВ">
         <GuideSlot ambient goals="case review" enabled={!create}
-          target={!review && canCreate ? "case.create" : undefined}
-          action={review ? (!list ? "Дочекайтеся завантаження журналу справ."
-            : list.items.length ? "Відкрийте потрібну справу у списку." : "За цим відбором справ немає. Перевірте фільтр «Повторне ППВ».")
+          target={!guidedReview && canCreate ? "case.create" : undefined}
+          action={guidedReview ? "Виберіть «Повторне ППВ» та відкрийте потрібну справу в журналі."
             : !latestList && !err ? "Дочекайтеся завантаження журналу справ."
             : canCreate ? "Натисніть «Зареєструвати справу» або відкрийте наявну зі списку."
             : "Перевірте список. Якщо реєстрація недоступна, звірте закріплення ППВ та права."} />
-        <GuideTrigger topic={review ? "selection-review" : "selection"} capabilities={{ selectionCreate: list?.can_create && latestList?.writes_enabled !== false }} />
+        <GuideTrigger topic={review ? "selection-review" : "selection"} capabilities={{ selectionCreate: !!canCreate }} />
         {canCreate && !create && (
-          <button data-guide="case.create" className="btn primary" ref={registerButton} disabled={!list?.can_create} onClick={begin}>
-            Зареєструвати справу
+          <button data-guide="case.create" className="btn primary" ref={registerButton} disabled={!!err}
+            aria-busy={checkingAccess || undefined} onClick={begin}
+            onBlur={() => { if (checkingAccess) setRegistrationRequest(null); }}>
+            {checkingAccess ? "Перевіряємо доступ…" : "Зареєструвати справу"}
           </button>
         )}
       </Header>
@@ -590,7 +595,7 @@ export function CaseJournal() {
       {latestList?.writes_enabled === false && (
         <p className="feedback info" role="status">Запис справ призупинено</p>
       )}
-      {create && latestList?.writes_enabled !== false && (
+      {create && (
         <form
           className="care-card care-stack selection-create"
           ref={registrationForm}
@@ -598,7 +603,7 @@ export function CaseJournal() {
           onSubmit={save}
           onChange={() => mark(true)}
         >
-          <h2 id="selection-create-title" ref={registrationTitle} tabIndex={-1}>
+          <h2 id="selection-create-title" ref={focusRegistration} tabIndex={-1}>
             Реєстрація направлення
           </h2>
           <fieldset className="care-stack case-registration-fields" disabled={busy || !!pendingCreate}>
@@ -704,7 +709,7 @@ export function CaseJournal() {
       )}
       <section className="case-journal-list" aria-labelledby="case-journal-title" ref={listSection}>
         <h2 id="case-journal-title" tabIndex={-1} ref={listTitle}>Журнал справ</h2>
-        <StableResults label="Перелік справ" holdScroll scope={person} keepRows={!invalidPeriod && result?.list?.items.length} pending={(!list || !!emptyPage) && !err}>
+        <StableResults label="Перелік справ" holdScroll scope={person} previewItems={!invalidPeriod && result?.list?.items} pending={(!list || !!emptyPage) && !err}>
         {err && (
           <div className="care-actions">
             <p className="case-list-message" role="alert" id="case-filter-error">{err}</p>
@@ -717,9 +722,7 @@ export function CaseJournal() {
           </div>
         )}
         {(!list || emptyPage) && !err && (
-          <FilterLoading empty={result?.list?.items.length === 0 && (
-            <div className="care-actions">{emptyNotice}</div>
-          )}>Завантаження…</FilterLoading>
+          <FilterLoading>Завантаження…</FilterLoading>
         )}
         {list && !list.items.length && !emptyPage && (
           <div className="care-actions">

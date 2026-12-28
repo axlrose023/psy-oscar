@@ -349,7 +349,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
         </datalist>
       </section>
       <StableResults label="Записи ППсП" holdScroll scope={view.tab}
-        keepRows={!error && (view.tab === "journal" ? sessionData?.items.length : view.tab === "plans" && planData?.length)} pending={!error && !(sessions || plans || report)}>
+        previewItems={view.tab === "journal" ? sessionData?.items : view.tab === "plans" && planData} pending={!error && !(sessions || plans || report)}>
       {error && (
         <p role="alert" className="ef-error">
           {error}{" "}
@@ -361,7 +361,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
       {!error &&
         view.tab === "journal" &&
         (!sessions ? (
-          <FilterLoading empty={sessionData?.items.length === 0 && emptyJournal}>Завантаження занять…</FilterLoading>
+          <FilterLoading>Завантаження занять…</FilterLoading>
         ) : !sessions.items.length ? (
           emptyJournal
         ) : (
@@ -450,7 +450,7 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
       {!error && view.tab === "plans" && (
         <>
           {!plans ? (
-            <FilterLoading empty={planData?.length === 0 && emptyPlan}>Завантаження плану…</FilterLoading>
+            <FilterLoading>Завантаження плану…</FilterLoading>
           ) : !plans.length ? (
             emptyPlan
           ) : (

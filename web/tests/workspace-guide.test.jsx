@@ -686,3 +686,23 @@ test("mobile navigation preserves the page hint area while the background is ine
   expect(pageHost.hasAttribute("data-reserved")).toBe(false);
   expect(pageHost.querySelector(".guidance-hint")).not.toBeNull();
 });
+
+
+test.each([["/selection", "?review=mine"], ["/planning", "?activity=screening"]])(
+  "changing the suggested article on %s keeps a collapsed hint closed", async (path, query) => {
+    function Page() {
+      const navigate = useNavigate();
+      return <WorkspaceGuide user={first}>
+        <GuidanceHost />
+        <button onClick={() => navigate(query)}>Змінити фільтр</button>
+      </WorkspaceGuide>;
+    }
+    await act(() => root.render(<MemoryRouter initialEntries={[path]}><Page /></MemoryRouter>));
+    await click(container.querySelector('[aria-label="Згорнути підказку"]'));
+    const closed = button("Підказка");
+    expect(closed).toBeTruthy();
+    await click(button("Змінити фільтр"));
+    expect(button("Підказка")).toBe(closed);
+    expect(container.querySelector(".guidance-hint")).toBeNull();
+  },
+);

@@ -249,9 +249,9 @@ export default function CalendarPlanning({
         {secondaryFilters}
         <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={displayed?.counts} updating={pending} />
       </section>
-      <StableResults label="Стан завантаження календаря" pending={pending} className="calendar-load-status calendar-message" scope={JSON.stringify([isAdmin, range])} typing={typing} keepRows={filtered.length}>
+      <StableResults label="Стан завантаження календаря" pending={pending} className="calendar-load-status calendar-message" scope={JSON.stringify([isAdmin, range])} typing={typing} previewItems={displayed?.items}>
       {pending ? (
-        <FilterLoading typing={typing} empty={displayed?.items.length === 0 && <PlanningEmpty statuses={statuses} />}>
+        <FilterLoading typing={typing}>
           Завантаження всіх заходів видимого періоду…
         </FilterLoading>
       ) : !error && !filtered.length ? (
