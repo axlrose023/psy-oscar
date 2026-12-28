@@ -391,14 +391,14 @@ it.each([
   const button = refreshReport();
   button.focus();
   await user.keyboard(" ");
-  expect(button.disabled).toBe(true);
-  // jsdom ignores blur() on a disabled button. Reproduce Chromium's focus loss.
-  document.body.tabIndex = -1;
-  document.body.focus();
-  document.body.removeAttribute("tabindex");
-  expect(document.activeElement).toBe(document.body);
+  expect(button.disabled).toBe(false);
+  expect(button.getAttribute("aria-disabled")).toBe("true");
+  expect(document.activeElement).toBe(button);
+  await user.keyboard("{Enter}");
+  expect(previews).toHaveLength(2);
   if (moved) period("Тиждень").focus();
   await answer(1, value(7, { can_issue: !withdraw }));
+  expect(button.hasAttribute("aria-disabled")).toBe(false);
   expect(form.isConnected).toBe(!withdraw);
   expect(document.activeElement).toBe(moved ? period("Тиждень") : button);
   await user.tab();
@@ -581,10 +581,13 @@ it("discards a copy that finishes downloading after its report was replaced", as
 it("holds the scrolled area under a shorter result and points back to the report", () => {
   let contentBottom = 900;
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
+    if (this.matches(".result-body")) return { height: 0, top: 0, bottom: 0 };
     return this.matches(".stable-results") ? { height: 3000, top: -2000, bottom: 1000 }
       : this.matches(".content") ? { height: 800, top: 0, bottom: 800 } : { height: 10, top: 0, bottom: contentBottom };
   });
-  const { container } = render(<main className="content"><StableResults pastEnd="Звіт закінчується вище."><p>Записи</p></StableResults></main>);
+  const { container } = render(<main className="content"><StableResults pastEnd="Звіт закінчується вище.">
+    <div className="result-body"><p>Записи</p></div>
+  </StableResults></main>);
   const scroller = container.firstChild, region = scroller.firstChild;
   Object.defineProperties(scroller, { scrollHeight: { value: 3100 }, clientHeight: { value: 800 } });
   const scroll = (top) => { scroller.scrollTop = top; fireEvent.scroll(scroller); return region.style.getPropertyValue("--scroll-floor"); };

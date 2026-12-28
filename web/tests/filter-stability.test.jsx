@@ -272,6 +272,11 @@ it("reaches every record of a long day queue and comes back from one to its page
   expect(router.state.location.state.returnTo).toBe("/?view=week&all=1&page=3");
   await act(() => router.navigate(-1));
   await waitFor(() => expect(numbers()).toEqual(range(25, 30)));
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: /Запис 30/ }));
+  await user.keyboard("{Enter}");
+  const { returnTo, returnState } = router.state.location.state;
+  await act(() => router.navigate(returnTo, { state: returnState }));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /Запис 30/ })));
 });
 
 it("opens the whole first page when the reader goes back to it from an older link", async () => {
@@ -364,6 +369,68 @@ it.each([["the drawer", "auto", ".drawer-body"], ["the page around an open recor
     fireEvent.scroll(scroller);
     expect(container.querySelector(".stable-results").style.getPropertyValue("--scroll-floor")).toBe("700px");
   });
+
+it.each([
+  ["growth after scrolling past the list", 120, 560, 430, 870],
+  ["shrinkage near the end of the list", 560, 120, 690, 250],
+  ["the filter is still visible", 120, 560, 60, 60],
+  ["the reader tabbed to the next section", 120, 560, 60, 500, true],
+  ["the browser already anchored the page", 120, 560, 430, 870, false, true],
+])("keeps the reading position on response: %s", (_, before, after, scroll, expected, tabbed, native) => {
+  const view = (pending) => <main className="content">
+    <button>Фільтр</button>
+    <StableResults holdScroll pending={pending}><p>{pending ? "Очікування" : "Рядки"}</p></StableResults>
+    <button>Наступний розділ</button>
+  </main>;
+  const { container, rerender } = render(view(true));
+  const scroller = container.firstChild;
+  const list = container.querySelector(".stable-results");
+  const next = button("Наступний розділ");
+  scroller.getBoundingClientRect = () => ({ top: 50, bottom: 850 });
+  list.getBoundingClientRect = () => {
+    const waiting = list.hasAttribute("aria-busy");
+    if (native && !waiting) scroller.scrollTop = expected;
+    const top = 250 - scroller.scrollTop;
+    return { top, bottom: top + (waiting ? before : after) };
+  };
+  next.getBoundingClientRect = () => ({ top: list.getBoundingClientRect().bottom + 40, bottom: list.getBoundingClientRect().bottom + 80 });
+  (tabbed ? next : button("Фільтр")).focus();
+  scroller.scrollTop = scroll;
+  rerender(view(false));
+  expect(scroller.scrollTop).toBe(expected);
+});
+
+it("keeps a section inside the result in place even when the outer height is held", () => {
+  const view = (pending) => <main className="content">
+    <StableResults pastEnd="Кінець" pending={pending}>
+      <p>{pending ? "Очікування" : "Записи"}</p>
+      <section data-results-anchor="">Примірники</section>
+    </StableResults>
+  </main>;
+  const { container, rerender } = render(view(true));
+  const scroller = container.firstChild, list = scroller.firstChild;
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600 });
+  list.getBoundingClientRect = () => ({ top: -2000, bottom: 800 });
+  const copies = screen.getByText("Примірники");
+  copies.getBoundingClientRect = () => ({ top: (list.hasAttribute("aria-busy") ? 2100 : 900) - scroller.scrollTop });
+  scroller.scrollTop = 2000;
+  rerender(view(false));
+  expect(copies.getBoundingClientRect().top).toBe(100);
+});
+
+it("releases the old scroll floor when a deep search leaves no rows", () => {
+  const view = (pending) => <main className="content">
+    <StableResults holdScroll pending={pending}>{pending ? "Очікування" : "Немає записів"}</StableResults>
+  </main>;
+  const { container, rerender } = render(view(true));
+  const scroller = container.firstChild, list = scroller.firstChild;
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 600 });
+  list.getBoundingClientRect = () => ({ top: -2400, bottom: 600, height: 3000 });
+  scroller.scrollTop = 2600;
+  list.style.setProperty("--scroll-floor", "3000px");
+  rerender(view(false));
+  expect(parseFloat(list.style.getPropertyValue("--scroll-floor") || "0")).toBe(0);
+});
 
 it("restores the scroll of a page only when its lists have loaded", async () => {
   let height = 3000;

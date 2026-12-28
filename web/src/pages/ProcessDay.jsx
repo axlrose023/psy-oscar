@@ -14,6 +14,7 @@ import { workspace, users } from "../api/index.js";
 import { ACTIVITY_TYPES, TASK_STATUSES } from "../data.js";
 import { kyivDateTime } from "../lib/dates.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
+import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
 import { EVENT_STATUSES, eventTimeRange, formatPlanningDate } from "../lib/planning-calendar.js";
 import { useProcessWorkspace } from "../lib/use-process-workspace.js";
 import FilterLoading from "../components/FilterLoading.jsx";
@@ -129,13 +130,21 @@ function Birthdays() {
 }
 // A long queue starts with its first rows, so that the sections below stay within reach.
 const PREVIEW = 5;
-function DayRows({ data, view, page, all, patch, onOpen }) {
+function DayRows({ data, view, page, all, patch, onOpen, returnRowRef }) {
   const id = useId();
   const list = useRef(null), toggle = useRef(null), asked = useRef(false);
   const { items, total } = data;
   const long = total > PREVIEW + 1;
   const open = !long || all || page > 1;
   const first = (page - 1) * 12 + 1;
+  useLayoutEffect(() => {
+    const key = returnRowRef.current;
+    returnRowRef.current = null;
+    if (!key || focusElsewhere(list.current)) return;
+    const index = items.findIndex((row) => row.kind + row.id === key);
+    // useWorkspaceScroll restores the page independently of the keyboard.
+    list.current.querySelectorAll("button")[index]?.focus({ preventScroll: true });
+  }, [items, returnRowRef]);
   useLayoutEffect(() => {
     if (!asked.current) return;
     asked.current = false;
@@ -223,6 +232,8 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
   const [params, patch] = useFilters(),
     location = useLocation(),
     navigate = useNavigate();
+  const [opened, rememberOpened] = useOpenedRow();
+  const returnRowRef = useRef(opened || location.state?.focusDay);
   const view = Object.hasOwn(queues, params.get("view"))
       ? params.get("view")
       : "day",
@@ -252,11 +263,14 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
   function open(row) {
     if (row.kind === "task") onOpenTask(row.id);
     else if (row.kind === "event") onOpenEvent(row.id);
-    else
+    else {
+      const focusDay = row.kind + row.id;
+      rememberOpened(focusDay);
       navigate(
         "/care/visits/" + row.id + (row.kind === "basis" ? "/basis" : ""),
-        { state: { returnTo } },
+        { state: { returnTo, returnState: { ...location.state, focusDay } } },
       );
+    }
   }
   return (
     <div className="page process-day">
@@ -318,7 +332,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
             {state.data ? (
               <>
                 {state.data.items.length ? (
-                  <DayRows key={view + date} data={state.data} view={view} page={page} all={all} patch={patch} onOpen={open} />
+                  <DayRows key={view + date} data={state.data} view={view} page={page} all={all} patch={patch} onOpen={open} returnRowRef={returnRowRef} />
                 ) : (
                   <EmptyDay day={view === "day"} />
                 )}

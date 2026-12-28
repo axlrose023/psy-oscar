@@ -95,7 +95,7 @@ it.each([
   await turn(user);
   rerender(view({ pending: true }));
   const region = screen.getByRole("group", { name: "Записи" });
-  expect(document.activeElement).not.toBe(region);
+  expect(document.activeElement === region).toBe(moves);
   expect(scrolled).not.toHaveBeenCalled();
   act(() => finish());
   expect(document.activeElement === region).toBe(moves);
@@ -105,6 +105,22 @@ it.each([
   rerender(view({ pending: true }));
   rerender(view({ page: 2 }));
   expect(document.activeElement).not.toBe(region);
+});
+
+it("does not scroll back to a page after the reader moved on during loading", async () => {
+  const view = (pending) => <main className="content" style={{ overflowY: "auto" }}>
+    <List pending={pending} />
+  </main>;
+  const { container, rerender } = render(view(false));
+  const scroller = container.firstChild;
+  const region = screen.getByRole("group", { name: "Записи" });
+  region.getBoundingClientRect = () => ({ top: -500, bottom: 400 });
+  await userEvent.click(button("Далі"));
+  rerender(view(true));
+  scroller.scrollTop = 800;
+  fireEvent.scroll(scroller);
+  rerender(view(false));
+  expect(scrolled).not.toHaveBeenCalled();
 });
 
 it("leads to the heading of the list whose page was turned", async () => {

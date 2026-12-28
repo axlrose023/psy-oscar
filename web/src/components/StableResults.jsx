@@ -8,10 +8,24 @@ const controls = "a, button, input, select, textarea, summary, label";
 // lay out the short page in between and clamp the scroll, so mark the region first.
 class ReserveBeforeUpdate extends Component {
   getSnapshotBeforeUpdate(previous) {
-    if (!previous.pending && this.props.pending) this.props.region.current?.setAttribute("aria-busy", "true");
+    const { pending, region, holdsScroll } = this.props;
+    if (!previous.pending && pending) region.current?.setAttribute("aria-busy", "true");
+    if (previous.pending && !pending && holdsScroll) return readingPosition(region.current);
     return null;
   }
-  componentDidUpdate() {}
+  componentDidUpdate(_, __, position) {
+    if (!position) return;
+    // The reader left the filters. Keeping the old height here could leave a
+    // whole screen of empty space, even with the new result above it.
+    this.props.waitingHeight.current = 0;
+    this.props.region.current.style.removeProperty("--scroll-floor");
+    const { scroller, anchor, edge, y } = position;
+    if (!anchor?.isConnected) return;
+    // Measure the remaining displacement *after* layout. Some engines have
+    // already anchored the scroll or clamped it to the new end of the page.
+    const delta = anchor.getBoundingClientRect()[edge] - y;
+    if (delta) scroller.scrollTop += delta;
+  }
   render() { return null; }
 }
 
@@ -25,6 +39,28 @@ function scrollParent(node) {
 function pageScroller(node) {
   const drawer = node.closest(".drawer-body");
   return drawer && /auto|scroll/.test(getComputedStyle(drawer).overflowY) ? drawer : node.closest(".content");
+}
+
+// Sample at commit, not at request time: the reader may have scrolled or
+// tabbed into a later section while the previous rows were inert.
+function readingPosition(node) {
+  const scroller = pageScroller(node);
+  if (!scroller || scroller.style.overflowAnchor === "none") return null;
+  const { top, bottom } = scroller.getBoundingClientRect();
+  const box = node.getBoundingClientRect();
+  const focused = document.activeElement;
+  const section = node.querySelector("[data-results-anchor]");
+  if (scroller.contains(focused) && (section?.contains(focused) ||
+      (!node.contains(focused) && (node.compareDocumentPosition(focused) & Node.DOCUMENT_POSITION_FOLLOWING)))) {
+    const rect = focused.getBoundingClientRect();
+    if (rect.top < bottom && rect.bottom > top) return { scroller, anchor: focused, edge: "top", y: rect.top };
+  }
+  if (box.top >= top) return null;
+  // When the next section occupies most of the viewport, preserve its
+  // position. Some results (reports) include that section inside the region.
+  const y = section ? section.getBoundingClientRect().top : box.bottom;
+  if (y <= (top + bottom) / 2) return { scroller, anchor: section || node, edge: section ? "top" : "bottom", y };
+  return { scroller };
 }
 
 // The new rows are in place at once; only the room left by a shorter result closes gradually, so
@@ -135,7 +171,10 @@ export default function StableResults({ pending, keepRows, scope, typing, classN
       node.style.setProperty("--scroll-floor", `${Math.max(0, floor)}px`);
       if (!showsEnd) return;
       const last = marker.current ? marker.current.previousElementSibling : node.lastElementChild;
-      setPast(!!last && last.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top + 40);
+      // ResultBody is display: contents. Its own box is always empty, even
+      // when the final section of the report is still in the viewport.
+      const end = last?.matches(".result-body") ? last.lastElementChild : last;
+      setPast(!pending && !!end && end.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top + 40);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(node);
@@ -170,9 +209,22 @@ export default function StableResults({ pending, keepRows, scope, typing, classN
     const settled = wasPending.current && !pending;
     wasPending.current = pending;
     const control = turnedBy.current;
-    if (!settled || !control) return;
-    turnedBy.current = null;
+    if (!control) return;
     const node = region.current;
+    if (pending) {
+      // The pager becomes inert or unmounts. Keep a keyboard stop in the
+      // document, without scrolling until the new rows are available.
+      if (!focusElsewhere(node, control)) node.focus({ preventScroll: true });
+      const scroller = scrollParent(node);
+      const top = scroller?.scrollTop;
+      const moved = () => {
+        if (scroller.scrollTop !== top) turnedBy.current = null;
+      };
+      scroller?.addEventListener("scroll", moved, { passive: true });
+      return () => scroller?.removeEventListener("scroll", moved);
+    }
+    if (!settled) return;
+    turnedBy.current = null;
     if (focusElsewhere(node, control)) return;
     const heading = control.getAttribute("data-results-nav");
     const start = node.querySelector(`[id="${heading}"]`) || node;
@@ -186,7 +238,7 @@ export default function StableResults({ pending, keepRows, scope, typing, classN
 
   return <div ref={region} className={`stable-results ${holdScroll ? "holds-scroll " : ""}${className}`} aria-busy={pending || undefined}
     {...(label ? { role: "group", "aria-label": label, tabIndex: -1 } : {})}>
-    <ReserveBeforeUpdate region={region} pending={!!pending} />
+    <ReserveBeforeUpdate region={region} pending={!!pending} holdsScroll={holdsScroll} waitingHeight={waitingHeight} />
     {keepRows
       ? <ResultContent key={scope} pending={pending} typing={typing}>{children}</ResultContent>
       : children}

@@ -12,7 +12,6 @@ import {
 import { reporting } from "../api/index.js";
 import { adaptationStagePath, safeReturn } from "../lib/clinical-workflow.jsx";
 import { downloadBase64 } from "../lib/downloads.js";
-import { useRetryFocus } from "../lib/focus.js";
 import { readErrorMessage } from "../lib/request-errors.js";
 import { fmtDate } from "../lib/people.js";
 import { GROUP_METHODS } from "../lib/test-labels.js";
@@ -190,6 +189,7 @@ function Issuance({ data, previewRead, filters, canIssue, refresh, refreshing, w
   return (
     <section
       className="workspace-panel report-copies"
+      data-results-anchor=""
       aria-labelledby="report-copies"
     >
       <div className="workspace-section-head">
@@ -1059,7 +1059,6 @@ export default function Reports({ onOpenRecord, onAccessDenied, sourceRevision =
     (!error || !accessDenied(error)));
   const refreshing = !!matchingData && data.requestKey !== requestKey && !error;
   const pending = !error && valid && !!options && !matchingData;
-  const returnToRefresh = useRetryFocus(!refreshing, () => refreshButton.current);
   const stale = matchingData && (refreshing || !!error);
   const report = matchingData ? data.value : valid && options && hasPreview ? neutralReport(filters, options.psychologists) : null;
   const status = pending ? "Формування…" : refreshing ? "Оновлення…" : "";
@@ -1216,11 +1215,9 @@ export default function Reports({ onOpenRecord, onAccessDenied, sourceRevision =
               ref={refreshButton}
               type="button"
               className="btn ghost small report-refresh"
-              disabled={!valid || refreshing}
-              onClick={(event) => {
-                if (event.currentTarget === document.activeElement) returnToRefresh();
-                refresh();
-              }}
+              disabled={!valid}
+              aria-disabled={refreshing || undefined}
+              onClick={() => { if (!refreshing) refresh(); }}
             >
               Оновити звіт
             </button>
