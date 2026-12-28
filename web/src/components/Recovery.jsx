@@ -1,3 +1,4 @@
+import { useReadKey } from "../hooks/useListView.js";
 import StableResults from "./StableResults.jsx";
 import { useEffect, useRef, useState } from "react";
 import { validRecoveryAttendance } from "../lib/recovery.js";
@@ -10,7 +11,7 @@ export function RecoveryHistory({ person, id, revision = 0, onOpen, onNew }) {
   const [state, setState] = useState(null);
   const [retry, setRetry] = useState(0);
   const [pages, setPages] = useState({ upcoming: 0, completed: 0 });
-  const key = JSON.stringify([id, pages, retry, revision]);
+  const key = useReadKey(JSON.stringify([id, pages, retry, revision]));
   const current = state?.key === key ? state : null;
   const known = current || (state?.id === id && !state.error ? state : null);
   useEffect(() => {
@@ -32,7 +33,8 @@ export function RecoveryHistory({ person, id, revision = 0, onOpen, onNew }) {
           id, label: pickerLabel(person), unit: person?.department, personnel_category: person?.personnel_category,
         })}>Запланувати відновлення</button>}
       </div>
-      <StableResults label="Зустрічі відновлення" pending={!current}>
+      <StableResults label="Зустрічі відновлення" scope={id}
+        keepRows={known?.items?.length || known?.upcoming?.length} pending={!current}>
       {!current && <p role="status">Завантаження зустрічей відновлення…</p>}
       {current?.error && <p role="alert">{current.error} <button data-results-nav type="button" className="text-btn" onClick={() => setRetry(n => n + 1)}>Повторити</button></p>}
       {current && !current.error && <>

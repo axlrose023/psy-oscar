@@ -1,3 +1,4 @@
+import { useReadKey } from "../hooks/useListView.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import LoadError from "../components/LoadError.jsx";
@@ -8,7 +9,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import DateField from "../components/DateField.jsx";
 import FilePicker from "../components/FilePicker.jsx";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { DraftStatus } from "../components/ProfessionalDraft.jsx";
 import { useProfessionalDraft } from "../lib/use-professional-draft.js";
@@ -21,7 +22,7 @@ import {
 } from "react-router-dom";
 import { selection } from "../api/index.js";
 import { fmtDate, todayLocal } from "../lib/people.js";
-import { accessUnchanged } from "../lib/request-errors.js";
+import { accessUnchanged, readErrorMessage } from "../lib/request-errors.js";
 import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
 import useRetryLoad from "../lib/use-retry-load.js";
 import { encodeScan } from "../lib/scans.js";
@@ -401,14 +402,20 @@ export function CaseJournal() {
   const ownerFilter = params.get("owner") || "";
   const review = params.get("review") || "";
   const query = params.toString();
-  const request = JSON.stringify([person, ownerFilter, state, since, until, offset, review, attempt]);
+  const request = useReadKey(JSON.stringify([person, ownerFilter, state, since, until, offset, review, attempt]));
   const list = result?.request === request ? result.list : null;
-  const err = result?.request === request ? result.error : "";
+  const invalidPeriod = !!(since && until && since > until);
+  const err = invalidPeriod ? "Дата «До» має бути не раніше дати «Від»."
+    : result?.request === request ? result.error : "";
   const latestList = result?.latestList;
   const canCreate = list?.can_create ?? (result?.latestPerson === person && latestList?.can_create);
   const emptyNotice = <p className="case-list-message">Справ за цим відбором немає.</p>;
   const listSection = useRef(null);
   const listTitle = useRef(null);
+  // React detaches the ref before a permission-dependent filter disappears.
+  const filterFocus = useCallback((node) => () => {
+    if (node.contains(document.activeElement)) listTitle.current?.focus({ preventScroll: true });
+  }, []);
   const focusedReturn = useRef(false);
   const [openedCase, rememberOpened] = useOpenedRow();
   const returnFrom = openedCase || location.state?.selectionReturn;
@@ -430,6 +437,7 @@ export function CaseJournal() {
   const registrationTitle = useRef(null);
   const registrationForm = useRef(null);
   useEffect(() => {
+    if (invalidPeriod) return;
     let live = true;
     selection
       .list({
@@ -446,14 +454,14 @@ export function CaseJournal() {
       })
       .catch((e) => {
         if (live) setResult((old) => ({
-          ...old, request, list: null, error: e.message,
-          ...(!accessUnchanged(e) && old?.latestList ? { latestList: { ...old.latestList, can_create: false } } : {}),
+          ...old, request, list: null, error: readErrorMessage(e),
+          latestList: accessUnchanged(e) || e.status === 422 ? old?.latestList : null,
         }));
       });
     return () => {
       live = false;
     };
-  }, [request, person, state, since, until, offset, ownerFilter, review]);
+  }, [request, person, state, since, until, offset, ownerFilter, review, invalidPeriod]);
   useEffect(() => {
     if (!emptyPage) return;
     const next = new URLSearchParams(query);
@@ -480,6 +488,13 @@ export function CaseJournal() {
     if (value) next.set(key, value);
     else next.delete(key);
     if (key !== "offset") next.delete("offset");
+    setParams(next, { replace: true, state: location.state });
+  }
+  function resetRestrictedFilters() {
+    const next = new URLSearchParams(params);
+    if (!latestList?.owners.length) next.delete("owner");
+    if (!latestList?.can_review_selection) next.delete("review");
+    next.delete("offset");
     setParams(next, { replace: true, state: location.state });
   }
   function journalState(index = 0) {
@@ -636,7 +651,7 @@ export function CaseJournal() {
             hint=""
           />
           {!!latestList?.owners.length && (
-            <label className="field case-filter-owner">
+            <label ref={filterFocus} className="field case-filter-owner">
               <span className="field-label">Відповідальний психолог</span>
               <select
                 className="select"
@@ -664,7 +679,7 @@ export function CaseJournal() {
             </select>
           </label>
           {latestList?.can_review_selection && (
-            <label className="field case-filter-review">
+            <label ref={filterFocus} className="field case-filter-review">
               <span className="field-label">Повторне ППВ</span>
               <select aria-label="Повторне ППВ" className="select" value={review} onChange={(e) => filter("review", e.target.value)}>
                 <option value="">Усі справи</option>
@@ -681,6 +696,8 @@ export function CaseJournal() {
               <label className="field" key={key}>
                 <span className="field-label">{label}</span>
                 <DateField aria-label={label}
+                  aria-invalid={invalidPeriod || undefined}
+                  aria-describedby={invalidPeriod ? "case-filter-error" : undefined}
                   value={value}
                   onChange={(iso) => filter(key, iso)}
                 />
@@ -691,11 +708,16 @@ export function CaseJournal() {
       )}
       <section className="case-journal-list" aria-labelledby="case-journal-title" ref={listSection}>
         <h2 id="case-journal-title" tabIndex={-1} ref={listTitle}>Журнал справ</h2>
-        <StableResults label="Перелік справ" holdScroll pending={(!list || !!emptyPage) && !err}>
+        <StableResults label="Перелік справ" holdScroll scope={person} keepRows={!invalidPeriod && result?.list?.items.length} pending={(!list || !!emptyPage) && !err}>
         {err && (
           <div className="care-actions">
-            <p className="case-list-message" role="alert">{err}</p>
-            <button data-results-nav className="btn ghost" onClick={() => setAttempt(attempt + 1)}>Повторити</button>
+            <p className="case-list-message" role="alert" id="case-filter-error">{err}</p>
+            {!invalidPeriod && (
+              <button data-results-nav className="btn ghost" onClick={() => setAttempt(attempt + 1)}>Повторити</button>
+            )}
+            {((review && !latestList?.can_review_selection) || (ownerFilter && !latestList?.owners.length)) && (
+              <button data-results-nav className="btn ghost" onClick={resetRestrictedFilters}>Скинути недоступні фільтри</button>
+            )}
           </div>
         )}
         {(!list || emptyPage) && !err && (
@@ -741,7 +763,7 @@ export function CaseJournal() {
             ))}
           </ul>
         )}
-        {!unavailableReview && (offset > 0 || list?.more) && (
+        {list && !unavailableReview && (offset > 0 || list.more) && (
           <div className="care-actions">
             <button
               data-results-nav className="btn ghost"

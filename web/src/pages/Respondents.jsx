@@ -1,3 +1,4 @@
+import { accessUnchanged, readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance, useGuidanceAction } from "../help/guidance-context.js";
@@ -6,7 +7,7 @@ import { GuideTrigger } from "../help/Guide.jsx";
 import { respondentPassword } from "../lib/passwords.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import { focusElsewhere, useOpenedRow } from "../lib/focus.js";
-import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
+import useListView, { useDebouncedSearch, useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
 import DirectoryDataTable from "../components/DirectoryDataTable.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { useState, useCallback, useEffect, useId, useRef } from "react";
@@ -566,8 +567,7 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   const searchId = useId();
   const categoryId = useId();
   const searchField = useRef(null);
-  const [openFilters, setOpenFilters] = useState(null);
-  const filtersVisible = openFilters ?? filterCount > 0;
+  const [filtersVisible, setOpenFilters] = useState(filterCount > 0);
   const [options, setOptions] = useState(null);
   const [optionsError, setOptionsError] = useState("");
   const [optionsRetry, setOptionsRetry] = useState(0);
@@ -580,12 +580,11 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   const [editUser, setEditUser] = useState(registerFromStaff ? null : undefined),
     [archiveTarget, setArchiveTarget] = useState(null),
     [actionErr, setActionErr] = useState(null),
-    [busy, setBusy] = useState(false),
-    [pending, setLoading] = useState(true);
+    [busy, setBusy] = useState(false);
   const reload = useCallback(() => setRefresh((n) => n + 1), []);
-  const queryKey = JSON.stringify([page, query, category, showInactive, view.departments, view.psychologists, refresh]);
-  const data = search === query && response?.key === queryKey ? response.data : null;
-  const loading = pending || search !== query || response?.key !== queryKey;
+  const queryKey = useReadKey(JSON.stringify([page, query, category, showInactive, view.departments, view.psychologists, refresh]));
+  const loading = search !== query || response?.key !== queryKey;
+  const data = loading ? null : response.data;
   useLastAvailablePage(page, data?.total, 20, setView);
   const focusedReturn = useRef(null);
   useEffect(() => {
@@ -613,7 +612,9 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
         setOptionsError("");
       })
       .catch((error) => {
-        if (active) setOptionsError(error.message);
+        if (!active) return;
+        if (!accessUnchanged(error)) setOptions(null);
+        setOptionsError(readErrorMessage(error));
       });
     return () => {
       active = false;
@@ -622,7 +623,6 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      setLoading(true);
       const psychologistIds = selectedValues(view.psychologists);
       users
         .list({
@@ -646,11 +646,8 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
         .catch((e) => {
           if (active) {
             setResponse({ key: queryKey, data: null });
-            setActionErr(e.message);
+            setActionErr(readErrorMessage(e));
           }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
         });
     }, 0);
     return () => {
@@ -691,8 +688,8 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
       <div className="list-toolbar">
         <div className="list-title-row">
           <h1 className="list-h1">Особовий склад</h1>
-          <span className="list-counter">
-            Респондентів: {data?.total ?? "—"}
+          <span className="list-counter" aria-busy={loading} aria-hidden={loading || undefined}>
+            Респондентів: {response?.data?.total ?? "—"}
           </span>
         </div>
         <div className="toolbar-actions">
@@ -782,7 +779,6 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
                 className="btn ghost directory-mine"
                 aria-pressed={mine}
                 onClick={() => {
-                  setOpenFilters(filtersVisible);
                   setView({
                     psychologists: mine ? "" : JSON.stringify([currentUser.id]),
                     page: 1,
@@ -883,8 +879,9 @@ export default function RespondentsPage({ currentUser, onOpenDossier: openDossie
           )}
         </div>
       </section>
-      <StableResults label="Список респондентів" holdScroll className="page-body" pending={loading && !data}>
-        {actionErr && (
+      <StableResults label="Список респондентів" holdScroll className="page-body" pending={loading}
+        scope={currentUser?.id} typing={search !== query} keepRows={response?.data?.items.length && !actionErr}>
+        {!loading && actionErr && (
           <p className="ef-error" role="alert">
             {actionErr}{" "}
             <button data-results-nav className="text-btn" onClick={reload}>

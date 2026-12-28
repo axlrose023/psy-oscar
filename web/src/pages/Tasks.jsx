@@ -1,7 +1,7 @@
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
-import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
+import useListView, { useDebouncedSearch, useReadKey } from "../hooks/useListView.js";
 import { kyivDateTime } from "../lib/dates.js";
 import {
   kyivCalendarDay,
@@ -96,39 +96,38 @@ export default function TasksPage({
   const filter = quickFilters.some((v) => v.id === filters.group) ? filters.group : "all";
   const status = view === "list" && KANBAN_COLS.some((c) => c.id === filters.status) ? filters.status : "";
   const search = useDebouncedSearch(filters.q.trim());
-  const key = JSON.stringify({ view: view === "kanban" ? "board" : "list", group: filter, status, search, page: view === "list" ? filters.page : 1 });
+  const [revision, setRevision] = useState(0);
+  const key = useReadKey(JSON.stringify({
+    view: view === "kanban" ? "board" : "list", group: filter, status, search, page: view === "list" ? filters.page : 1,
+  }), revision);
   const [response, setResponse] = useState(null);
   const [dragging, setDragging] = useState(null);
   const [revisionModal, setRevisionModal] = useState(null);
   const [actionError, setActionError] = useState("");
   const [pendingId, setPendingId] = useState(null);
-  const request = useRef({ generation: 0 });
-
-  const loadTasks = useCallback(async () => {
-    const generation = ++request.current.generation;
-    try {
-      const data = await tasksApi.worklist(JSON.parse(key));
-      if (request.current.generation === generation) setResponse({ key, data, search });
-    } catch (e) {
-      if (request.current.generation === generation) setResponse({ key, error: e.message || "Помилка завантаження" });
-    }
-  }, [key, search]);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
   useEffect(() => {
-    const pending = request.current;
-    const timer = setTimeout(loadTasks, 0);
-    window.__tasksReload = loadTasks;
+    let active = true;
+    tasksApi.worklist(JSON.parse(key.params))
+      .then((data) => {
+        if (active) setResponse({ key, data, search });
+      })
+      .catch((e) => {
+        if (active) setResponse({ key, error: e.message || "Помилка завантаження" });
+      });
+    window.__tasksReload = reload;
     return () => {
-      clearTimeout(timer);
-      pending.generation++;
+      active = false;
       window.__tasksReload = null;
     };
-  }, [loadTasks]);
+  }, [key, search, reload]);
 
   const current = search === filters.q.trim() && response?.key === key ? response : null;
   const data = current?.data;
-  // Group totals depend on the search only. Never reuse the previous rows.
-  const groups = response?.search === filters.q.trim() ? response.data.groups : null;
-  const emptyGroup = !current && groups?.[filter] === 0;
+  // Only the search changes group totals. Mark those counts as previous while it changes.
+  const groups = response?.data?.groups;
+  const updatingGroups = response?.search !== filters.q.trim();
+  const emptyGroup = !current && !updatingGroups && groups?.[filter] === 0;
   const allTasks = data?.items || [];
   const page = data?.page || 1;
   const totalPages = data ? Math.ceil(data.total / data.page_size) : 0;
@@ -160,24 +159,24 @@ export default function TasksPage({
             : await tasksApi.submit(taskId);
       } else if (colId === "completed")
         updated = await tasksApi.approve(taskId);
-      if (updated) await refreshAfterAction();
+      if (updated) refreshAfterAction();
     } catch (e) {
       setActionError(e.message);
     } finally {
       setPendingId(null);
     }
   }
-  async function refreshAfterAction() {
+  function refreshAfterAction() {
     window.dispatchEvent(new Event("oscar:day-updated"));
-    await loadTasks();
+    reload();
   }
   return (
     <div className="page tasks-page">
       <div className="page-head">
         <div className="page-title-row">
           <h1 className="page-title">Задачі</h1>
-          <div className="page-counter">
-            Задач · <b>{data ? data.total : emptyGroup ? 0 : "—"}</b>
+          <div className="page-counter" aria-hidden={!current || undefined}>
+            Задач · <b>{response?.data?.total ?? "—"}</b>
           </div>
         </div>
         <div className="page-actions">
@@ -218,7 +217,7 @@ export default function TasksPage({
                 }}
               >
                 {f.label}
-                <span className="cnt">{groups?.[f.id] ?? "—"}</span>
+                <span className="cnt" aria-hidden={!current || undefined}>{groups?.[f.id] ?? "—"}</span>
               </button>
             ))}
           </div>
@@ -239,7 +238,8 @@ export default function TasksPage({
         )}
       </div>
 
-      <StableResults label="Перелік задач" holdScroll className="page-body" pending={!current}>
+      <StableResults label="Перелік задач" holdScroll className="page-body"
+        scope={currentUser?.id} typing={search !== filters.q.trim()} keepRows={response?.data?.items.length && !actionError} pending={!current}>
         {actionError && !revisionModal && (
           <p className="ef-error" role="alert">
             {actionError}
@@ -251,7 +251,7 @@ export default function TasksPage({
             <button
               type="button"
               data-results-nav className="btn ghost small"
-              onClick={() => { setResponse(null); loadTasks(); }}
+              onClick={reload}
             >
               Спробувати ще раз
             </button>

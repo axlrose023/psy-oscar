@@ -123,6 +123,24 @@ it("keeps the report frame, section and guidance while a preset loads without sh
   expect(overview.textContent).not.toContain("Формування…");
 });
 
+it("locks report records when paging back to an unresolved page and clears them on denial", async () => {
+  const user = userEvent.setup();
+  openReport();
+  await waitFor(() => expect(previews).toHaveLength(1));
+  await answer(0, value(151));
+  const records = within(document.getElementById("report-records"));
+  await user.click(records.getByText("Наступні"));
+  expect(records.getByText("Прийом 151-0").closest("[inert]")).toBeTruthy();
+  await answer(1, value(151, { rows: { visits: [{ id: "visit", title: "Сторінка два" }] } }));
+  await user.click(records.getByText("Наступні"));
+  await user.click(records.getByText("Попередні"));
+  expect(records.getByText("Сторінка два").closest("[inert]")).toBeTruthy();
+  await reject(3, 403);
+  await answer(2, value(151));
+  expect(records.queryByText("Сторінка два")).toBeNull();
+  expect(records.queryByText("Прийом 151-0")).toBeNull();
+});
+
 it("keeps every lower section in place, neutral and at its settled height while a preset loads", async () => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function () {
     const height = this.matches(".report-copies-region") ? 112 : this.closest("#report-records") ? 23 : 5;
@@ -274,6 +292,192 @@ it("does not bring data back when a refresh sent before a refusal succeeds", asy
   expect(prepare().disabled).toBe(false);
 });
 
+const original = { ...copyRow, superseded: false };
+const submitCopy = () => screen.getByRole("button", { name: "Видати примірник" });
+async function startRevision(user) {
+  reporting.copies.mockResolvedValue([original]);
+  openReport();
+  await waitFor(() => expect(previews).toHaveLength(1));
+  await answer(0, value(7));
+  await user.click(await screen.findByRole("button", { name: "Нова редакція" }));
+  await user.type(screen.getByLabelText("Реєстраційний номер"), "TEST-8");
+  await user.type(screen.getByLabelText("Підстава нової редакції"), "Уточнення");
+  return document.querySelector(".report-issue");
+}
+
+it("blocks a revision until the current copies confirm its source and preserves input on an explicit switch", async () => {
+  const user = userEvent.setup();
+  const issue = vi.spyOn(reporting, "issue").mockResolvedValue({ number: "TEST-8" });
+  const form = await startRevision(user);
+  let finish;
+  reporting.copies.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await user.click(refreshReport());
+  await answer(1, value(7));
+  expect(submitCopy().disabled).toBe(true);
+  fireEvent.submit(form);
+  expect(issue).not.toHaveBeenCalled();
+  const latest = { ...original, number: "COPY-9", id: "latest", previous_id: original.id };
+  await act(async () => finish([latest, { ...original, superseded: true }]));
+  expect(submitCopy().disabled).toBe(true);
+  expect(within(form).getByRole("status").textContent).toContain("Є новіша редакція");
+  fireEvent.submit(form);
+  expect(issue).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: /Взяти за основу № COPY-9/ }));
+  await user.click(submitCopy());
+  expect(issue).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
+    previous_id: latest.id, recipient: original.recipient, number: "TEST-8", reason: "Уточнення",
+  }));
+});
+
+it.each([["absent", []], ["without a replacement flag", [copyRow]]])(
+  "blocks a source %s and preserves the draft through a failed read and retry",
+  async (_, rows) => {
+    const user = userEvent.setup();
+    const issue = vi.spyOn(reporting, "issue").mockResolvedValue({ number: "TEST-8" });
+    const form = await startRevision(user);
+    reporting.copies.mockResolvedValueOnce(rows)
+      .mockRejectedValueOnce(Object.assign(new Error("Немає зв’язку"), { status: 503 }));
+    await user.click(refreshReport());
+    await answer(1, value(7));
+    expect(within(form).getByRole("status").textContent).toContain("на цій сторінці");
+    expect(submitCopy().disabled).toBe(true);
+    fireEvent.submit(form);
+    await user.click(refreshReport());
+    await answer(2, value(7));
+    expect(submitCopy().disabled).toBe(true);
+    fireEvent.submit(form);
+    expect(issue).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Повторити" }));
+    expect(submitCopy().disabled).toBe(false);
+    await user.click(submitCopy());
+    expect(issue).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({
+      previous_id: original.id, number: "TEST-8", reason: "Уточнення",
+    }));
+  },
+);
+
+it("rechecks the previous copy on a registration conflict and closes the form on denied access", async () => {
+  const user = userEvent.setup();
+  const issue = vi.spyOn(reporting, "issue")
+    .mockRejectedValueOnce(Object.assign(new Error("Конфлікт"), { status: 409 }))
+    .mockRejectedValueOnce(Object.assign(new Error("Доступ закрито"), { status: 403 }));
+  const form = await startRevision(user);
+  reporting.copies.mockResolvedValueOnce([{ ...original, superseded: true }]);
+  await user.click(submitCopy());
+  expect(submitCopy().disabled).toBe(true);
+  fireEvent.submit(form);
+  expect(issue).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole("button", { name: "Скасувати" }));
+  await user.click(refreshReport());
+  await answer(1, value(7));
+  await user.click(screen.getByRole("button", { name: "Нова редакція" }));
+  await user.type(screen.getByLabelText("Реєстраційний номер"), "TEST-10");
+  await user.type(screen.getByLabelText("Підстава нової редакції"), "Уточнення");
+  await user.click(submitCopy());
+  expect(screen.queryByLabelText("Отримувач")).toBeNull();
+  expect(document.activeElement).toBe(document.getElementById("report-copies"));
+  expect(screen.queryByText(/COPY-7/)).toBeNull();
+  expect(prepare().disabled).toBe(true);
+  await user.click(screen.getByRole("button", { name: "Оновити список" }));
+  expect(prepare().disabled).toBe(false);
+});
+
+it.each([
+  { withdraw: false, moved: false }, { withdraw: false, moved: true },
+  { withdraw: true, moved: false }, { withdraw: true, moved: true },
+])("keeps focus in the toolbar on refresh (withdraw: $withdraw, moved: $moved)", async ({ withdraw, moved }) => {
+  const user = userEvent.setup();
+  const form = await startRevision(user);
+  const button = refreshReport();
+  button.focus();
+  await user.keyboard(" ");
+  expect(button.disabled).toBe(true);
+  // jsdom ignores blur() on a disabled button. Reproduce Chromium's focus loss.
+  document.body.tabIndex = -1;
+  document.body.focus();
+  document.body.removeAttribute("tabindex");
+  expect(document.activeElement).toBe(document.body);
+  if (moved) period("Тиждень").focus();
+  await answer(1, value(7, { can_issue: !withdraw }));
+  expect(form.isConnected).toBe(!withdraw);
+  expect(document.activeElement).toBe(moved ? period("Тиждень") : button);
+  await user.tab();
+  expect(document.activeElement).toBe(period(moved ? "Місяць" : "Тиждень"));
+});
+
+it.each(["Оновити звіт", "Оновити дані звіту"])("resolves a source conflict through %s without losing the revision", async (action) => {
+  const user = userEvent.setup();
+  const message = "Джерела змінилися. Оновіть попередній перегляд";
+  const issue = vi.spyOn(reporting, "issue")
+    .mockRejectedValueOnce(Object.assign(new Error(message), { status: 409 }))
+    .mockResolvedValue({ number: "TEST-8" });
+  const form = await startRevision(user);
+  await user.clear(screen.getByLabelText("Отримувач"));
+  await user.type(screen.getByLabelText("Отримувач"), "Архів");
+  await user.click(submitCopy());
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(submitCopy().disabled).toBe(true);
+  let finish;
+  reporting.copies.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+  await user.click(screen.getByRole("button", { name: action }));
+  await answer(1, value(8));
+  expect(submitCopy().disabled).toBe(true);
+  fireEvent.submit(form);
+  expect(issue).toHaveBeenCalledOnce();
+  await act(async () => finish([original]));
+  expect(screen.queryByText(message)).toBeNull();
+  expect(submitCopy().disabled).toBe(false);
+  await user.click(submitCopy());
+  expect(issue).toHaveBeenLastCalledWith(expect.any(String), expect.objectContaining({
+    previous_id: original.id, version: "v8", recipient: "Архів", number: "TEST-8", reason: "Уточнення",
+  }));
+  expect(previews).toHaveLength(2);
+});
+
+it.each(["before", "after"])("blocks a preview started before the issue conflict even if it finishes %s the 409", async (order) => {
+  const user = userEvent.setup();
+  const message = "Джерела змінилися під час формування. Оновіть перегляд";
+  let refuse;
+  const issue = vi.spyOn(reporting, "issue")
+    .mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
+    .mockResolvedValue({ number: "TEST-8" });
+  const form = await startRevision(user);
+  await user.click(submitCopy());
+  await user.click(refreshReport());
+  if (order === "before") await answer(1, value(7));
+  await act(async () => refuse(Object.assign(new Error(message), { status: 409 })));
+  if (order === "after") await answer(1, value(7));
+  expect(screen.getByText(message)).toBeTruthy();
+  expect(submitCopy().disabled).toBe(true);
+  fireEvent.submit(form);
+  await user.click(refreshReport());
+  await reject(2, 503);
+  fireEvent.submit(form);
+  expect(issue).toHaveBeenCalledOnce();
+  expect(screen.getByText(message)).toBeTruthy();
+  await user.click(refreshReport());
+  await answer(3, value(8));
+  expect(screen.queryByText(message)).toBeNull();
+  await user.click(submitCopy());
+  const [key, payload] = issue.mock.calls[0];
+  expect(issue).toHaveBeenLastCalledWith(key, { ...payload, version: "v8" });
+});
+
+it("keeps the source conflict on the preview when the registration is reopened", async () => {
+  const user = userEvent.setup();
+  const message = "Джерела змінилися. Оновіть попередній перегляд";
+  vi.spyOn(reporting, "issue").mockRejectedValueOnce(Object.assign(new Error(message), { status: 409 }));
+  await startRevision(user);
+  await user.click(submitCopy());
+  await user.click(screen.getByRole("button", { name: "Скасувати" }));
+  await user.click(prepare());
+  expect(submitCopy().disabled).toBe(true);
+  expect(screen.getByText(message)).toBeTruthy();
+  await user.click(refreshReport());
+  await answer(1, value(8));
+  expect(submitCopy().disabled).toBe(false);
+});
+
 it("closes the registration and blocks it until the refused copies list is allowed again", async () => {
   let refuse;
   reporting.copies.mockImplementationOnce(() => new Promise((_, reject) => { refuse = reject; }))
@@ -328,6 +532,10 @@ it("disables an open registration after the refreshed preview removes issuance p
   await user.type(screen.getByLabelText("Отримувач"), "Синтетичний отримувач");
   await user.type(screen.getByLabelText("Реєстраційний номер"), "DISABLED-ISSUE");
   await user.click(refreshReport());
+  const form = document.querySelector(".report-issue");
+  expect(form.closest("[inert]")).toBeTruthy();
+  fireEvent.submit(form);
+  expect(issue).not.toHaveBeenCalled();
   await answer(1, value(7, { can_issue: false }));
   expect(prepare().disabled).toBe(true);
   const submit = screen.queryByRole("button", { name: "Видати примірник" });
@@ -512,6 +720,54 @@ it("clears the summary and rows when a paginated preview denies access", async (
   expect(prepare().disabled).toBe(true);
 });
 
+it("locks rows and copy downloads on refresh and rejects a file that arrives during the check", async () => {
+  const user = userEvent.setup();
+  reporting.copies.mockResolvedValue([copyRow]);
+  let finish;
+  const download = vi.spyOn(reporting, "download").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  const save = vi.spyOn(downloads, "downloadBase64").mockImplementation(() => {});
+  const router = openReport();
+  await waitFor(() => expect(previews).toHaveLength(1));
+  await answer(0, value(1));
+  const row = screen.getByRole("link", { name: /Відкрити запис/ });
+  const pdf = screen.getByRole("button", { name: "PDF" });
+  const guide = screen.getByRole("button", { name: "Показати на екрані" });
+  await user.click(pdf);
+  await user.click(refreshReport());
+  expect(screen.getByRole("button", { name: "Показати на екрані" })).toBe(guide);
+  expect(row.closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(pdf.closest("[inert]")).toBeTruthy();
+  fireEvent.click(row);
+  expect(router.state.location.pathname).toBe("/reports");
+  await act(async () => finish(printFile));
+  expect(save).not.toHaveBeenCalled();
+  fireEvent.click(pdf);
+  expect(download).toHaveBeenCalledTimes(1);
+  await reject(1, 403);
+  expect(row.isConnected).toBe(false);
+  expect(pdf.isConnected).toBe(false);
+});
+
+it("invalidates pending personal prints on a same-version refresh and unlocks the new report", async () => {
+  const { print, save, finish } = deferPersonalPrint();
+  const user = userEvent.setup();
+  openPersonalReport();
+  await waitFor(() => expect(previews).toHaveLength(1));
+  await answer(0, value(1));
+  await user.click(printPdf());
+  await user.click(refreshReport());
+  const blocked = document.querySelector('[aria-label="Друк КПС"] button');
+  expect(blocked.disabled).toBe(true);
+  expect(blocked.closest("[inert]")).toBeTruthy();
+  fireEvent.click(blocked);
+  expect(print).toHaveBeenCalledTimes(1);
+  await finish();
+  expect(save).not.toHaveBeenCalled();
+  await answer(1, value(1));
+  await user.click(printPdf());
+  expect(save).toHaveBeenCalledTimes(1);
+});
+
 it("retains the last valid rows when the same filters fail with a 503", async () => {
   const user = userEvent.setup();
   openReport();
@@ -519,6 +775,8 @@ it("retains the last valid rows when the same filters fail with a 503", async ()
   await answer(0, value(7));
   await user.click(refreshReport());
   await reject(1, 503);
+  expect(screen.getByRole("alert").textContent).toContain("Показано попередні дані");
+  expect(screen.queryByRole("link", { name: /Відкрити запис/ })).toBeNull();
   expect(screen.getAllByText(/^Прийом 7-/)).toHaveLength(7);
   await user.click(refreshReport());
   expect(screen.getAllByText(/^Прийом 7-/)).toHaveLength(7);
@@ -606,6 +864,34 @@ it("keeps the registration guidance while the case journal is filtered", async (
   expect(hint()).toContain("Якщо реєстрація недоступна");
 });
 
+it("locks the person report across A → B → A and revokes its open detail even if B finishes late", async () => {
+  const person = { id: "p", last_name: "Демо" };
+  vi.spyOn(users, "get").mockResolvedValue(person);
+  vi.spyOn(reporting, "personOptions").mockResolvedValue({ can_view_summary: true });
+  const data = { total: 1, items: [{ id: "r", respondent: person, methodic: { id: "m", name: "Демо-тест" }, scale_results: {} }] };
+  let late, deny;
+  vi.spyOn(testing, "listResults").mockResolvedValueOnce(data)
+    .mockImplementationOnce(() => new Promise((resolve) => { late = resolve; }))
+    .mockImplementationOnce(() => new Promise((_, reject) => { deny = reject; }));
+  const openResult = vi.fn(), revoke = vi.fn();
+  const user = userEvent.setup();
+  open(<RespondentReport onOpenResult={openResult} onAccessDenied={revoke} />, "/respondents/p/report", "/respondents/:id/report", "reports");
+  const button = await screen.findByRole("button", { name: "Відкрити результат" });
+  const filter = screen.getByLabelText("Напрям роботи");
+  await user.click(button);
+  await user.selectOptions(filter, "ppv");
+  await user.selectOptions(filter, "");
+  expect(button.closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Підготувати до друку" }).disabled).toBe(true);
+  fireEvent.click(button);
+  expect(openResult).toHaveBeenCalledTimes(1);
+  await act(async () => deny(Object.assign(new Error("Відмовлено"), { status: 403 })));
+  await act(async () => late(data));
+  expect(revoke).toHaveBeenCalledOnce();
+  expect(screen.queryByText("Демо-тест")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Відмовлено");
+});
+
 it("does not report missing test results before the filtered page has loaded", async () => {
   const person = { id: "p", last_name: "Демо", first_name: "Людина" };
   vi.spyOn(users, "get").mockResolvedValue(person);
@@ -620,7 +906,8 @@ it("does not report missing test results before the filtered page has loaded", a
   await screen.findByText("Методика");
   const before = hint();
   await user.selectOptions(screen.getByLabelText("Напрям роботи"), "ppv");
-  expect(screen.queryByText("Методика")).toBeNull();
+  expect(screen.getByText("Методика").closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Відкрити результат" })).toBeNull();
   expect(hint()).toBe(before);
   await act(async () => finish({ total: 0, items: [] }));
   await waitFor(() => expect(hint()).toContain("немає проходжень для друку"));

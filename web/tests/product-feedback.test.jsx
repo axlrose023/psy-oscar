@@ -42,7 +42,7 @@ function App({ binding = "owner-a", accountId = "psychologist-a", dashboard }) {
   </MemoryRouter>;
 }
 
-it("keeps the inbox header in place and shows only the selected page of feedback", async () => {
+it("keeps the inbox header and an inert preview until the next page arrives", async () => {
   let finish;
   productFeedbackApi.inbox.mockResolvedValueOnce({ items: [{ id: "first", module: "calendar", message: "Перший відгук", created_at: "2026-12-10T10:00:00Z" }], next_cursor: "older" })
     .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -52,10 +52,12 @@ it("keeps the inbox header in place and shows only the selected page of feedback
   const heading = screen.getByRole("heading", { name: "Вхідні Oscar" });
   await user.click(screen.getByRole("button", { name: "Наступна сторінка" }));
   expect(screen.getByRole("heading", { name: "Вхідні Oscar" })).toBe(heading);
-  expect(screen.queryByText("Перший відгук")).toBeNull();
-  expect(screen.getByText("Завантажуємо відгуки…").closest("[aria-busy=true]")).toBeTruthy();
+  expect(screen.getByText("Перший відгук").closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.getByText(/показано попередні дані/).closest("[aria-busy=true]")).toBeTruthy();
   await act(async () => finish({ items: [], next_cursor: null }));
   await screen.findByText("Відгуків поки немає.");
+  expect(screen.queryByText("Перший відгук")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByRole("group", { name: "Відгуки" }));
 });
 
 it("retains an uncertain draft, retries exactly and restores focus after success", async () => {

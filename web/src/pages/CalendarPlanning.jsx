@@ -1,8 +1,10 @@
+import { useReadKey } from "../hooks/useListView.js";
+import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { PlanningEmpty, PlanningStatuses } from "../components/PlanningFilters.jsx";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import FullCalendar from "@fullcalendar/react";
 import dayGridPlugin from "@fullcalendar/react/daygrid";
 import timeGridPlugin from "@fullcalendar/react/timegrid";
@@ -23,6 +25,13 @@ import {
 } from "../lib/planning-calendar.js";
 import DateField from "../components/DateField.jsx";
 
+function lockEvent(node, locked) {
+  node.toggleAttribute("inert", locked);
+  if (locked) node.setAttribute("aria-hidden", "true");
+  else node.removeAttribute("aria-hidden");
+}
+
+const noEvents = [];
 const plugins = [
   themePlugin,
   dayGridPlugin,
@@ -31,6 +40,7 @@ const plugins = [
   interactionPlugin,
 ];
 const mobileViews = {
+  listWeek: { titleFormat: { day: "numeric", month: "short", year: "numeric" } },
   timeGridWeek: { dayHeaderFormat: { day: "numeric", weekday: "short" } },
 };
 export default function CalendarPlanning({
@@ -63,10 +73,8 @@ export default function CalendarPlanning({
   const [typedDate, setTypedDate] = useState(null);
   const jump = typedDate?.anchor === cursor ? typedDate.value : cursor;
   const [loaded, setLoaded] = useState(null),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(true),
     [retry, setRetry] = useState(0);
-  const queryKey = JSON.stringify([
+  const queryKey = useReadKey(JSON.stringify([
     range?.from,
     range?.to,
     activity,
@@ -79,14 +87,11 @@ export default function CalendarPlanning({
     isAdmin,
     retry,
     revision,
-  ]);
-  const countKey = JSON.stringify([range?.from, range?.to, activity, psychologist, objectKind, unit, calendarScope, search, isAdmin]);
+  ]));
   useEffect(() => {
     if (!range || typing) return;
     let active = true;
     const timer = setTimeout(() => {
-      setBusy(true);
-      setError("");
       let counts = {};
       loadCalendarEvents(
         async (params) => {
@@ -113,16 +118,10 @@ export default function CalendarPlanning({
         },
       )
         .then((items) => {
-          if (active) setLoaded({ key: queryKey, countKey, items, counts });
+          if (active) setLoaded({ key: queryKey, range, isAdmin, items, counts });
         })
         .catch((e) => {
-          if (active) {
-            setError(e.message);
-            setLoaded(null);
-          }
-        })
-        .finally(() => {
-          if (active) setBusy(false);
+          if (active) setLoaded({ key: queryKey, error: readErrorMessage(e) });
         });
     }, 0);
     return () => {
@@ -136,16 +135,25 @@ export default function CalendarPlanning({
     psychologist,
     isAdmin,
     queryKey,
-    countKey,
     objectKind,
     unit,
     calendarScope,
     statuses,
     search,
   ]);
-  const items = loaded?.key === queryKey ? loaded.items : [];
-  const pending = busy || (!error && loaded?.key !== queryKey);
-  const filtered = items;
+  const pending = loaded?.key !== queryKey;
+  const error = !pending && loaded.error;
+  // Keep the calendar instance and its navigation mounted. Only reuse events
+  // within the same visible range and permission scope.
+  const displayed = loaded?.range === range && loaded?.isAdmin === isAdmin ? loaded : null;
+  const filtered = displayed?.items || noEvents;
+  const updating = pending && filtered.length > 0;
+  // FullCalendar owns both the toolbar and event links. Only the latter
+  // belong to the previous result, including links mounted by a popover.
+  const eventNodes = useRef(new Set());
+  useLayoutEffect(() => {
+    for (const node of eventNodes.current) lockEvent(node, updating);
+  }, [updating]);
   const calendarEvents = useMemo(
     () =>
       filtered.map((event) =>
@@ -239,11 +247,11 @@ export default function CalendarPlanning({
           </button>
         </div>
         {secondaryFilters}
-        <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={loaded?.countKey === countKey ? loaded.counts : null} />
+        <PlanningStatuses statuses={statuses} setStatuses={setStatuses} counts={displayed?.counts} updating={pending} />
       </section>
-      <StableResults label="Стан завантаження календаря" pending={pending} className="calendar-load-status calendar-message">
+      <StableResults label="Стан завантаження календаря" pending={pending} className="calendar-load-status calendar-message" scope={JSON.stringify([isAdmin, range])} typing={typing} keepRows={filtered.length}>
       {pending ? (
-        <FilterLoading typing={typing} empty={loaded?.items.length === 0 && <PlanningEmpty statuses={statuses} />}>
+        <FilterLoading typing={typing} empty={displayed?.items.length === 0 && <PlanningEmpty statuses={statuses} />}>
           Завантаження всіх заходів видимого періоду…
         </FilterLoading>
       ) : !error && !filtered.length ? (
@@ -324,14 +332,17 @@ export default function CalendarPlanning({
             </span>
           )}
           datesSet={datesSet}
-          eventClick={(info) => onOpenEvent(info.event.id)}
-          dateClick={(info) =>
+          eventClick={(info) => !pending && onOpenEvent(info.event.id)}
+          dateClick={(info) => !updating &&
             onNewEvent(
               info.dateStr.slice(0, 10),
               info.allDay ? "" : info.dateStr.slice(11, 16),
             )
           }
+          eventWillUnmount={({ el }) => { eventNodes.current.delete(el); }}
           eventDidMount={(info) => {
+            eventNodes.current.add(info.el);
+            lockEvent(info.el, updating);
             const source = info.event.extendedProps.source;
             info.el.title = [
               info.event.title,

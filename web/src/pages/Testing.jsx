@@ -1,11 +1,12 @@
+import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { recordActivation } from "../lib/record-activation.js";
 import { countedNoun, scaleResultLabel } from "../lib/test-labels.js";
-import { useState, useEffect, useCallback, useRef } from "react";
-import useListView from "../hooks/useListView.js";
+import { useState, useEffect, useCallback } from "react";
+import useListView, { useReadKey } from "../hooks/useListView.js";
 import { useLocation, useNavigate } from "react-router-dom";
 import { testing as testingApi } from "../api/index.js";
 import { METHODIC_CATEGORIES, ACTIVITY_TYPES, PPV_VERDICTS } from "../data.js";
@@ -89,15 +90,18 @@ export default function TestingPage({
   const location = useLocation();
   const [savedRecord, setSavedRecord] = useState(null);
   const guidance = useGuidance();
-  const listRequest = useRef(0);
+  const [revision, setRevision] = useState(0);
+  const reload = useCallback(() => setRevision((n) => n + 1), []);
   const requestedTab = initialTab || view.tab;
   const tab = TABS.includes(requestedTab) ? requestedTab : "results";
 
   const [listState, setListState] = useState(null);
-  const requestKey = JSON.stringify([tab, page, respondentFilter, tab === "results" ? methodicFilter : "", onlyMine]);
+  const requestKey = useReadKey(JSON.stringify([tab, page, respondentFilter, tab === "results" ? methodicFilter : "", onlyMine]), revision);
   const current = listState?.key === requestKey ? listState : null;
   const list = current?.items ?? null;
-  const total = current?.total ?? 0;
+  const displayTotal = listState?.tab === tab && listState.respondent === respondentFilter
+    ? listState.total : null;
+  const total = displayTotal ?? 0;
   const loadError = current?.error;
   const resultList = tab === "results" ? list : null;
   const interviewList = tab === "interviews" ? list : null;
@@ -119,51 +123,44 @@ export default function TestingPage({
       .catch(() => setMethodics([]));
   }, []);
 
-  const loadCurrent = useCallback(async () => {
-    if (tab === "methodics") return loadMethodics();
-    const request = ++listRequest.current;
+  useEffect(() => {
+    if (tab === "methodics") {
+      loadMethodics();
+      return;
+    }
+    let active = true;
     const read = {
       results: testingApi.listResults,
       interviews: testingApi.listInterviews,
       certificates: testingApi.listCertificates,
       protocols: testingApi.listProtocols,
     }[tab];
-    try {
-      const res = await read({
-        page,
-        page_size: PAGE_SIZE,
-        respondent_id: respondentFilter || undefined,
-        ...(tab === "results" ? { methodic_id: methodicFilter || undefined } : {}),
-        mine: onlyMine || undefined,
-      });
-      if (request === listRequest.current) setListState({ key: requestKey, tab, items: res.items || [], total: res.total ?? (res.items || []).length });
-    } catch (error) {
-      if (request === listRequest.current) setListState({ key: requestKey, items: [], total: 0, error: error.message });
-    }
+    read({
+      page,
+      page_size: PAGE_SIZE,
+      respondent_id: respondentFilter || undefined,
+      ...(tab === "results" ? { methodic_id: methodicFilter || undefined } : {}),
+      mine: onlyMine || undefined,
+    }).then((res) => {
+      const items = res.items || [];
+      if (active) setListState({ key: requestKey, tab, respondent: respondentFilter, items, total: res.total ?? items.length });
+    }).catch((error) => {
+      if (active) setListState({ key: requestKey, items: [], total: 0, error: readErrorMessage(error) });
+    });
+    return () => { active = false; };
   }, [tab, page, respondentFilter, methodicFilter, onlyMine, requestKey, loadMethodics]);
-
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      loadCurrent();
-    }, 0);
-    return () => {
-      window.clearTimeout(t);
-      listRequest.current += 1;
-    };
-  }, [loadCurrent]);
 
   useEffect(() => {
     window.__testingReload = (record) => {
       setSavedRecord(record?.id && record.tab === tab ? { ...record, search: location.search } : null);
-      loadCurrent();
+      reload();
     };
     return () => {
       window.__testingReload = null;
     };
-  }, [loadCurrent, tab, location.search]);
+  }, [reload, tab, location.search]);
 
   useEffect(() => {
-    // The methodics tab already loads these through loadCurrent.
     if (tab === "results") loadMethodics();
   }, [tab, loadMethodics]);
 
@@ -206,15 +203,14 @@ export default function TestingPage({
           ? countedNoun(total, "протокол", "протоколи", "протоколів")
           : countedNoun(total, "довідка", "довідки", "довідок");
 
-  const emptyTab = current ? tab : listState?.tab;
   const emptyNotice = (
     <div className="qt-empty" role="status">
-      <Icon name={emptyTab === "results" ? "survey" : "file"} size={30} />
-      <h2>{emptyTab === "results" && "Результатів тестування немає"}
-        {emptyTab === "interviews" && "Психодіагностичних бесід немає"}
-        {emptyTab === "certificates" && "Довідок про результати ППВ немає"}
-        {emptyTab === "protocols" && "Протоколів ППВ немає"}</h2>
-      {(respondentFilter || (emptyTab === "results" && methodicFilter) || onlyMine) &&
+      <Icon name={tab === "results" ? "survey" : "file"} size={30} />
+      <h2>{tab === "results" && "Результатів тестування немає"}
+        {tab === "interviews" && "Психодіагностичних бесід немає"}
+        {tab === "certificates" && "Довідок про результати ППВ немає"}
+        {tab === "protocols" && "Протоколів ППВ немає"}</h2>
+      {(respondentFilter || (tab === "results" && methodicFilter) || onlyMine) &&
         <p>Змініть фільтри, щоб перевірити інші записи.</p>}
     </div>
   );
@@ -235,8 +231,8 @@ export default function TestingPage({
             }
           </h1>
           {tab !== "methodics" && (
-            <div className="page-counter">
-              <b>{current ? total : "—"}</b> {totalLabel}
+            <div className="page-counter" aria-hidden={!current || undefined}>
+              <b>{displayTotal ?? "—"}</b> {totalLabel}
             </div>
           )}
           {tab === "methodics" && (
@@ -419,17 +415,18 @@ export default function TestingPage({
           }}>Відкрити запис</button>
         </div>
       )}
-      <StableResults label="Записи журналу" holdScroll className="page-body" pending={tab !== "methodics" && !current}>
+      <StableResults label="Записи журналу" holdScroll className="page-body"
+        scope={JSON.stringify([tab, respondentFilter])} keepRows={listState?.items.length} pending={tab !== "methodics" && !current}>
         {loadError && (
           <p className="ef-error" role="alert">
             Не вдалося завантажити дані: {loadError}{" "}
-            <button data-results-nav className="text-btn" onClick={() => { setListState(null); loadCurrent(); }}>
+            <button data-results-nav className="text-btn" onClick={reload}>
               Повторити
             </button>
           </p>
         )}
         {tab !== "methodics" && list === null && (
-          <FilterLoading empty={listState?.total === 0 && !listState.error && emptyNotice}>
+          <FilterLoading empty={displayTotal === 0 && !listState.error && emptyNotice}>
             Завантаження…
           </FilterLoading>
         )}

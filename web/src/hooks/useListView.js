@@ -1,5 +1,11 @@
 import { useLocation, useSearchParams } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { startTransition, useEffect, useMemo, useOptimistic, useState } from "react";
+
+// A → B → A starts a new read even though the parameters match the first A.
+// Compare this token by identity, keeping the last response for preview only.
+export function useReadKey(params, revision = 0) {
+  return useMemo(() => ({ params, revision }), [params, revision]);
+}
 
 // URL is the source of truth, including Back and opening/closing a dossier.
 export default function useListView(prefix, defaults) {
@@ -20,11 +26,12 @@ export default function useListView(prefix, defaults) {
       return [key, value];
     }),
   );
+  const [visible, show] = useOptimistic(view, (current, changes) => ({ ...current, ...changes }));
   function update(patch, nextState = state) {
-    setParams(
+    const changes = typeof patch === "function" ? patch(view) : patch;
+    const navigate = () => setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
-        const changes = typeof patch === "function" ? patch(view) : patch;
         for (const [key, value] of Object.entries(changes)) {
           if (value === defaults[key] || value === "" || value == null)
             next.delete(field(key));
@@ -38,8 +45,16 @@ export default function useListView(prefix, defaults) {
       },
       { replace: true, preventScrollReset: true, state: nextState },
     );
+    // A controlled checkbox otherwise reverts for a frame while the router
+    // commits the URL, leaving the old results interactive during that frame.
+    if (Object.values(changes).some((value) => typeof value === "boolean")) {
+      startTransition(() => {
+        show(changes);
+        navigate();
+      });
+    } else navigate();
   }
-  return [view, update];
+  return [visible, update];
 }
 export function useDebouncedSearch(value, delay = 300) {
   const [query, setQuery] = useState(value);

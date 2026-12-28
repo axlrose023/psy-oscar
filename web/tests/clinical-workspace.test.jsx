@@ -323,16 +323,19 @@ it("keeps queue tabs and totals stable during a switch and ignores superseded re
   await screen.findByText("Initial person");
   const assigned = screen.getByRole("button", { name: /Призначені\s*3/ });
   await user.click(assigned);
-  expect(screen.getByRole("button", { name: /Призначені\s*3/ })).toBe(assigned);
-  expect(screen.queryByText("Initial person")).toBeNull();
-  expect(screen.getByText("Завантаження черги…").closest("[aria-busy=true]")).toBeTruthy();
-  await user.click(screen.getByRole("button", { name: /Оцінені\s*2/ }));
+  expect(screen.getByRole("button", { name: "Призначені" })).toBe(assigned);
+  expect(assigned.querySelector('[aria-hidden="true"]').textContent).toBe("3");
+  expect(screen.getByText("Initial person").closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Initial person/ })).toBeNull();
+  expect(screen.getByText(/показано попередні дані/).closest("[aria-busy=true]")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Оцінені" }));
   await act(async () => completeReviewed({ counts, page: 1, total: 0, items: [] }));
   await screen.findByText("Тестувань у цьому розділі поки немає.");
   await act(async () => completeAssigned({ counts, page: 1, total: 1, items: [{
     id: "late", title: "Late method", respondent_name: "Late person", created_at: "2026-11-16T10:00:00Z", status: "assigned",
   }] }));
   expect(screen.queryByText("Late person")).toBeNull();
+  expect(screen.queryByText("Initial person")).toBeNull();
   expect(screen.getByRole("button", { name: /Оцінені\s*2/ }).getAttribute("aria-pressed")).toBe("true");
 });
 

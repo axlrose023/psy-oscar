@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useId, useMemo } from "react";
+import { useReadKey } from "../hooks/useListView.js";
 import { users } from "../api/index.js";
 import { pickerLabel as respondentLabel } from "../lib/people.js";
 import { PERSONNEL_CATEGORIES } from "../data.js";
@@ -37,14 +38,14 @@ export default function RespondentPicker({
     selection && selection.value === value ? selection.person : null;
   const selectionError =
     selection && selection.value === value ? selection.error : "";
-  const requestKey = JSON.stringify([normalized, page, personRole, activeOnly, pageSize]);
+  const expanded = open && (!!normalized || personRole === "psychologist") && !disabled && !value;
+  const requestKey = useReadKey(JSON.stringify([expanded, normalized, page, personRole, activeOnly, pageSize]), retry);
   const current = response?.key === requestKey ? response : null;
   const loading = !current;
   const results = useMemo(
     () => current?.items.filter((person) => !excludeIds.includes(person.id)) || EMPTY_RESULTS,
     [current, excludeIds],
   );
-  const expanded = open && (!!normalized || personRole === "psychologist") && !disabled && !value;
 
   useEffect(() => {
     if (!value || selected) return;

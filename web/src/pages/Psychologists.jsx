@@ -1,9 +1,11 @@
+import { accessUnchanged, readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { passwordHint, validNewPassword } from "../lib/passwords.js";
-import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
-import { useState, useEffect } from "react";
+import useListView, { useDebouncedSearch, useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
+import { useState, useEffect, useRef } from "react";
+import { useRetryFocus } from "../lib/focus.js";
 import { users } from "../api/index.js";
 import { MILITARY_RANKS, ACTIVITY_TYPES } from "../data.js";
 import { Link, useLocation } from "react-router-dom";
@@ -421,19 +423,23 @@ export default function PsychologistsPage({ accountAdmin = true }) {
     [transferUser, setTransferUser] = useState(null),
     [archiveTarget, setArchiveTarget] = useState(null),
     [error, setError] = useState(""),
-    [busy, setBusy] = useState(false),
-    [pending, setLoading] = useState(true);
+    [busy, setBusy] = useState(false);
   const { work: transferWork, error: transferError } = useOpenWork(transferUser?.id);
   const transferPlans = transferWork?.items.filter((item) =>
     item.href.startsWith("/responsibility/plans/") || item.href.startsWith("/care/plans/"));
-  const queryKey = JSON.stringify([page, query, showInactive, refresh, accountAdmin]);
-  const data = search === query && response?.key === queryKey ? response.data : null;
-  const loading = pending || search !== query || response?.key !== queryKey;
+  const queryKey = useReadKey(JSON.stringify([page, query, showInactive, refresh, accountAdmin]));
+  const loading = search !== query || response?.key !== queryKey;
+  const data = loading ? null : response.data;
+  const editTrigger = useRef(null);
+  const restoreAfterSave = useRetryFocus(!loading, () => editTrigger.current);
+  function edit(user, trigger) {
+    editTrigger.current = trigger;
+    setEditUser(user);
+  }
   useLastAvailablePage(page, data?.total, 20, setView);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      setLoading(true);
       users
         .list({
           role: "psychologist",
@@ -451,11 +457,12 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             try {
               access = await users.staffAccess(r.items.map((user) => user.id));
             } catch (e) {
-              failure = e.message;
+              if (!accessUnchanged(e)) throw e;
+              failure = readErrorMessage(e);
             }
           }
           if (!active) return;
-          setResponse({ key: queryKey, data: r });
+          setResponse({ key: queryKey, data: r, accountAdmin });
           setError("");
           setAccessById(Object.fromEntries(access.map((entry) => [entry.id, entry])));
           setAccessError(failure);
@@ -463,11 +470,10 @@ export default function PsychologistsPage({ accountAdmin = true }) {
         .catch((e) => {
           if (active) {
             setResponse({ key: queryKey, data: null });
-            setError(e.message);
+            setAccessById({});
+            setAccessError("");
+            setError(readErrorMessage(e));
           }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
         });
     }, 0);
     return () => {
@@ -499,8 +505,8 @@ export default function PsychologistsPage({ accountAdmin = true }) {
         <GuideSlot ambient goals="staff" action="Знайдіть працівника й відкрийте «Доступ» у його рядку. Якщо працівника не видно, ввімкніть «Показати архівних та неактивних»." />
         <div className="list-title-row">
           <h1 className="list-h1">Психологи</h1>
-          <span className="list-counter">
-            Психологів: {data?.total ?? "—"}
+          <span className="list-counter" aria-busy={loading} aria-hidden={loading || undefined}>
+            Психологів: {response?.accountAdmin === accountAdmin ? response.data?.total ?? "—" : "—"}
           </span>
         </div>
         {accountAdmin && (
@@ -540,8 +546,9 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           Показати архівних та неактивних
         </label>
       </div>
-      <StableResults label="Список психологів" holdScroll className="page-body" pending={loading && !data}>
-        {accessError && (
+      <StableResults label="Список психологів" holdScroll className="page-body" pending={loading}
+        scope={accountAdmin} typing={search !== query} keepRows={response?.data?.items.length && !error && !accessError}>
+        {!loading && accessError && (
           <p className="ef-error" role="alert">
             Дані про доступ недоступні. {accessError}{" "}
             <button
@@ -552,7 +559,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
             </button>
           </p>
         )}
-        {error && (
+        {!loading && error && (
           <p className="ef-error" role="alert">
             {error}{" "}
             <button
@@ -587,7 +594,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
                     <td data-label="Психолог">
                       <button
                         className="table-link"
-                        onClick={() => setEditUser(u)}
+                        onClick={(event) => edit(u, event.currentTarget)}
                       >
                         {fullName(u) || u.username}
                       </button>
@@ -671,7 +678,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
                               className="row-icon-button"
                               aria-label={`Редагувати: ${fullName(u) || u.username}`}
                               title="Редагувати"
-                              onClick={() => setEditUser(u)}
+                              onClick={(event) => edit(u, event.currentTarget)}
                             >
                               <Icon name="edit" size={17} />
                             </button>
@@ -736,6 +743,7 @@ export default function PsychologistsPage({ accountAdmin = true }) {
           onClose={() => setEditUser(undefined)}
           onSaved={(username) => {
             if (username) setCreated({ admin: false, username });
+            if (editUser) restoreAfterSave();
             setEditUser(undefined);
             setRefresh((n) => n + 1);
           }}

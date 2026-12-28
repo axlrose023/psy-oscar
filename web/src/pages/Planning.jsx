@@ -1,4 +1,5 @@
-import { useDebouncedSearch } from "../hooks/useListView.js";
+import { useDebouncedSearch, useReadKey } from "../hooks/useListView.js";
+import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
@@ -483,14 +484,13 @@ function LegacyPlanningPage({
   const PAGE_SIZE = 100;
 
   const [response, setResponse] = useState(null);
-  const requestKey = JSON.stringify([
+  const requestKey = useReadKey(JSON.stringify([
     filterKey,
     page,
     revision,
     retry,
     isAdmin,
-  ]);
-  const countKey = JSON.stringify([activity, objectKind, unit, calendarScope, from, to, archived, psyFilter, search, isAdmin]);
+  ]));
   useEffect(() => {
     if (!validRange || typing) return;
     let live = true;
@@ -517,10 +517,10 @@ function LegacyPlanningPage({
         if (live) {
           if (page > 1 && (page - 1) * PAGE_SIZE >= res.total)
             setPage(Math.max(1, Math.ceil(res.total / PAGE_SIZE)));
-          else setResponse({ key: requestKey, countKey, data: res });
+          else setResponse({ key: requestKey, isAdmin, data: res });
         }
       } catch (err) {
-        if (live) setResponse({ key: requestKey, error: err.message });
+        if (live) setResponse({ key: requestKey, error: readErrorMessage(err) });
       }
     }, 0);
     return () => {
@@ -531,7 +531,6 @@ function LegacyPlanningPage({
     validRange,
     typing,
     requestKey,
-    countKey,
     from,
     to,
     page,
@@ -549,7 +548,8 @@ function LegacyPlanningPage({
   const result = validRange && response?.key === requestKey ? response : null;
   const filtered = result?.data?.items || [];
   const total = result?.data?.total ?? filtered.length;
-  const statusCounts = validRange && response?.countKey === countKey ? response.data.status_counts : null;
+  const displayed = validRange && response?.isAdmin === isAdmin ? response?.data : null;
+  const pending = validRange && !result;
   function changeStatuses(value) {
     setPage(1);
     setStatuses(value);
@@ -562,7 +562,7 @@ function LegacyPlanningPage({
         <div className="page-title-row">
           <h1 className="page-title">Перелік заходів за період</h1>
           <div className="page-counter">
-            показано <b>{filtered.length}</b> · діапазон{" "}
+            показано <b aria-hidden={pending || undefined}>{displayed?.items.length ?? "—"}</b> · діапазон{" "}
             <b>{formatPlanningDate(from)}</b> — <b>{formatPlanningDate(to)}</b>
           </div>
         </div>
@@ -641,10 +641,10 @@ function LegacyPlanningPage({
         </div>
 
         {secondaryFilters}
-        <PlanningStatuses statuses={statuses} setStatuses={changeStatuses} counts={statusCounts} />
+        <PlanningStatuses statuses={statuses} setStatuses={changeStatuses} counts={displayed?.status_counts} updating={pending} />
       </section>
 
-      <StableResults label="Перелік заходів" holdScroll className="page-body" pending={validRange && !result}>
+      <StableResults label="Перелік заходів" holdScroll className="page-body" scope={isAdmin} typing={typing} keepRows={displayed?.items.length} pending={pending}>
         {!validRange ? (
           <p role="alert" className="ef-error">
             Дата завершення має бути не раніше за початок періоду.

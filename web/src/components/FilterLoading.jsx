@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
 
-// Only a static empty state may bridge a fast refresh. Never put records, actions
-// or errors from the previous filter here. Announce the wait immediately to AT.
-export default function FilterLoading({ children, empty, typing = false, announce = true, inline = false }) {
+// Empty placeholders are static. StableResults owns the separate inert preview
+// of a non-empty list. Announce either kind of wait immediately to AT.
+export default function FilterLoading({ children, empty, typing = false, announce = true, inline = false, preview = false }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
     // The delay used to coalesce keystrokes is not server latency.
@@ -10,6 +10,8 @@ export default function FilterLoading({ children, empty, typing = false, announc
     const timer = setTimeout(() => setSlow(true), 180);
     return () => clearTimeout(timer);
   }, [typing]);
+
+  if (preview) return <div className={slow ? "results-updating" : "sr-only"} role="status">{children}</div>;
 
   // The report announces its progress once, above all of its subsections.
   if (inline) return <span aria-hidden="true" hidden={!slow}>{children}</span>;

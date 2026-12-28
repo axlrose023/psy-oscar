@@ -89,7 +89,7 @@ function CareChangeLog({ id }) {
   const load = useCallback(() => care.changes(id, offset), [id, offset]);
   const { data: page, error, loading, retry } = useRetryLoad(load);
   return (
-    <StableResults label="Історія змін" className="care-stack" pending={loading}>
+    <StableResults label="Історія змін" className="care-stack" scope={id} keepRows={loading || page?.items.length} pending={loading}>
       {error && <LoadError message={error} onRetry={retry} />}
       {loading && <p role="status">Завантаження змін…</p>}
       {page?.items.map((r) => (

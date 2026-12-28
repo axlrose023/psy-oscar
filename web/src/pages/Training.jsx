@@ -1,3 +1,4 @@
+import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { useGuidance } from "../help/guidance-context.js";
@@ -12,7 +13,7 @@ import TrainingSessionForm from "../components/TrainingSessionForm.jsx";
 import TrainingPlanForm from "../components/TrainingPlanForm.jsx";
 import Icon from "../components/Icon.jsx";
 import { fmtDate } from "../lib/people.js";
-import useListView from "../hooks/useListView.js";
+import useListView, { useReadKey } from "../hooks/useListView.js";
 import { kyivCalendarDay } from "../lib/planning-calendar.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
 
@@ -76,27 +77,28 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
   const today = kyivCalendarDay();
   const weekAnchor =
     view.from || (Number(today.slice(0, 4)) === view.year ? today : from);
-  const [sessionData, setSessions] = useState(null),
-    [planData, setPlans] = useState(null),
-    [reportData, setReport] = useState(null),
-    [error, setError] = useState(""),
+  const [loaded, setLoaded] = useState(null),
     [retry, setRetry] = useState(0),
     [editingPlan, setEditingPlan] = useState(null);
   const unitListId = useId();
   const unitOptions = useTrainingUnits(true, retry);
   const [materialPlan, setMaterialPlan] = useState(null);
-  const [loaded, setLoaded] = useState({});
-  const scope = JSON.stringify([
+  const scope = useReadKey(JSON.stringify([
     view.tab,
     view.year,
     from,
     to,
     view.page,
     view.unit,
-  ]);
-  const sessions = loaded.journal === scope ? sessionData : null;
-  const plans = loaded.plans === scope ? planData : null;
-  const report = loaded.report === scope ? reportData : null;
+    retry,
+  ]));
+  const current = loaded?.scope === scope ? loaded : null;
+  const error = current?.error;
+  const sessionData = loaded?.tab === "journal" ? loaded.data : null;
+  const planData = loaded?.tab === "plans" ? loaded.data : null;
+  const sessions = current && sessionData;
+  const plans = current && planData;
+  const report = view.tab === "report" ? current?.data : null;
   const selected = params.get("event");
   const { state } = useLocation();
   const returnReport = state?.fromReport && safeReturn(state.returnTo, null);
@@ -133,27 +135,17 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
               ...(view.unit ? { unit: view.unit } : {}),
             });
     job
-      .then((d) => {
-        if (active) {
-          setError("");
-          setLoaded((previous) => ({ ...previous, [view.tab]: scope }));
-          if (view.tab === "plans") setPlans(d);
-          else if (view.tab === "report") setReport(d);
-          else setSessions(d);
-        }
+      .then((data) => {
+        if (active) setLoaded({ scope, tab: view.tab, data });
       })
       .catch((e) => {
-        if (active) setError(e.message);
+        if (active) setLoaded({ scope, error: readErrorMessage(e) });
       });
     return () => {
       active = false;
     };
   }, [view.tab, view.year, from, to, view.page, view.unit, retry, scope]);
   const refresh = useCallback(() => {
-    setError("");
-    setSessions(null);
-    setReport(null);
-    setPlans(null);
     setRetry((n) => n + 1);
   }, []);
   useEffect(() => {
@@ -169,7 +161,6 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
       (from.slice(0, 4) !== String(view.year) ||
         to.slice(0, 4) !== String(view.year));
     setView({ tab, page: 1, ...(acrossYears ? { from: "", to: "" } : {}) });
-    setError("");
   };
   function openSchedule() {
     const query = new URLSearchParams({ activity: "ppsp" });
@@ -338,7 +329,8 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
           {unitOptions?.map((unit) => <option key={unit} value={unit} />)}
         </datalist>
       </section>
-      <StableResults label="Записи ППсП" holdScroll pending={!error && !(sessions || plans || report)}>
+      <StableResults label="Записи ППсП" holdScroll scope={view.tab}
+        keepRows={!error && (view.tab === "journal" ? sessionData?.items.length : view.tab === "plans" && planData?.length)} pending={!error && !(sessions || plans || report)}>
       {error && (
         <p role="alert" className="ef-error">
           {error}{" "}
@@ -417,7 +409,6 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
                   data-results-nav className="btn ghost small"
                   disabled={view.page === 1}
                   onClick={() => {
-                    setSessions(null);
                     setView({ page: view.page - 1 });
                   }}
                 >
@@ -427,7 +418,6 @@ export default function TrainingPage({ onOpenEvent, onNewEvent, openCalendarEven
                   data-results-nav className="btn ghost small"
                   disabled={view.page * 20 >= sessions.total}
                   onClick={() => {
-                    setSessions(null);
                     setView({ page: view.page + 1 });
                   }}
                 >

@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { workflow } from "../api/index.js";
 import Icon from "./Icon.jsx";
+import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "./FilterLoading.jsx";
 import StableResults from "./StableResults.jsx";
-import useListView, { useLastAvailablePage } from "../hooks/useListView.js";
+import useListView, { useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
 import { attemptWorkPath, isActiveAttempt } from "../lib/test-labels.js";
 
 const views = [
@@ -31,7 +32,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
   const { page } = filters;
   const view = views.some(([id]) => id === filters.view) ? filters.view : "pending";
   const [response, setResponse] = useState(null), [retry, setRetry] = useState(0);
-  const requestKey = JSON.stringify([view, page, respondentId, compact, retry]);
+  const requestKey = useReadKey(JSON.stringify([view, page, respondentId, compact, retry]));
   const current = response?.key === requestKey ? response : null;
   const data = current?.data;
   const counts = response?.respondentId === respondentId ? response?.data?.counts : null;
@@ -49,7 +50,7 @@ export default function WorkQueue({ respondentId, compact = false }) {
         if (!controller.signal.aborted) setResponse({ key: requestKey, respondentId, view, data: d });
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setResponse({ key: requestKey, respondentId, error: e.message });
+        if (!controller.signal.aborted) setResponse({ key: requestKey, respondentId, error: readErrorMessage(e) });
       });
     return () => controller.abort();
   }, [view, page, respondentId, compact, requestKey]);
@@ -85,11 +86,11 @@ export default function WorkQueue({ respondentId, compact = false }) {
             }}
           >
             {label}
-            <span>{counts?.[id] ?? "—"}</span>
+            <span aria-hidden={!current || undefined}>{counts?.[id] ?? "—"}</span>
           </button>
         ))}
       </div>
-      <StableResults label="Черга тестувань" holdScroll pending={!current} className="queue-results">
+      <StableResults label="Черга тестувань" holdScroll scope={respondentId} keepRows={response?.data?.items.length} pending={!current} className="queue-results">
       {error ? (
         <p className="ef-error" role="alert">
           {error}{" "}

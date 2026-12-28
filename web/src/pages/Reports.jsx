@@ -1,5 +1,6 @@
+import { useReadKey } from "../hooks/useListView.js";
 import FilterLoading from "../components/FilterLoading.jsx";
-import StableResults from "../components/StableResults.jsx";
+import StableResults, { ResultBody } from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -12,6 +13,8 @@ import {
 import { reporting } from "../api/index.js";
 import { adaptationStagePath, safeReturn } from "../lib/clinical-workflow.jsx";
 import { downloadBase64 } from "../lib/downloads.js";
+import { useRetryFocus } from "../lib/focus.js";
+import { readErrorMessage } from "../lib/request-errors.js";
 import { fmtDate } from "../lib/people.js";
 import { GROUP_METHODS } from "../lib/test-labels.js";
 import { ACTIVITY_TYPES } from "../data.js";
@@ -136,23 +139,28 @@ function PersonalPrint({ filters, version, activePrintRef, disabled }) {
     </div>
   );
 }
-function Downloads({ row, access, onError }) {
+function Downloads({ row, access, onError, disabled }) {
   const [busy, setBusy] = useState(false);
+  const download = useRef(null);
+  useLayoutEffect(() => () => { download.current = null; }, [disabled]);
   return (
     <div className="catalog-actions">
       {["pdf", "docx", "doc"].map((fmt) => (
         <button
           key={fmt}
           className="btn ghost small"
-          disabled={busy}
+          disabled={busy || disabled}
           onClick={async () => {
             const granted = access.current;
+            const token = {};
+            download.current = token;
+            const current = () => download.current === token && access.current === granted;
             setBusy(true);
             try {
               const f = await reporting.download(row.id, fmt);
-              if (access.current === granted) downloadBase64(f.data, f.mime, f.filename);
+              if (current()) downloadBase64(f.data, f.mime, f.filename);
             } catch (e) {
-              if (access.current === granted) onError(e.message);
+              if (current()) onError(e.message);
             } finally {
               setBusy(false);
             }
@@ -166,7 +174,7 @@ function Downloads({ row, access, onError }) {
 }
 // The panel, its heading and focus outlive a change of filters; the form and the
 // registered copies belong to one confirmed report and are dropped with it.
-function Issuance({ data, filters, canIssue, refresh, refreshing, waiting, onLoaded }) {
+function Issuance({ data, previewRead, filters, canIssue, refresh, refreshing, waiting, onLoaded }) {
   const session = JSON.stringify([filters, !!data.pending]);
   const [shown, setShown] = useState(session);
   const [form, setForm] = useState(null);
@@ -179,7 +187,7 @@ function Issuance({ data, filters, canIssue, refresh, refreshing, waiting, onLoa
   }
   // A refreshed report may withdraw the permission while the form is open.
   if (form && !data.can_issue) setForm(null);
-  const begin = (previous = null) => setForm({ key: crypto.randomUUID(), previous });
+  const begin = (previous = null, page = 0) => setForm({ key: crypto.randomUUID(), previous, page });
   return (
     <section
       className="workspace-panel report-copies"
@@ -202,6 +210,7 @@ function Issuance({ data, filters, canIssue, refresh, refreshing, waiting, onLoa
       <Copies
         key={session}
         data={data}
+        previewRead={previewRead}
         filters={filters}
         refresh={refresh}
         refreshing={refreshing}
@@ -220,7 +229,7 @@ function Issuance({ data, filters, canIssue, refresh, refreshing, waiting, onLoa
   );
 }
 function Copies({
-  data, filters, refresh, refreshing, waiting, form, onBegin, onClose, onAccess, onLoaded, heading,
+  data, previewRead, filters, refresh, refreshing, waiting, form, onBegin, onClose, onAccess, onLoaded, heading,
 }) {
   const [copies, setCopies] = useState(null),
     [busy, setBusy] = useState(false),
@@ -228,7 +237,7 @@ function Copies({
     [revision, reload] = useState(0),
     [page, setPage] = useState(0),
     [notice, setNotice] = useState(""),
-    [refreshNeeded, setRefreshNeeded] = useState(false),
+    [sourceConflict, setSourceConflict] = useState(null),
     [formKey, setFormKey] = useState(null);
   const open = !!form;
   const previous = form?.previous;
@@ -236,10 +245,13 @@ function Copies({
     setFormKey(form.key);
     setError("");
     setNotice("");
-    setRefreshNeeded(false);
   }
+  // The conflict belongs to the preview, even if the registration is reopened.
+  // Only a successful read started after the 409 can resolve it.
+  if (sourceConflict && previewRead.id > sourceConflict.through) setSourceConflict(null);
   const formHeading = useRef(null);
   const feedback = useRef(null);
+  const ownedFocus = useRef(false);
   // The outcome of a download or an issue started before the access was lost is dropped.
   const access = useRef(null);
   useLayoutEffect(() => {
@@ -247,17 +259,36 @@ function Copies({
     return () => { access.current = null; };
   }, []);
   const serialized = JSON.stringify(filters);
-  const copyKey = JSON.stringify([serialized, revision, page]);
+  const copyKey = useReadKey(JSON.stringify([serialized, revision, page]), data);
+  function changePage(next) {
+    setPage(next);
+    heading.current?.focus();
+  }
   const currentCopies = copies?.key === copyKey ? copies : null;
   const past = currentCopies?.items || [];
   const loaded = !!currentCopies?.items;
   const approved = !data.pending;
+  // Only the current read can confirm a revision. A page boundary is not
+  // evidence of supersession. The API returns one extra row for pagination.
+  const source = previous && past.find((row) => row.id === previous.id);
+  const unverified = !!previous && source?.superseded !== false;
+  const successor = unverified && past.find((row) => row.previous_id === previous.id && row.superseded === false);
+  const blocked = busy || !!sourceConflict || refreshing || !data.can_issue || unverified;
   useEffect(() => {
-    if (open) formHeading.current?.focus();
-    else if (notice) feedback.current?.focus();
-    // The form or its confirmation was withdrawn together with the focus.
-    else if (formKey && document.activeElement === document.body)
-      heading.current?.focus({ preventScroll: true });
+    const target = open ? formHeading.current : feedback.current;
+    if (!target) {
+      if (ownedFocus.current && document.activeElement === document.body)
+        heading.current?.focus({ preventScroll: true });
+      ownedFocus.current = false;
+      return;
+    }
+    // Disabling either the submit or refresh button can leave focus on BODY.
+    // Restore the copies heading only if the disappearing UI last held focus.
+    const region = target.closest("form") || target;
+    const remember = (event) => { ownedFocus.current = region.contains(event.target); };
+    document.addEventListener("focusin", remember);
+    target.focus();
+    return () => document.removeEventListener("focusin", remember);
   }, [open, notice, formKey, heading]);
   const settle = useEffectEvent((result, allowed) => {
     setCopies({ key: copyKey, ...result });
@@ -265,7 +296,6 @@ function Copies({
       access.current = {};
       setError("");
       setNotice("");
-      setRefreshNeeded(false);
     }
     if (allowed !== undefined) onAccess(allowed);
     onLoaded();
@@ -273,13 +303,14 @@ function Copies({
   useEffect(() => {
     let live = true;
     if (!approved) return;
+    const granted = access.current;
     reporting
       .copies(JSON.parse(serialized), page * 50)
       .then((items) => {
-        if (live) settle({ items }, true);
+        if (live && access.current === granted) settle({ items }, true);
       })
       .catch((e) => {
-        if (live) settle({ error: e.message }, accessDenied(e) ? false : undefined);
+        if (live && access.current === granted) settle({ error: readErrorMessage(e) }, accessDenied(e) ? false : undefined);
       });
     return () => {
       live = false;
@@ -287,44 +318,40 @@ function Copies({
   }, [serialized, page, copyKey, approved]);
   return (
     <>
+      {formKey && !data.can_issue && <p role="status">Видача примірників для цього звіту недоступна.</p>}
+      {open && sourceConflict && (
+        <div className="report-message">
+          <p role="alert" className="ef-error">{sourceConflict.message}</p>
+          <button type="button" className="text-btn" onClick={refresh}>
+            Оновити дані звіту
+          </button>
+        </div>
+      )}
       {err && (
         <div className="report-message">
           <p role="alert" className="ef-error">
             {err}
           </p>
-          {refreshNeeded ? (
+          {!open && (
             <button
               type="button"
               className="text-btn"
               onClick={() => {
                 setError("");
-                setRefreshNeeded(false);
-                refresh();
+                reload((value) => value + 1);
               }}
             >
-              Оновити дані звіту
+              Оновити список
             </button>
-          ) : (
-            !open && (
-              <button
-                type="button"
-                className="text-btn"
-                onClick={() => {
-                  setError("");
-                  reload((value) => value + 1);
-                }}
-              >
-                Оновити список
-              </button>
-            )
           )}
         </div>
       )}
       {open && (
         <form
-          className="report-issue"
+          className="report-issue qt-no-print"
           onSubmit={async (e) => {
             e.preventDefault();
+            if (blocked) return;
             const fields = new FormData(e.currentTarget);
             const granted = access.current;
             setBusy(true);
@@ -335,7 +362,7 @@ function Copies({
                 version: data.version,
                 recipient: fields.get("recipient"),
                 number: fields.get("number"),
-                previous_id: previous?.id || null,
+                previous_id: source?.id || null,
                 reason: fields.get("reason") || "",
               });
               if (access.current !== granted) return;
@@ -345,11 +372,19 @@ function Copies({
               setNotice(`Примірник № ${issued.number} зареєстровано`);
             } catch (err) {
               if (access.current !== granted) return;
-              setError(err.message);
-              setRefreshNeeded(
-                err.status === 409 &&
-                  err.message.startsWith("Джерела змінилися"),
-              );
+              if (err.status === 409 && err.message.startsWith("Джерела змінилися")) {
+                setSourceConflict({ through: previewRead.latest(), message: readErrorMessage(err) });
+                return;
+              }
+              setError(readErrorMessage(err));
+              if (accessDenied(err)) {
+                access.current = {};
+                setCopies(null);
+                onAccess(false);
+                return;
+              }
+              // A conflict can mean either a duplicate number or a newer copy.
+              if (previous && err.status === 409) reload((v) => v + 1);
             } finally {
               setBusy(false);
             }
@@ -358,7 +393,28 @@ function Copies({
           <h3 ref={formHeading} tabIndex={-1}>
             {previous ? "Нова редакція" : "Перевірка перед видачею"}
           </h3>
-          {previous && <p>Попередній примірник № {previous.number}</p>}
+          {previous && (
+            <p aria-live="polite">
+              {currentCopies ? "Попередній примірник" : "Перевіряємо примірник"} № {previous.number}
+            </p>
+          )}
+          {unverified && currentCopies && (
+            <p role="status">
+              {currentCopies.error ? "Примірник не перевірено. Повторіть завантаження списку."
+                : successor || source?.superseded ? "Є новіша редакція. Оберіть її за основу й перевірте введені дані."
+                : "Примірник не підтверджено на цій сторінці. Знайдіть його у списку або виберіть інший."}
+              {successor && (
+                <> <button type="button" className="text-btn" disabled={busy} onClick={() => onBegin(successor, page)}>
+                  Взяти за основу № {successor.number}
+                </button></>
+              )}
+              {loaded && !source && !successor && page !== form.page && (
+                <> <button type="button" className="text-btn" onClick={() => changePage(form.page)}>
+                  Повернутися на сторінку {form.page + 1}
+                </button></>
+              )}
+            </p>
+          )}
           <p>
             {data.title} · {fmtDate(filters.start)} — {fmtDate(filters.end)}
           </p>
@@ -396,7 +452,7 @@ function Copies({
           </fieldset>
           <div className="catalog-actions">
             <button
-              disabled={busy || refreshNeeded || refreshing}
+              disabled={blocked}
               className="btn primary"
             >
               {busy
@@ -412,7 +468,6 @@ function Copies({
               onClick={() => {
                 onClose(form.key);
                 setError("");
-                setRefreshNeeded(false);
                 heading.current?.focus();
               }}
             >
@@ -431,7 +486,7 @@ function Copies({
           {notice}
         </p>
       )}
-      <StableResults pending={!currentCopies && (approved || waiting)}>
+      <StableResults scope={data.version} keepRows={approved && copies?.items?.length} pending={!currentCopies && (approved || waiting) && (!err || !!copies)}>
       {currentCopies?.error && <p role="alert">{currentCopies.error}{" "}<button className="text-btn" onClick={() => reload(v => v + 1)}>Повторити</button></p>}
       {!currentCopies && !err && (approved || waiting
         ? <FilterLoading announce={!!approved}>Завантаження примірників…</FilterLoading>
@@ -454,39 +509,40 @@ function Copies({
             {row.superseded && <small className="sub">Є новіша редакція</small>}
           </div>
           <div className="report-copy-actions">
-            <Downloads row={row} access={access} onError={setError} />
-            {data.can_issue && !open && !row.superseded && (
-              <button className="text-btn" disabled={refreshing} onClick={() => onBegin(row)}>
-                Нова редакція
+            <Downloads row={row} access={access} onError={setError} disabled={refreshing} />
+            {data.can_issue && (!open || (unverified && !successor)) && row.superseded === false && (
+              <button className="text-btn" disabled={refreshing || busy} onClick={() => onBegin(row, page)}>
+                {open ? "Взяти за основу" : "Нова редакція"}
               </button>
             )}
           </div>
         </article>
       ))}
+      </StableResults>
       {(page > 0 || past.length > 50) && (
         <div className="catalog-actions">
           <button
             className="btn ghost small"
             disabled={!page}
-            onClick={() => setPage(page - 1)}
+            onClick={() => changePage(page - 1)}
           >
             Попередні
           </button>
           <button
             className="btn ghost small"
             disabled={past.length <= 50}
-            onClick={() => setPage(page + 1)}
+            onClick={() => changePage(page + 1)}
           >
             Наступні
           </button>
         </div>
       )}
-      </StableResults>
     </>
   );
 }
 function Results({
   data,
+  previewRead,
   filters,
   admin,
   canIssue,
@@ -526,13 +582,8 @@ function Results({
   const location = useLocation();
   const version = data.version;
   const serialized = JSON.stringify(filters);
-  const detailKey = JSON.stringify([
-    section,
-    page,
-    serialized,
-    version,
-    data.as_of,
-  ]);
+  const detailScope = JSON.stringify([section, serialized, version, data.as_of]);
+  const detailKey = useReadKey(JSON.stringify([detailScope, page]), data);
   const rowsHeading = useRef(null);
   function showRows(nextSection, nextPage = 0) {
     patch({ view: nextSection, page: nextPage ? nextPage + 1 : null });
@@ -589,11 +640,11 @@ function Results({
           </div>
           {filters.scope === "person" && (
             <PersonalPrint
-              key={JSON.stringify([serialized, version])}
+              key={JSON.stringify([serialized, version, refreshing])}
               filters={filters}
               version={version}
               activePrintRef={activePrintRef}
-              disabled={data.pending}
+              disabled={refreshing}
             />
           )}
           {admin && (
@@ -637,10 +688,10 @@ function Results({
         )}
         <small className="sub">
           Станом на{" "}
-          {data.pending || status ? "…" : new Date(data.as_of).toLocaleString("uk-UA", {
+          {data.pending ? "…" : new Date(data.as_of).toLocaleString("uk-UA", {
             timeZone: "Europe/Kyiv",
           })}
-          {status && <FilterLoading inline> · {status}</FilterLoading>}
+          {waiting && <FilterLoading inline> · {status}</FilterLoading>}
         </small>
         {/* Each disclosure reserves its own height, so an open one does not move the next. */}
         {filters.scope === "psychologist" && (
@@ -743,8 +794,9 @@ function Results({
                 `${page * 50 + 1}–${Math.min((page + 1) * 50, data.counts[section])} з ${data.counts[section]}`}
             </span>
           </div>
-          {!data.pending && <p key={detailKey} id="report-source-notice" role="status" />}
-          <StableResults pending={!items && !error && (!data.pending || waiting)}>
+          {!data.pending && <p key={detailScope + page} id="report-source-notice" role="status" />}
+          <StableResults scope={detailScope} keepRows={!data.pending && !error && (!items || items.length)}
+            pending={!items && !error && (!data.pending || waiting)}>
           {error ? (
             <p role="alert">
               {error}{" "}
@@ -818,6 +870,7 @@ function Results({
           ) : (
             <p>За вибраними умовами записів немає.</p>
           )}
+          </StableResults>
           {data.counts[section] > 50 && (
             <div className="catalog-actions report-pagination">
               {[-1, 1].map((step) => (
@@ -834,13 +887,13 @@ function Results({
               ))}
             </div>
           )}
-          </StableResults>
         </section>
       )}
       {admin && (
         <StableResults pending={!copiesLoaded && (!data.pending || waiting)} className="report-copies-region">
         <Issuance
           data={data}
+          previewRead={previewRead}
           filters={filters}
           canIssue={canIssue}
           refresh={refresh}
@@ -853,7 +906,7 @@ function Results({
     </>
   );
 }
-export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
+export default function Reports({ onOpenRecord, onAccessDenied, sourceRevision = 0 }) {
   const location = useLocation();
   const { id } = useParams(),
     [params, setParams] = useSearchParams();
@@ -869,6 +922,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
   const activePrintRef = useRef(null);
   // Counts refusals, so a preview requested before one cannot bring its data back.
   const refusals = useRef(0);
+  const previewSequence = useRef(0);
   const options = optionState?.id === id ? optionState?.value : null;
   const [defaultStart, defaultEnd] = range("year");
   const scope = id
@@ -925,12 +979,13 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
   const refresh = () => again((n) => n + 1);
   const previewFailed = useCallback((error, failedFilters, failedRequest) => {
     if (accessDenied(error)) {
+      onAccessDenied?.();
       refusals.current += 1;
       activePrintRef.current = null;
       setData((current) => current?.serialized === failedFilters ? null : current);
     }
     setFailure({ key: failedRequest, error });
-  }, []);
+  }, [onAccessDenied]);
   function patch(values) {
     setParams(
       (previous) => {
@@ -967,13 +1022,14 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     if (!options || !valid) return;
     const seen = refusals.current;
     const current = () => live && seen === refusals.current;
+    const read = { id: ++previewSequence.current, latest: () => previewSequence.current };
     reporting.preview(JSON.parse(serialized)).then(
       (value) => {
         if (current()) {
           if (activePrintRef.current && activePrintRef.current.version !== value.version) {
             activePrintRef.current = null;
           }
-          setData({ serialized, requestKey, value });
+          setData({ serialized, requestKey, value, read });
           setHasPreview(true);
           setFailure(null);
         }
@@ -996,9 +1052,11 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
     (!error || !accessDenied(error)));
   const refreshing = !!matchingData && data.requestKey !== requestKey && !error;
   const pending = !error && valid && !!options && !matchingData;
+  const returnToRefresh = useRetryFocus(!refreshing, () => refreshButton.current);
+  const stale = matchingData && (refreshing || !!error);
   const report = matchingData ? data.value : valid && options && hasPreview ? neutralReport(filters, options.psychologists) : null;
   const status = pending ? "Формування…" : refreshing ? "Оновлення…" : "";
-  const hasRecords = !error && !!matchingData && Object.values(data.value.counts).some((count) => count > 0);
+  const hasRecords = matchingData && !stale && Object.values(data.value.counts).some((count) => count > 0);
   const origin = safeReturn(location.state?.returnTo, `/respondents/${id}`);
   const originPath = origin.split("?")[0];
   return (
@@ -1152,7 +1210,10 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
               type="button"
               className="btn ghost small report-refresh"
               disabled={!valid || refreshing}
-              onClick={refresh}
+              onClick={(event) => {
+                if (event.currentTarget === document.activeElement) returnToRefresh();
+                refresh();
+              }}
             >
               Оновити звіт
             </button>
@@ -1221,7 +1282,7 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
       )}
       {error ? (
         <div role="alert" className="workspace-panel report-message">
-          <p>{error.message}</p>
+          <p>{error.message}{stale && " Показано попередні дані. Оновіть звіт, щоб продовжити."}</p>
           {![403, 404].includes(error.status) && (
             <button
               type="button"
@@ -1251,10 +1312,10 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
         )
       )}
       <span className="sr-only" role="status">
-        {pending ? "Формування звіту…" : refreshing ? "Оновлення звіту…" : ""}
+        {pending ? "Формування звіту…" : ""}
       </span>
       <StableResults
-        pending={pending}
+        pending={pending || refreshing}
         className={hasPreview ? "report-results" : ""}
         pastEnd={report && (
           <>
@@ -1273,9 +1334,11 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
         )}
       >
       {pending && !report && <FilterLoading announce={false}>Формування звіту…</FilterLoading>}
+      <ResultBody locked={stale}>
       {report && (
         <Results
           data={report}
+          previewRead={data?.read}
           filters={filters}
           admin={options.head}
           canIssue={options.can_issue}
@@ -1289,6 +1352,8 @@ export default function Reports({ onOpenRecord, sourceRevision = 0 }) {
           onOpenRecord={onOpenRecord}
         />
       )}
+      </ResultBody>
+      {refreshing && <FilterLoading preview>Оновлення · показано попередні дані</FilterLoading>}
       </StableResults>
     </div>
   );

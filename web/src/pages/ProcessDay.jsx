@@ -2,7 +2,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import SelectionReviewLink from "../components/SelectionReviewLink.jsx";
 import { GuideDashboardInvite } from "../help/Guide.jsx";
 import DateField from "../components/DateField.jsx";
-import { useDebouncedSearch } from "../hooks/useListView.js";
+import useListView, { useDebouncedSearch } from "../hooks/useListView.js";
 import { useCallback, useEffect, useState } from "react";
 import {
   Link,
@@ -29,7 +29,7 @@ import BrowserNotes from "../components/BrowserNotes.jsx";
 import WorkspaceOrganizer from "../components/WorkspaceOrganizer.jsx";
 import BasisFields from "../components/BasisFields.jsx";
 import { fmtDate } from "../lib/people.js";
-import { accessUnchanged } from "../lib/request-errors.js";
+import { accessUnchanged, readErrorMessage } from "../lib/request-errors.js";
 
 const todayInKyiv = () => kyivDateTime(new Date().toISOString()).slice(0, 10);
 
@@ -46,7 +46,7 @@ function useRead(read, enabled = true) {
       })
       .catch((err) => {
         if (!signal.aborted) setResult((old) => ({
-          read, version, error: err.message,
+          read, version, error: readErrorMessage(err),
           previousData: accessUnchanged(err) ? old?.data ?? old?.previousData : undefined,
         }));
       });
@@ -234,7 +234,7 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
                   </button>
                 ))}
             </div>
-            <StableResults label="Записи черги" pending={!state.data && !state.error} className="queue-results">
+            <StableResults label="Записи черги" scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error} className="queue-results">
             {state.data ? (
               <>
                 {state.data.items.length ? (
@@ -349,12 +349,10 @@ export default function ProcessDay({ currentUser, onOpenTask, onOpenEvent }) {
 }
 export function CaseloadPage({ currentUser }) {
   const pilot = useProcessWorkspace(currentUser);
-  const [params, patch] = useFilters(),
-    location = useLocation(),
-    date = params.get("as_of") || todayInKyiv(),
-    search = params.get("search") || "",
-    mine = params.get("mine") === "1",
-    cursor = params.get("cursor") || "";
+  const [filters, patch] = useListView("", { as_of: "", search: "", mine: false, cursor: "" });
+  const { search, mine, cursor } = filters;
+  const location = useLocation();
+  const date = filters.as_of || todayInKyiv();
   const term = useDebouncedSearch(search);
   const read = useCallback(
     () =>
@@ -364,7 +362,7 @@ export function CaseloadPage({ currentUser }) {
         mine,
         cursor: cursor || undefined,
         limit: 30,
-      }),
+      }).then((data) => ({ ...data, filteredMine: mine })),
     [date, term, mine, cursor],
   );
   const state = useRead(read, pilot === true && term === search);
@@ -384,8 +382,8 @@ export function CaseloadPage({ currentUser }) {
       </Link>
       <header className="process-page-head">
         <h1>{scopes[state.previousData?.scope] || "Поточний супровід"}</h1>
-        {state.data?.total != null && (
-          <span className="page-counter">{state.data.total} КПС</span>
+        {!state.error && state.previousData?.total != null && (
+          <span className="page-counter" aria-hidden={!state.data || undefined}>{state.previousData.total} КПС</span>
         )}
       </header>
       <div className="day-filters">
@@ -408,20 +406,20 @@ export function CaseloadPage({ currentUser }) {
             onChange={(e) => patch({ search: e.target.value, cursor: null })}
           />
         </label>
-        {(mine || state.previousData?.scope !== "mine") && (
+        {(mine || state.previousData?.filteredMine || state.previousData?.scope !== "mine") && (
           <label className="check">
             <input
               type="checkbox"
               checked={mine}
               onChange={(e) =>
-                patch({ mine: e.target.checked ? "1" : null, cursor: null })
+                patch({ mine: e.target.checked, cursor: "" })
               }
             />
             Закріплені за мною
           </label>
         )}
       </div>
-      <StableResults label="Перелік КПС" holdScroll pending={!state.data && !state.error}>
+      <StableResults label="Перелік КПС" holdScroll typing={term !== search} scope={currentUser.id} keepRows={!state.error && state.previousData?.items?.length} pending={!state.data && !state.error}>
       {state.data ? (
         <>
           {state.data.coverage_status === "current_only" ? (
@@ -436,9 +434,13 @@ export function CaseloadPage({ currentUser }) {
             </p>
           ) : (
             <>
-              {state.data.coverage_status === "confirmed_postings" && (
-                <p className="hint">
-                  Враховано закріплення фахівців із підтвердженим місцем роботи.
+              {["confirmed_postings", "confirmed"].includes(state.data.coverage_status) && (
+                <p className="hint caseload-coverage">
+                  {state.data.coverage_status === "confirmed_postings"
+                    ? "Враховано закріплення фахівців із підтвердженим місцем роботи."
+                    : mine
+                      ? "Враховано чинні закріплення за вами на сьогодні."
+                      : "Враховано чинні закріплення фахівців підрозділу."}
                 </p>
               )}
               {state.data.items.length ? (

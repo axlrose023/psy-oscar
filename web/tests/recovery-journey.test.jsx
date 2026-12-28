@@ -38,10 +38,13 @@ it("retains the recovery heading during pagination and removes rows from the ear
   fireEvent.click(screen.getByRole("button", { name: "Далі" }));
   expect(screen.getByRole("heading", { name: "Відновлення" })).toBe(heading);
   expect(screen.queryByRole("button", { name: /Перша зустріч/ })).toBeNull();
-  expect(screen.getByText("Завантаження зустрічей відновлення…").closest("[aria-busy=true]")).toBeTruthy();
+  expect(screen.getByText("Перша зустріч").closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.getByText(/показано попередні дані/).closest("[aria-busy=true]")).toBeTruthy();
   await act(async () => finish({ can_create: true, upcoming: [{ id: "second", date: "2026-09-20", label: "Наступна зустріч" }], items: [] }));
   await screen.findByRole("button", { name: /Наступна зустріч/ });
   expect(screen.getByText("Сторінка 2")).toBeTruthy();
+  expect(screen.queryByText("Перша зустріч")).toBeNull();
+  expect(document.activeElement.id).toBe("recovery-upcoming");
 });
 
 it("allows a correction only with a reason and a count covering the confirmed group", () => {

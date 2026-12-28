@@ -1,3 +1,4 @@
+import { useReadKey } from "../hooks/useListView.js";
 import StableResults from "./StableResults.jsx";
 import LoadError from "./LoadError.jsx";
 import { useGuidanceAction } from "../help/guidance-context.js";
@@ -111,7 +112,7 @@ export function CareHistory({ respondentId, revision = 0, onOpen }) {
     [retry, setRetry] = useState(0),
     [response, setResponse] = useState(null),
     [creating, setCreating] = useState(false);
-  const key = `${respondentId}:${offset}:${revision}:${retry}`;
+  const key = useReadKey(`${respondentId}:${offset}:${revision}:${retry}`);
   const current = response?.key === key ? response : null;
   const page = current && !current.error ? current.data : null;
   const known = response?.respondentId === respondentId ? response.data : null;
@@ -165,7 +166,8 @@ export function CareHistory({ respondentId, revision = 0, onOpen }) {
           onCancel={() => setCreating(false)}
         />
       )}
-      <StableResults label="Прийоми" className="care-stack" pending={!current}>
+      <StableResults label="Прийоми" className="care-stack" scope={respondentId}
+        keepRows={!response?.error && (known?.items.length || known?.next || known?.active_plan_id || known?.active_plan_event)} pending={!current}>
       {current?.error && <LoadError message={current.error} onRetry={() => setRetry(retry + 1)} />}
       {!current && <p role="status">Завантаження прийомів…</p>}
       {page && <>

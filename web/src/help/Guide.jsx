@@ -22,12 +22,12 @@ function wasIntroduced(key) {
   }
 }
 
-export function WorkspaceGuide({ user, overlay, initialVerified = false, children }) {
+export function WorkspaceGuide({ user, overlay, onProfile, initialVerified = false, children }) {
   const location = useLocation();
   const { pathname, search, key } = location;
   const { enabled: workspace } = useClinicalWorkflow();
   const { features } = useUiFeatures();
-  const processState = useProcessWorkspace(user, { withVerification: true, initialVerified });
+  const processState = useProcessWorkspace(user, { withVerification: true, initialVerified, onProfile });
   const { navigation, confirmed: processes } = processState;
   const mode = !workspace ? "basic" : processes == null ? "pending" : processes ? "processes" : "workspace";
   const storageKey = `psy_workspace:${user.id}:guide-intro:v1`;

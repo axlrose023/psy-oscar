@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useEffectEvent, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { users } from "../api/index.js";
 import { useClinicalWorkflow } from "./clinical-workflow.jsx";
@@ -24,7 +24,7 @@ export function useProcessWorkspace(currentUser, options) {
   return options?.retainNavigation ? shared.navigation : shared.current;
 }
 
-function useProcessCapability(currentUser, key, { retainNavigation = false, withVerification = false, initialVerified = false } = {}) {
+function useProcessCapability(currentUser, key, { retainNavigation = false, withVerification = false, initialVerified = false, onProfile } = {}) {
   const { enabled } = useClinicalWorkflow();
   const id = currentUser?.id;
   // App has just authenticated this exact route through /users/me.
@@ -32,27 +32,34 @@ function useProcessCapability(currentUser, key, { retainNavigation = false, with
     key, id, allowed: currentUser.workspace_processes === true,
   } : null);
   const skipFirstCheck = useRef(!!verified);
+  const verifyAccess = useEffectEvent((profile) => onProfile?.(profile));
+  const verifyOnFocus = !!onProfile;
   useEffect(() => {
     const alreadyVerified = skipFirstCheck.current;
     skipFirstCheck.current = false;
-    if (!enabled || !id) return;
+    if (!id || (!enabled && !verifyOnFocus)) return;
     let active = true;
     let order = 0;
     async function check() {
       const current = ++order;
       try {
         const profile = await readCurrentProfile(id);
-        if (active && current === order) setVerified({
-          key, id, allowed: profile.id === id && profile.workspace_processes === true,
-        });
-      } catch {
-        if (active && current === order) setVerified({key, id, allowed:false});
+        if (!active || current !== order) return;
+        // A successful /me response can still revoke the current staff session.
+        const staff = profile?.id === id && profile.role !== "respondent" &&
+          profile.is_active !== false && !profile.is_archived;
+        verifyAccess(staff ? profile : null);
+        setVerified({ key, id, allowed: staff && profile.workspace_processes === true });
+      } catch (error) {
+        if (!active || current !== order) return;
+        if ([401, 403, 404].includes(error.status)) verifyAccess(null);
+        setVerified({ key, id, allowed: false });
       }
     }
-    if (!alreadyVerified) check();
+    if (enabled && !alreadyVerified) check();
     window.addEventListener("focus", check);
     return () => { active = false; window.removeEventListener("focus", check); };
-  }, [enabled, id, key]);
+  }, [enabled, id, key, verifyOnFocus]);
   if (!enabled || !id) return withVerification ? { navigation: false, confirmed: false, current: false } : false;
   const confirmed = verified?.id === id ? verified.allowed : null;
   const current = confirmed !== null && verified.key === key ? confirmed : currentUser.workspace_processes ? null : false;

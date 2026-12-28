@@ -2,7 +2,7 @@ import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { countedNoun, editionLabel } from "../lib/test-labels.js";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { users, testing, questionnaires, reporting } from "../api/index.js";
 import { safeReturn } from "../lib/clinical-workflow.jsx";
@@ -17,7 +17,7 @@ import {
   loadRespondentResults,
   reportRecords,
 } from "../lib/respondent-report.js";
-import useListView from "../hooks/useListView.js";
+import useListView, { useReadKey } from "../hooks/useListView.js";
 import useReportSource from "../hooks/useReportSource.js";
 import DateField from "../components/DateField.jsx";
 import Icon from "../components/Icon.jsx";
@@ -282,6 +282,7 @@ async function loadAttempts(rows, personId, active, onProgress) {
 
 export default function RespondentReportPage({
   onOpenResult,
+  onAccessDenied,
   sourceRevision = 0,
 }) {
   const { id } = useParams();
@@ -290,11 +291,12 @@ export default function RespondentReportPage({
       key={id}
       id={id}
       onOpenResult={onOpenResult}
+      onAccessDenied={onAccessDenied}
       sourceRevision={sourceRevision}
     />
   );
 }
-function ReportForPerson({ id, onOpenResult, sourceRevision }) {
+function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
   const location = useLocation();
   const navigate = useNavigate();
   const [view, setView] = useListView("report", {
@@ -304,11 +306,10 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     page: 1,
   });
   const [records, setRecords] = useState(null),
-    [loadedRevision, setLoadedRevision] = useState(null),
     [knownPerson, setPerson] = useState(null),
     [knownSummary, setSummary] = useState(null),
     [details, setDetails] = useState(null),
-    [error, setError] = useState(""),
+    [failure, setFailure] = useState(null),
     [detailError, setDetailError] = useState(""),
     [retry, setRetry] = useState(0),
     [progress, setProgress] = useState(0),
@@ -328,19 +329,24 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     test_date__lte: view.to, activity_type: view.activity,
   });
   const invalidPeriod = !!view.from && !!view.to && view.from > view.to;
+  const requestKey = useReadKey(query, JSON.stringify([retry, sourceRevision, invalidPeriod]));
+  const error = failure?.key === requestKey ? failure.message : "";
+  const fail = useCallback((e) => {
+    if (!accessUnchanged(e)) {
+      setSummary(null);
+      setPerson(null);
+      setGeneratedAt(null);
+      onAccessDenied?.();
+    }
+    setRecords(null);
+    setDetails(null);
+    setDetailError("");
+    setFailure({ key: requestKey, message: e.message });
+  }, [requestKey, onAccessDenied]);
   useEffect(() => {
     if (invalidPeriod) return;
     let active = true;
     const params = JSON.parse(query);
-    const fail = (e) => {
-      if (!active) return;
-      const kept = (old) => (accessUnchanged(e) && old?.id === id ? old : null);
-      setSummary(kept);
-      setRecords(null);
-      setDetails(null);
-      setPerson(kept);
-      setError(e.message);
-    };
     const requests = [
       users.get(id),
       params.choosing
@@ -363,26 +369,25 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
     ];
     // Promise.all reports only the first failure. A refusal that arrives after
     // a server failure must still clear the person.
-    for (const request of requests) request.catch((e) => { if (!accessUnchanged(e)) fail(e); });
+    for (const request of requests) request.catch((e) => { if (active && !accessUnchanged(e)) fail(e); });
     Promise.all(requests)
       .then(([p, results, access]) => {
         if (active) {
           setSummary({ id, allowed: access.can_view_summary });
           setPerson(p);
-          setLoadedRevision(sourceRevision);
           setDetails(null);
-          setRecords({ ...results, query });
-          setError("");
+          setRecords({ ...results, requestKey, choosing });
+          setFailure(null);
         }
       })
-      .catch(fail);
+      .catch((e) => { if (active && accessUnchanged(e)) fail(e); });
     return () => {
       active = false;
     };
-  }, [id, retry, sourceRevision, query, invalidPeriod]);
+  }, [id, query, requestKey, invalidPeriod, choosing, fail]);
   const person = knownPerson?.id === id ? knownPerson : null;
   const summary = knownSummary?.id === id && knownSummary.allowed;
-  const loaded = records?.query === query ? records : null;
+  const loaded = records?.requestKey === requestKey ? records : null;
   const available = reportRecords(loaded?.items || [], view);
   const count = choosing ? available.length : loaded?.total || 0;
   const pages = Math.ceil(count / pageSize);
@@ -392,7 +397,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
   const selected = choosing
     ? available.filter((r) => pickedIds.has(r.id))
     : available;
-  const selectionKey = JSON.stringify(selected.map((r) => r.id));
+  const selectionKey = useReadKey(JSON.stringify(selected.map((r) => r.id)), requestKey);
   useEffect(() => {
     if (loaded && !choosing && view.page > Math.max(1, pages)) setView({ page });
   }, [loaded, choosing, view.page, pages, page, setView]);
@@ -460,7 +465,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       printState({ picked: picked.filter((key) => visible.has(key)) }),
     );
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const page = printPage.current;
     return () => {
       printGeneration.current += 1;
@@ -478,7 +483,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
   useEffect(() => {
     let active = true;
     if (loaded && !error && !invalidPeriod) {
-      const chosen = new Set(JSON.parse(selectionKey));
+      const chosen = new Set(JSON.parse(selectionKey.params));
       loadAttempts(
         loaded.items.filter((r) => chosen.has(r.id)),
         id,
@@ -495,26 +500,25 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           setGeneratedAt(new Date().toISOString());
         },
         (err) => {
-          if (active) setDetailError(err.message);
+          if (!active) return;
+          if (!accessUnchanged(err)) fail(err);
+          else setDetailError(err.message);
         },
       );
     }
     return () => {
       active = false;
     };
-  }, [loaded, selectionKey, id, error, invalidPeriod]);
+  }, [loaded, selectionKey, id, error, invalidPeriod, fail]);
   const ready =
     loaded &&
-    loadedRevision === sourceRevision &&
     details?.key === selectionKey &&
     !error &&
     !detailError &&
     !invalidPeriod;
   const returnToSource = useReportSource(!!ready);
   function refresh() {
-    setRecords(null);
-    setDetails(null);
-    setError("");
+    setFailure(null);
     setDetailError("");
     setProgress(0);
     setRetry((n) => n + 1);
@@ -551,8 +555,11 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       }
     } catch (err) {
       if (active()) {
-        setPrintError(err.message);
-        refresh();
+        if (!accessUnchanged(err)) fail(err);
+        else {
+          setPrintError(err.message);
+          refresh();
+        }
       }
       return;
     } finally {
@@ -615,7 +622,7 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
           disabled={
             choosing
               ? !ready || !selected.length || checkingPrint
-              : !available.length || invalidPeriod
+              : !available.length || invalidPeriod || !!detailError || (!!generatedAt && !ready)
           }
           data-guide="report.print" ref={printAction}
           onClick={choosing ? print : chooseForPrint}
@@ -701,7 +708,9 @@ function ReportForPerson({ id, onOpenResult, sourceRevision }) {
       <p className="report-print-instruction">
         Щоб надрукувати звіт, оберіть результати у формі «Підготувати до друку».
       </p>
-      <StableResults label="Результати звіту" className={generatedAt ? "report-results" : ""} pending={!ready && !error && !detailError && !invalidPeriod}>
+      <StableResults label="Результати звіту" className={generatedAt ? "report-results" : ""}
+        keepRows={!choosing && !records?.choosing && !invalidPeriod && !detailError && records?.items.length}
+        pending={!ready && !error && !detailError && !invalidPeriod}>
       {loaded && pages > 1 && !invalidPeriod && (
         <nav className="catalog-actions qt-no-print" aria-label="Сторінки результатів">
           <button data-results-nav className="btn ghost small" disabled={page === 1} onClick={() => setView({ page: page - 1 })}>Новіші</button>

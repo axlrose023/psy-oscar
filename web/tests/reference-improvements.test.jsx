@@ -97,6 +97,21 @@ it("updates an externally changed selection and ignores the previous profile req
   await act(async () => old.resolve(person("one", "Попередній")));
   expect(screen.queryByText(/Попередній/)).toBeNull();
 });
+it("never selects a stale suggestion after typing back to a previous query", async () => {
+  const user = userEvent.setup();
+  users.list.mockResolvedValueOnce({ items: [person("one", "Демо")], total: 1 })
+    .mockRejectedValueOnce(Object.assign(new Error("Відмовлено"), { status: 403 }));
+  render(<Picker />);
+  const input = screen.getByRole("combobox");
+  await user.type(input, "Дем");
+  await screen.findByRole("option");
+  await user.keyboard("о{Backspace}{Enter}");
+  expect(screen.queryByRole("option")).toBeNull();
+  expect(screen.getByLabelText("Обраний ідентифікатор").textContent).toBe("");
+  expect((await screen.findByRole("alert")).textContent).toContain("Відмовлено");
+  expect(document.activeElement).toBe(input);
+});
+
 it("opens an empty optional picker without treating undefined as a selected person", () => {
   render(<RespondentPicker onChange={() => {}} required={false} />);
   expect(

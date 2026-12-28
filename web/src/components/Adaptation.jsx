@@ -1,3 +1,5 @@
+import { useReadKey } from "../hooks/useListView.js";
+import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "./FilterLoading.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
@@ -905,7 +907,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
     [offset, setOffset] = useState(previous?.offset || 0),
     [retry, setRetry] = useState(0),
     [response, setResponse] = useState(null);
-  const key = `${view}:${offset}:${retry}`;
+  const key = useReadKey(`${open}:${view}:${offset}:${retry}`);
   const current = response?.key === key ? response : null;
   const data = current?.data;
   const err = current?.error;
@@ -919,7 +921,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
         if (live) setResponse({ key, data: v });
       })
       .catch((e) => {
-        if (live) setResponse({ key, error: e.message });
+        if (live) setResponse({ key, error: readErrorMessage(e) });
       });
     return () => {
       live = false;
@@ -954,7 +956,7 @@ export function AdaptationQueue({ initiallyOpen = false }) {
           <option value="overdue">Прострочені</option>
         </select>
       </label>
-      <StableResults label="Етапи адаптації" holdScroll={initiallyOpen} className="care-stack" pending={open && !current}>
+      <StableResults label="Етапи адаптації" keepRows={open && response?.data?.items.length} holdScroll={initiallyOpen} className="care-stack" pending={open && !current}>
       {err && <LoadError message={err} onRetry={() => setRetry(retry + 1)} />}
       {open && !current && (
         <FilterLoading empty={response?.data?.items.length === 0 && <p>Етапів за цим відбором немає.</p>}>

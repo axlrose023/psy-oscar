@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import Icon from "./Icon.jsx";
 import { EVENT_STATUSES } from "../lib/planning-calendar.js";
 
-export function PlanningStatuses({ statuses, setStatuses, counts }) {
+export function PlanningStatuses({ statuses, setStatuses, counts, updating }) {
   const [expanded, setExpanded] = useState(false);
   const id = useId();
   const selected = EVENT_STATUSES.filter((status) => statuses.includes(status.value));
@@ -25,7 +25,7 @@ export function PlanningStatuses({ statuses, setStatuses, counts }) {
             aria-pressed={statuses.includes(value)}
             onClick={() => setStatuses((old) => old.includes(value) ? old.filter((item) => item !== value) : [...old, value])}>
             <span className="dot" style={{ background: color }} />
-            {label}<span className="cnt">{counts ? counts[value] ?? 0 : "—"}</span>
+            {label}<span className="cnt" aria-hidden={updating || undefined}>{counts ? counts[value] ?? 0 : "—"}</span>
           </button>
         ))}
       </div>

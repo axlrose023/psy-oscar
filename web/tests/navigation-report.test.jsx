@@ -275,6 +275,38 @@ it("shares the authenticated route check even with a late mounted page and still
   expect(users.me).toHaveBeenCalledTimes(2);
 });
 
+it("propagates a revoked staff role for the same account even when process access is unchanged", async () => {
+  const profile = { id: "admin", role: "admin", can_manage_staff: true, workspace_processes: true };
+  const revoked = { ...profile, role: "psychologist", can_manage_staff: false };
+  const onProfile = vi.fn();
+  users.me.mockReset().mockResolvedValueOnce(revoked)
+    .mockRejectedValueOnce(Object.assign(new Error("Denied"), { status: 403 }));
+  function Workspace() {
+    useProcessWorkspace(profile, { initialVerified: true, onProfile });
+    return null;
+  }
+  mount(<Workspace />);
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(onProfile).toHaveBeenCalledWith(revoked));
+  window.dispatchEvent(new Event("focus"));
+  await waitFor(() => expect(onProfile).toHaveBeenLastCalledWith(null));
+});
+
+it("ends staff access on a respondent profile even with the same id and process flag", async () => {
+  const profile = { id: "admin", role: "admin", workspace_processes: true };
+  users.me.mockResolvedValueOnce({ ...profile, role: "respondent" });
+  const onProfile = vi.fn();
+  function Workspace() {
+    const allowed = useProcessWorkspace(profile, { initialVerified: true, onProfile });
+    return allowed ? "Staff" : "Denied";
+  }
+  mount(<Workspace />);
+  expect(screen.getByText("Staff")).toBeTruthy();
+  window.dispatchEvent(new Event("focus"));
+  await screen.findByText("Denied");
+  expect(onProfile).toHaveBeenCalledWith(null);
+});
+
 it("loads every results page and preserves archived manual methods", async () => {
   const all = Array.from({ length: 201 }, (_, i) => ({
     ...manual,
@@ -384,6 +416,24 @@ it("keeps checked records on the return route and removes selections outside the
   expect(router.state.location.pathname).toBe("/questionnaires/a2");
   expect(router.state.location.state.returnState.reportPrint.picked).toEqual(["r2"]);
   expect(router.state.location.state.fromReport).toBe(true);
+});
+
+it("withdraws the selection and the person on a refusal during the final print check", async () => {
+  const user = userEvent.setup();
+  const revoke = vi.fn();
+  mount(<RespondentReportPage onAccessDenied={revoke} />, "/respondents/p/report");
+  await screen.findByText("Архівна ручна методика");
+  await user.click(screen.getByRole("button", { name: "Підготувати до друку" }));
+  await user.click(screen.getByRole("checkbox", { name: /Архівна ручна методика/ }));
+  const print = screen.getByRole("button", { name: "Друк / PDF" });
+  await waitFor(() => expect(print.disabled).toBe(false));
+  testing.listResults.mockRejectedValueOnce(Object.assign(new Error("Відмовлено"), { status: 403 }));
+  await user.click(print);
+  await screen.findByRole("alert");
+  expect(revoke).toHaveBeenCalledOnce();
+  expect(window.print).not.toHaveBeenCalled();
+  expect(print.disabled).toBe(true);
+  expect(document.querySelector(".respondent-report-heading h2, .report-pick, .respondent-report-record")).toBeNull();
 });
 
 it("requires a fresh preview if a selected source changes just before printing", async () => {

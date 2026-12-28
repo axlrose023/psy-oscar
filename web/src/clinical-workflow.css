@@ -110,8 +110,48 @@ body[data-workspace="enabled"] .text-btn:focus-visible {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+@media (max-width: 600px) {
+  .caseload-coverage { min-height: 2lh; }
+  .testing-journal .tbl:not(.journal-results-table) :is(th, td) {
+    padding-inline: 6px;
+    overflow-wrap: anywhere;
+  }
+}
+
 /* Reset per region, so a nested one never inherits the height of its parent. */
 .stable-results { --settled-height: initial; min-width: 0; display: flow-root; }
+.result-body { display: contents; }
+/* Keep clipped mobile table headings inside the scroller in both states.
+   Changing their containing block mid-refresh can reset window.scrollY. */
+.stable-results:has(> .result-body) { position: relative; }
+.stable-results:has(> .result-body[inert]) {
+  cursor: progress;
+  box-shadow: inset 0 2px var(--line-strong);
+}
+.results-updating {
+  position: absolute;
+  inset: 4px 4px auto auto;
+  z-index: 2;
+  max-width: calc(100% - 8px);
+  padding: 5px 10px;
+  border-radius: 4px;
+  background: var(--text-bright);
+  color: white;
+  font-size: 13px;
+  pointer-events: none;
+}
+.stable-results:has(> .results-updating) > .result-body[inert] > *,
+.calendar-load-status:has(.results-updating) + .ready-calendar [inert] {
+  opacity: .58;
+}
+:is(.list-counter, .page-counter, .page-counter b, .cnt, .workspace-segments button span)[aria-hidden="true"] {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+@media print {
+  .result-body[inert], .ready-calendar [inert], .results-updating,
+  :is(.list-counter, .page-counter, .page-counter b, .cnt, .workspace-segments button span)[aria-hidden="true"] { display: none !important; }
+}
 /* Without anchoring the browser cannot follow the page buttons up while the rows are away. */
 .stable-results[aria-busy="true"] { min-height: var(--settled-height, 100px); overflow-anchor: none; }
 .stable-results[tabindex], .recovery-history h4 { scroll-margin-block-start: 16px; }

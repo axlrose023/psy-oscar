@@ -1,3 +1,4 @@
+import { useReadKey } from "../hooks/useListView.js";
 import FilterLoading from "./FilterLoading.jsx";
 import StableResults from "./StableResults.jsx";
 import LoadError from "./LoadError.jsx";
@@ -9,7 +10,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { testing, users } from "../api/index.js";
 import { fmtDate, fullName } from "../lib/people.js";
 import { focusElsewhere, useOpenedRow, useRetryFocus } from "../lib/focus.js";
-import { accessUnchanged } from "../lib/request-errors.js";
+import { accessUnchanged, readErrorMessage } from "../lib/request-errors.js";
 import PersonPortrait from "./PersonPortrait.jsx";
 import { adaptationStagePath } from "../lib/clinical-workflow.jsx";
 import { PERSONNEL_CATEGORIES } from "../data.js";
@@ -145,13 +146,13 @@ export default function PersonProcess({
     };
   }, [section, respondentId, refresh]);
   const run = useRef(0);
-  const requestKey = JSON.stringify([
+  const requestKey = useReadKey(JSON.stringify([
     section,
     filters,
     respondentId,
     refresh,
     calendarRevision,
-  ]);
+  ]));
   const select = (key) => {
     setAdding(false);
     setLocalSection(key);
@@ -188,7 +189,9 @@ export default function PersonProcess({
         }
       })
       .catch((e) => {
-        if (live && current === run.current) setFailure({ key: requestKey, message: e.message });
+        if (!live || current !== run.current) return;
+        if (!accessUnchanged(e)) setPage(null);
+        setFailure({ key: requestKey, message: readErrorMessage(e) });
       });
     return () => {
       live = false;
@@ -248,7 +251,7 @@ export default function PersonProcess({
       else {
         lastPortion.current = { keys: [], button: moreButton.current };
         setPage(null);
-        setFailure({ key: requestKey, message: e.message });
+        setFailure({ key: requestKey, message: readErrorMessage(e) });
       }
     } finally {
       setLoadingMore(false);
@@ -576,7 +579,8 @@ export default function PersonProcess({
                 </label>
               </div>
             )}
-            <StableResults label={section === "history" ? "Записи історії" : "Записи роботи"} holdScroll={section === "history"} className="person-results" pending={!data && !error}>
+            <StableResults label={section === "history" ? "Записи історії" : "Записи роботи"} holdScroll={section === "history"} className="person-results"
+              scope={respondentId + ":" + section} keepRows={section === "history" && page?.section === section && page.items.length && !error} pending={!data && !error}>
             {error && (
               <div className="ef-error" role="alert">
                 {error}{" "}

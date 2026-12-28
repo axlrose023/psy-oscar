@@ -1,4 +1,5 @@
 import { Component, useEffect, useLayoutEffect, useRef, useState } from "react";
+import FilterLoading from "./FilterLoading.jsx";
 import { focusElsewhere } from "../lib/focus.js";
 
 const controls = "a, button, input, select, textarea, summary, label";
@@ -20,8 +21,44 @@ function scrollParent(node) {
   return parent;
 }
 
-// Keep the last settled height while a new result is loading. The previous
-// records are never rendered under the new filters or made actionable.
+// Only opt-in lists keep their last successful render. A different person or
+// permission scope, an empty response or an error discards it immediately.
+// Never feed old data back into the page's navigation or action logic.
+class ResultContent extends Component {
+  state = { rows: null };
+
+  static getDerivedStateFromProps({ pending, children }) {
+    return pending ? null : { rows: children };
+  }
+
+  render() {
+    const { rows } = this.state;
+    if (!rows) return this.props.children;
+    const waiting = !!this.props.pending;
+    return <>
+      <ResultBody locked={waiting}>{rows}</ResultBody>
+      {waiting && <FilterLoading preview typing={this.props.typing}>Оновлення · показано попередні дані</FilterLoading>}
+    </>;
+  }
+}
+
+// Reports also use this wrapper when nested forms must receive fresh props
+// during a refresh, without letting old rows or files be used.
+export function ResultBody({ locked, children }) {
+  const block = locked ? blockAction : undefined;
+  return <div className="result-body" inert={locked} aria-hidden={locked || undefined}
+    onClickCapture={block} onKeyDownCapture={block} onDropCapture={block} onSubmitCapture={block}>
+    {children}
+  </div>;
+}
+
+// Native inert handles pointer and keyboard input. Also stop synthetic actions.
+function blockAction(event) {
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+// Keep the last settled height while a new result is loading.
 // CSS applies the height together with aria-busy: setting it in an effect would let
 // another component's layout read see a short page first and clamp its scroll.
 // With holdScroll the region also never ends above the visible area, so a shorter result
@@ -30,7 +67,7 @@ function scrollParent(node) {
 // With a label, the buttons marked data-results-nav (pages, retry) lead to the start of
 // the new results, unless the reader has moved on to another control. The attribute may name
 // the id of a closer heading when one region holds several lists.
-export default function StableResults({ pending, className = "", label, holdScroll = false, pastEnd, children }) {
+export default function StableResults({ pending, keepRows, scope, typing, className = "", label, holdScroll = false, pastEnd, children }) {
   const region = useRef(null);
   const turnedBy = useRef(null);
   const wasPending = useRef(pending);
@@ -117,7 +154,9 @@ export default function StableResults({ pending, className = "", label, holdScro
   return <div ref={region} className={`stable-results ${holdScroll ? "holds-scroll " : ""}${className}`} aria-busy={pending || undefined}
     {...(label ? { role: "group", "aria-label": label, tabIndex: -1 } : {})}>
     <ReserveBeforeUpdate region={region} pending={!!pending} />
-    {children}
+    {keepRows
+      ? <ResultContent key={scope} pending={pending} typing={typing}>{children}</ResultContent>
+      : children}
     {past && pastEnd && <p ref={marker} className="results-past-end">{pastEnd}</p>}
   </div>;
 }

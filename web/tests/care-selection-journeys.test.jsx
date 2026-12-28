@@ -223,7 +223,7 @@ it("retries the same annual review after a lost response and separates the signe
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Зафіксувати підставу повтору" }));
 });
 
-it("hides stale journal rows, resets pagination and preserves location state", async () => {
+it("disables previous journal rows, resets pagination and preserves location state", async () => {
   const row = { id: "case", referral: { number: "П-72" }, person: "Навчальний приклад",
     state: "open", phase: "awaiting_basis", stage: 0 };
   let resolve;
@@ -236,8 +236,9 @@ it("hides stale journal rows, resets pagination and preserves location state", a
   });
   await screen.findByText("Очікує підписаного протоколу");
   fireEvent.change(screen.getByLabelText("Повторне ППВ"), { target: { value: "decision" } });
-  await screen.findByText("Завантаження…");
-  expect(screen.queryByText("Навчальний приклад")).toBeNull();
+  await screen.findByText(/показано попередні дані/);
+  expect(screen.getByText("Навчальний приклад").closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /Навчальний приклад/ })).toBeNull();
   expect(router.state.location.search).toBe("?review=decision");
   expect(router.state.location.state).toEqual({ context: "journal" });
   expect(list.mock.calls[1][0]).toMatchObject({ review: "decision", offset: 0 });

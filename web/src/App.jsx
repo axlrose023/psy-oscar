@@ -1,6 +1,7 @@
 import {
   useState,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useRef,
   lazy,
@@ -144,6 +145,16 @@ function ProtectedLayout({ currentUser, onLogout, children }) {
       {layout}
     </ProductFeedback>
   ) : layout;
+}
+
+// Verified access delimits the lifetime of every open page and overlay.
+function workspaceAccess(profile) {
+  return JSON.stringify([
+    profile?.id, profile?.role, profile?.workspace_processes, profile?.can_manage_staff,
+    profile?.can_review_selection, profile?.calendar_registrar, profile?.can_edit_rating,
+    profile?.extended_categories_enabled, profile?.product_feedback?.can_read,
+    profile?.product_feedback?.can_send,
+  ]);
 }
 
 export default function App() {
@@ -302,6 +313,17 @@ export default function App() {
     navigate("/login");
   }, [navigate]);
 
+  function revalidateAccess(profile) {
+    if (!profile) {
+      doLogout();
+    } else if (workspaceAccess(profile) !== workspaceAccess(currentUser)) {
+      setDrawer(null);
+      setDossierId(null);
+      setVerifiedProfilePath(location.pathname);
+      setCurrentUser(profile);
+    }
+  }
+
   useEffect(() => {
     const handler = () => doLogout();
     window.addEventListener("psy:unauthorized", handler);
@@ -368,9 +390,20 @@ export default function App() {
       navigate(source.url, { replace: true, state: reportOrigin, preventScrollReset: true });
     }
   }
+  // A detail read started before a route change or refusal cannot reopen its drawer.
+  const resultRead = useRef(0);
+  useLayoutEffect(() => {
+    resultRead.current += 1;
+  }, [location.pathname, location.search, reportRevision, currentUser]);
+  const revokeReport = useCallback(() => {
+    resultRead.current += 1;
+    setDrawer((current) => current?.reportOrigin?.reportSource ? null : current);
+  }, []);
   async function openResult(id, reportOrigin) {
+    const read = ++resultRead.current;
     try {
       const result = await testingApi.getResult(id);
+      if (read !== resultRead.current) return;
       if (result.attempt_id) {
         setDossierId(null);
         setDrawer(null);
@@ -383,7 +416,7 @@ export default function App() {
         });
       } else setDrawer({ type: "testResult", id, reportOrigin });
     } catch (e) {
-      window.alert(e.message);
+      if (read === resultRead.current) window.alert(e.message);
     }
   }
   function openSelection(respondentId, section) {
@@ -633,6 +666,7 @@ export default function App() {
                   >
                     <Reports
                       sourceRevision={reportRevision}
+                      onAccessDenied={revokeReport}
                       onOpenRecord={(type, id, reportOrigin, groupMethod) =>
                         type === "testResult" ? openResult(id, reportOrigin)
                           : setDrawer({ type, id, reportOrigin, groupMethod })
@@ -654,6 +688,7 @@ export default function App() {
                 <ProtectedLayout currentUser={currentUser} onLogout={doLogout}>
                   <RespondentReportPage
                     sourceRevision={reportRevision}
+                    onAccessDenied={revokeReport}
                     key={location.pathname}
                     onOpenResult={openResult}
                   />
@@ -1082,7 +1117,7 @@ export default function App() {
     location.pathname.replace(/\/$/, ""),
   );
   return loggedIn && currentUser.id && ["admin", "psychologist"].includes(role) && !publicPage
-    ? <WorkspaceGuide key={currentUser.id} user={currentUser} overlay={overlay}
+    ? <WorkspaceGuide key={workspaceAccess(currentUser)} user={currentUser} overlay={overlay} onProfile={revalidateAccess}
         initialVerified={verifiedProfilePath === location.pathname}>{workspace}</WorkspaceGuide>
     : workspace;
 }

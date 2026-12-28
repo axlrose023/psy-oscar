@@ -15,6 +15,7 @@ import { CaseJournal } from "../src/pages/SelectionCases.jsx";
 import ProcessDay, { CaseloadPage } from "../src/pages/ProcessDay.jsx";
 import PsychologistsPage from "../src/pages/Psychologists.jsx";
 import RespondentReport from "../src/pages/RespondentReport.jsx";
+import TestingPage from "../src/pages/Testing.jsx";
 import TasksPage from "../src/pages/Tasks.jsx";
 import TrainingPage from "../src/pages/Training.jsx";
 
@@ -174,7 +175,7 @@ it("delays only the visible indicator and replaces the empty placeholder on a sl
   }
 });
 
-it("keeps empty day queues quiet, cancels displaced switches and never replays old records", async () => {
+it("keeps day queues stable, cancels displaced switches and clears previous records on refusal", async () => {
   const calls = deferred(vi.spyOn(workspace, "day"));
   vi.spyOn(workspace, "caseload").mockResolvedValue({ scope: "mine", total: 0 });
   vi.spyOn(users, "birthdays").mockResolvedValue([]);
@@ -200,9 +201,10 @@ it("keeps empty day queues quiet, cancels displaced switches and never replays o
   await calls[1].resolve(empty);
   expect(screen.getByText(item.label)).toBeTruthy();
   await user.click(button("День"));
-  expect(screen.queryByText(item.label)).toBeNull();
-  expect(region.querySelector("[inert]")).toBeNull();
+  expect(screen.getByText(item.label).closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Робочий запис/ })).toBeNull();
   await calls[3].reject(failure(403));
+  expect(screen.queryByText(item.label)).toBeNull();
   expect(within(region).getByRole("alert").textContent).toContain("Збій 403");
   expect(screen.queryByRole("button", { name: "Підставу не внесено" })).toBeNull();
   expect(queue).toHaveBeenCalledTimes(1);
@@ -217,7 +219,75 @@ it("keeps the task counters in place while the list reloads", async () => {
   await calls[0].resolve({ items: [], total: 7, page: 1, page_size: 20, groups: { all: 7, active: 3, mine: 2, overdue: 1 }, statuses: {} });
   expect(document.querySelector(".page-counter").textContent).toBe("Задач · 7");
   await user.click(button(/^Мої/));
-  expect(document.querySelector(".page-counter").textContent).toBe("Задач · —");
+  const counter = document.querySelector(".page-counter");
+  expect(counter.textContent).toBe("Задач · 7");
+  expect(counter.getAttribute("aria-hidden")).toBe("true");
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await calls[1].reject(failure(403));
+  expect(counter.textContent).toBe("Задач · —");
+});
+
+it("keeps a repeated task filter inert until its own response, including a reload after saving", async () => {
+  const calls = deferred(vi.spyOn(tasks, "worklist"));
+  const onOpenTask = vi.fn();
+  const user = userEvent.setup();
+  open(<TasksPage currentUser={{ id: "u" }} onOpenTask={onOpenTask} />, "/tasks", "/tasks");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  const data = { items: [{ id: "one", title: "Навчальна задача" }], total: 1, page: 1, page_size: 20, groups: {}, statuses: {} };
+  await calls[0].resolve(data);
+  await user.click(button(/^Мої/));
+  await user.click(button(/^Усі/));
+  expect(calls).toHaveLength(3);
+  const row = screen.getByText("Навчальна задача");
+  expect(row.closest("[inert][aria-hidden=true]")).toBeTruthy();
+  fireEvent.click(row);
+  expect(onOpenTask).not.toHaveBeenCalled();
+  await calls[2].resolve(data);
+  expect(row.closest("[inert]")).toBeNull();
+  await act(async () => window.__tasksReload());
+  expect(row.closest("[inert]")).toBeTruthy();
+  await calls[3].reject(failure(403));
+  await calls[1].resolve(data);
+  expect(screen.queryByText("Навчальна задача")).toBeNull();
+  expect(screen.getByRole("alert")).toBeTruthy();
+});
+
+it("blocks the interview preview on reload and drops it when the journal changes", async () => {
+  const calls = deferred(vi.spyOn(testing, "listInterviews"));
+  const certificates = deferred(vi.spyOn(testing, "listCertificates"));
+  open(<TestingPage />, "/testing?tab=interviews", "/testing");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  const data = { items: [{ id: "one", conclusion: "Висновок з бесіди" }] };
+  await calls[0].resolve(data);
+  await act(async () => window.__testingReload());
+  expect(screen.getByText("Висновок з бесіди").closest("[inert]")).toBeTruthy();
+  await userEvent.click(button("Довідки ППВ"));
+  expect(screen.queryByText("Висновок з бесіди")).toBeNull();
+  await calls[1].resolve(data);
+  await certificates[0].reject(failure(403));
+  expect(screen.queryByText("Висновок з бесіди")).toBeNull();
+});
+
+it.each([false, true])("returns to the saved staff row unless the user moved on (%s)", async (moved) => {
+  const user = userEvent.setup();
+  const staff = { id: "s", username: "staff", last_name: "Працівник", is_active: true };
+  const list = deferred(vi.spyOn(users, "list"));
+  vi.spyOn(users, "staffAccess").mockResolvedValue([{ id: "s" }]);
+  vi.spyOn(users, "get").mockResolvedValue(staff);
+  vi.spyOn(users, "update").mockResolvedValue(staff);
+  open(<PsychologistsPage />, "/psychologists", "/psychologists");
+  await waitFor(() => expect(list).toHaveLength(1));
+  await list[0].resolve({ items: [staff], total: 1 });
+  const row = button("Працівник");
+  await user.click(row);
+  await user.click(button("Зберегти"));
+  await waitFor(() => expect(list).toHaveLength(2));
+  expect(row.closest("[inert]")).toBeTruthy();
+  const filter = screen.getByLabelText("Показати архівних та неактивних");
+  if (moved) filter.focus();
+  await list[1].resolve({ items: [{ ...staff, position: "Оновлена посада" }], total: 1 });
+  expect(screen.getByText("Оновлена посада")).toBeTruthy();
+  expect(document.activeElement).toBe(moved ? filter : row);
 });
 
 it("shows staff rows together with their actions, and without them if the access fails", async () => {
@@ -238,6 +308,103 @@ it("shows staff rows together with their actions, and without them if the access
   expect(screen.getByRole("alert").textContent).toContain("Дані про доступ недоступні");
   expect(screen.queryByRole("button", { name: "Передача планів" })).toBeNull();
   expect(button("Доступ").disabled).toBe(true);
+});
+
+it("keeps a single inactive render during a refresh and releases it when the person changes", () => {
+  const action = vi.fn();
+  const view = (scope, pending) => <StableResults label="Записи" scope={scope} pending={pending} keepRows>
+    {pending ? "Завантаження…" : <button onClick={action} onKeyDown={action} onDrop={action}>Попередня картка</button>}
+  </StableResults>;
+  const { rerender } = render(view("one", false));
+  const row = button("Попередня картка");
+  rerender(view("one", true));
+  expect(screen.getByText("Попередня картка")).toBe(row);
+  expect(row.closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.queryByRole("button")).toBeNull();
+  fireEvent.click(row);
+  fireEvent.keyDown(row, { key: "Enter" });
+  fireEvent.drop(row);
+  expect(action).not.toHaveBeenCalled();
+  rerender(view("two", true));
+  expect(screen.queryByText("Попередня картка")).toBeNull();
+  expect(screen.getByText("Завантаження…")).toBeTruthy();
+  rerender(view("one", true));
+  expect(screen.queryByText("Попередня картка")).toBeNull();
+});
+
+it.each([401, 403, 404])("clears staff rows and totals when the access read refuses with %s", async (status) => {
+  const staff = { id: "s", username: "staff", last_name: "Зразок", is_active: true };
+  vi.spyOn(users, "list").mockResolvedValue({ items: [staff], total: 1 });
+  const access = deferred(vi.spyOn(users, "staffAccess"));
+  const user = userEvent.setup();
+  open(<PsychologistsPage />, "/psychologists", "/psychologists");
+  await waitFor(() => expect(access).toHaveLength(1));
+  await access[0].resolve([{ id: "s", can_view_workload: true }]);
+  const label = screen.getByLabelText("Показати архівних та неактивних");
+  const row = button("Зразок");
+  label.focus();
+  await user.keyboard(" ");
+  await waitFor(() => expect(access).toHaveLength(2));
+  expect(row.closest("[inert]")).toBeTruthy();
+  expect(document.activeElement).toBe(label);
+  const count = document.querySelector(".list-counter");
+  expect(count.textContent).toBe("Психологів: 1");
+  expect(count.getAttribute("aria-hidden")).toBe("true");
+  expect(screen.queryByRole("button", { name: "Передача планів" })).toBeNull();
+  await access[1].reject(failure(status));
+  expect(screen.queryByText("staff")).toBeNull();
+  expect(count.textContent).toBe("Психологів: —");
+  expect(screen.getByRole("alert").textContent).toContain("Збій " + status);
+  await user.click(button("Повторити"));
+  await waitFor(() => expect(access).toHaveLength(3));
+  expect(screen.queryByText("staff")).toBeNull();
+  await access[2].resolve([]);
+  expect(button("Доступ").disabled).toBe(true);
+  expect(document.activeElement.getAttribute("aria-label")).toBe("Список психологів");
+});
+
+it("drops the preview on a network error and retries the same staff filter", async () => {
+  const calls = deferred(vi.spyOn(users, "list"));
+  vi.spyOn(users, "staffAccess").mockResolvedValue([]);
+  const user = userEvent.setup();
+  open(<PsychologistsPage />, "/psychologists", "/psychologists");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  await calls[0].resolve({ items: [{ id: "s", username: "staff", last_name: "Зразок" }], total: 1 });
+  const box = screen.getByRole("checkbox");
+  await user.click(box);
+  expect(box.checked).toBe(true);
+  expect(screen.getByText("staff").closest("[inert]")).toBeTruthy();
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await calls[1].reject(new TypeError("Failed to fetch"));
+  expect(screen.queryByText("staff")).toBeNull();
+  expect(screen.getByRole("alert").textContent).toContain("Перевірте з’єднання");
+  await user.click(button("Повторити"));
+  await waitFor(() => expect(calls).toHaveLength(3));
+  expect(calls[2].args).toEqual(calls[1].args);
+  await calls[2].resolve({ items: [], total: 0 });
+  expect(screen.getByText("Психологів: 0")).toBeTruthy();
+  expect(screen.getByText("Психологів не знайдено")).toBeTruthy();
+});
+
+it("ignores a displaced staff access response, even after the latest rows are actionable", async () => {
+  const page = (username) => ({ items: [{ id: username, username, last_name: "Тест" }], total: 1 });
+  vi.spyOn(users, "list").mockResolvedValueOnce(page("first")).mockResolvedValueOnce(page("late")).mockResolvedValueOnce(page("current"));
+  const access = deferred(vi.spyOn(users, "staffAccess"));
+  const user = userEvent.setup();
+  open(<PsychologistsPage />, "/psychologists", "/psychologists");
+  await waitFor(() => expect(access).toHaveLength(1));
+  await access[0].resolve([]);
+  const checkbox = screen.getByRole("checkbox");
+  await user.click(checkbox);
+  await waitFor(() => expect(access).toHaveLength(2));
+  await user.click(checkbox);
+  await waitFor(() => expect(access).toHaveLength(3));
+  expect(screen.getByText("first").closest("[inert]")).toBeTruthy();
+  await access[2].resolve([]);
+  await access[1].resolve([{ id: "late", can_view_workload: true }]);
+  expect(screen.getByText("current").closest("[inert]")).toBeNull();
+  expect(screen.queryByText("late")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Передача планів" })).toBeNull();
 });
 
 const person = { id: "p", last_name: "Демо", first_name: "Людина" };
@@ -309,6 +476,52 @@ it("keeps the registration button through a server failure and drops it on a ref
   // The next request has not confirmed the right yet.
   await user.selectOptions(screen.getByLabelText("Стан"), "");
   expect(register()).toBeNull();
+});
+
+it("keeps selection filters for invalid dates and restores focus on access loss", async () => {
+  vi.spyOn(selection, "pending").mockResolvedValue([]);
+  const calls = deferred(vi.spyOn(selection, "list"));
+  const user = userEvent.setup();
+  const router = open(<CaseJournal />, "/selection?review=mine&since=2026-12-12", "/selection");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  await calls[0].resolve({ items: [], owners: [{ id: "o", name: "Психолог" }], can_review_selection: true });
+  const review = screen.getByLabelText("Повторне ППВ");
+  const until = screen.getByLabelText("До");
+  await user.type(until, "01.12.2026");
+  await user.tab();
+  expect(screen.getByRole("alert").textContent).toContain("Дата");
+  expect(calls).toHaveLength(1);
+  expect(screen.getByLabelText("Повторне ППВ")).toBe(review);
+  await user.clear(until);
+  await user.tab();
+  await waitFor(() => expect(calls).toHaveLength(2));
+  await calls[1].reject(failure(422));
+  expect(screen.getByLabelText("Відповідальний психолог")).toBeTruthy();
+  await user.selectOptions(review, "decision");
+  await calls[2].reject(failure(403));
+  expect(screen.queryByLabelText("Відповідальний психолог")).toBeNull();
+  expect(screen.queryByLabelText("Повторне ППВ")).toBeNull();
+  expect(document.activeElement).toBe(screen.getByText("Журнал справ"));
+  await user.click(button("Скинути недоступні фільтри"));
+  expect(router.state.location.search).toBe("?since=2026-12-12");
+});
+
+it("keeps focus through both caseload scope changes", async () => {
+  const calls = deferred(vi.spyOn(workspace, "caseload"));
+  const user = userEvent.setup();
+  open(<ProcessWorkspaceContext.Provider value={{ id: "u", current: true }}>
+    <CaseloadPage currentUser={{ id: "u" }} />
+  </ProcessWorkspaceContext.Provider>, "/workspace/caseload", "/workspace/caseload");
+  await waitFor(() => expect(calls).toHaveLength(1));
+  const all = { items: [], scope: "centre", coverage_status: "confirmed_postings" };
+  await calls[0].resolve(all);
+  const mine = screen.getByLabelText("Закріплені за мною");
+  await user.click(mine);
+  await calls[1].resolve({ items: [], scope: "mine", coverage_status: "confirmed" });
+  await user.keyboard(" ");
+  expect(document.activeElement).toBe(mine);
+  await calls[2].resolve(all);
+  expect(document.activeElement).toBe(mine);
 });
 
 it("keeps the caseload scope through a server failure and drops it on a refusal", async () => {

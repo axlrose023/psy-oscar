@@ -68,7 +68,8 @@ it("keeps the adaptation filter mounted while replacing rows for the selected pe
   fireEvent.change(filter, { target: { value: "overdue" } });
   expect(screen.getByRole("combobox")).toBe(filter);
   expect(screen.queryByRole("button", { name: /Попередній етап/ })).toBeNull();
-  expect(screen.getByText("Завантаження черги…").closest("[aria-busy=true]")).toBeTruthy();
+  expect(screen.getByText(/Попередній етап/).closest("[inert][aria-hidden=true]")).toBeTruthy();
+  expect(screen.getByText(/показано попередні дані/).closest("[aria-busy=true]")).toBeTruthy();
   await act(async () => finish({ items: [] }));
   await screen.findByText("Етапів за цим відбором немає.");
   expect(filter.value).toBe("overdue");

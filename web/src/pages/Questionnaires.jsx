@@ -1,3 +1,4 @@
+import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { goals } from "../help/guidance.js";
@@ -7,7 +8,7 @@ import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { attemptActionLabel, attemptWorkPath, editionLabel, isActiveAttempt } from "../lib/test-labels.js";
 import { useUiFeatures } from "../lib/ui-features.js";
-import useListView, { useDebouncedSearch, useLastAvailablePage } from "../hooks/useListView.js";
+import useListView, { useDebouncedSearch, useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
 import AttemptDataTable from "../components/AttemptDataTable.jsx";
 import FilePicker from "../components/FilePicker.jsx";
 import { recordActivation } from "../lib/record-activation.js";
@@ -83,16 +84,14 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
     setView({ page: typeof next === "function" ? next(page) : next });
   const [response, setResponse] = useState(null),
     [error, setError] = useState("");
-  const [retry, setRetry] = useState(0),
-    [pending, setLoading] = useState(true);
-  const queryKey = JSON.stringify([page, query, status, respondentId, refresh, retry]);
-  const data = search === query && response?.key === queryKey ? response.data : null;
-  const loading = pending || search !== query || response?.key !== queryKey;
+  const [retry, setRetry] = useState(0);
+  const queryKey = useReadKey(JSON.stringify([page, query, status, respondentId, refresh, retry]));
+  const loading = search !== query || response?.key !== queryKey;
+  const data = loading ? null : response.data;
   useLastAvailablePage(page, data?.total, 10, setView);
   useEffect(() => {
     let active = true;
     const timer = setTimeout(() => {
-      setLoading(true);
       api
         .list({
           respondent_id: respondentId,
@@ -110,11 +109,8 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
         .catch((e) => {
           if (active) {
             setResponse({ key: queryKey, data: null });
-            setError(e.message);
+            setError(readErrorMessage(e));
           }
-        })
-        .finally(() => {
-          if (active) setLoading(false);
         });
     }, 0);
     return () => {
@@ -193,8 +189,9 @@ export function AttemptList({ respondentId, refresh = 0, onOpen }) {
           Скинути фільтри
         </button>
       </div>
-      <StableResults label="Список тестувань" holdScroll={!respondentId} pending={loading && !data}>
-      {error && (
+      <StableResults label="Список тестувань" holdScroll={!respondentId} pending={loading}
+        scope={respondentId} typing={search !== query} keepRows={response?.data?.items.length && !error}>
+      {!loading && error && (
         <p role="alert" className="ef-error">
           {error}{" "}
           <button data-results-nav className="text-btn" onClick={() => setRetry((x) => x + 1)}>
