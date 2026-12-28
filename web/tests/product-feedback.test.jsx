@@ -60,6 +60,24 @@ it("keeps the inbox header and an inert preview until the next page arrives", as
   expect(document.activeElement).toBe(screen.getByRole("group", { name: "Відгуки" }));
 });
 
+it("retains an empty inbox page while returning to the previous page", async () => {
+  let finish;
+  const item = { id: "first", module: "calendar", message: "Перший відгук", created_at: "2026-12-10T10:00:00Z" };
+  productFeedbackApi.inbox.mockResolvedValueOnce({ items: [item], next_cursor: "older" })
+    .mockResolvedValueOnce({ items: [], next_cursor: null })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const user = userEvent.setup();
+  render(<FeedbackInbox />);
+  await screen.findByText("Перший відгук");
+  await user.click(screen.getByRole("button", { name: "Наступна сторінка" }));
+  const empty = await screen.findByText("Відгуків поки немає.");
+  await user.click(screen.getByRole("button", { name: "Попередня сторінка" }));
+  expect(empty.isConnected).toBe(true);
+  expect(empty.closest("[inert][aria-hidden=true]")).toBeTruthy();
+  await act(async () => finish({ items: [item], next_cursor: "older" }));
+  expect(await screen.findByText("Перший відгук")).toBeTruthy();
+});
+
 it("retains an uncertain draft, retries exactly and restores focus after success", async () => {
   vi.spyOn(HTMLElement.prototype, "getClientRects").mockReturnValue([{ width: 1, height: 1 }]);
   feedbackSession.mockReturnValue("session-a");

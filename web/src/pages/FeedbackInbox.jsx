@@ -43,7 +43,7 @@ export default function FeedbackInbox() {
       <header className="process-page-head">
         <h1>Вхідні Oscar</h1>
       </header>
-      <StableResults label="Відгуки" keepRows={result?.page?.items.length} pending={!current}>
+      <StableResults label="Відгуки" previewItems={result?.page?.items} pending={!current}>
       {!current && <p role="status">Завантажуємо відгуки…</p>}
       {current?.error && (
         <>
