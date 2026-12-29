@@ -66,8 +66,9 @@ export default function SupervisedTestPage() {
   const expired = data?.status === "in_progress" && data?.deadline_at && remaining === 0;
   const locked = busy || !!pending || !!pendingSubmit || !!expired || accessLost;
   const finished = data?.status === "scored";
+  const paused = ["assigned", "in_progress"].includes(data?.status) && (data.testing_paused || !data.content);
   const readyForReturn =
-    (finished && !data.assessment_progress?.has_next) ||
+    paused || (finished && !data.assessment_progress?.has_next) ||
     data?.status === "cancelled";
   const progress = data?.total ? Math.round((answered / data.total) * 100) : 0;
   const missing = questions
@@ -97,7 +98,7 @@ export default function SupervisedTestPage() {
             ? "Завантаження…"
             : finished
               ? "Тестування завершено"
-              : data.status === "cancelled"
+              : paused || data.status === "cancelled"
                 ? "Тестування зупинено"
                 : answered
                   ? "Збережено"
@@ -510,7 +511,13 @@ export default function SupervisedTestPage() {
             {data.assessment_progress.total}
           </p>
         )}
-        {data?.status === "assigned" && (
+        {paused && (
+          <section className="test-card test-complete" role="status">
+            <h1 ref={heading} tabIndex={-1}>Проходження призупинено</h1>
+            <p>Поверніть пристрій психологу.</p>
+          </section>
+        )}
+        {!paused && data?.status === "assigned" && (
           <>
             <div className="test-title">
               <span className="test-eyebrow">Перед початком</span>
@@ -863,7 +870,7 @@ export default function SupervisedTestPage() {
           )}
         <button
           className="test-staff-button"
-          disabled={busy || (!accessLost && locked)}
+          disabled={busy || (!paused && !accessLost && locked)}
           onClick={() => {
             setDialog("psychologist");
             setReturnError("");
@@ -983,7 +990,7 @@ export default function SupervisedTestPage() {
               <>
                 <h2 id="test-dialog-title">Інструкція до тестування</h2>
                 <p className="test-instruction-text">
-                  {data.content.instructions}
+                  {data.content?.instructions}
                 </p>
                 <button
                   className="test-button test-button-primary"

@@ -8,13 +8,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-const date = (value) =>
-  new Date(value).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv" });
+import { fmtDate } from "../lib/people.js";
 function ValuesTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null;
   return (
     <div className="ready-chart-tooltip">
-      <strong>{date(label)}</strong>
+      <strong>{fmtDate(label)}</strong>
       {payload.map((item) => (
         <p key={item.dataKey}>
           <span style={{ color: item.color }}>●</span> {item.name}:{" "}
@@ -31,7 +30,7 @@ export default function InteractiveDynamicsChart({
   unit,
 }) {
   const data = points.map((p) => ({
-    date: p.attempt.submitted_at,
+    date: p.attempt.test_date || "",
     value: p.value,
     comparison: p.comparisonValue ?? null,
   }));
@@ -59,11 +58,7 @@ export default function InteractiveDynamicsChart({
           />
           <XAxis
             dataKey="date"
-            tickFormatter={(v) =>
-              new Date(v).toLocaleDateString("uk-UA", {
-                timeZone: "Europe/Kyiv",
-              })
-            }
+            tickFormatter={fmtDate}
             minTickGap={40}
             tick={{ fill: "#656b55", fontSize: 11 }}
           />

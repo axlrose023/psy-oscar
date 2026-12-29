@@ -5,6 +5,8 @@ from fractions import Fraction
 
 
 def raven_age_group(birth_date, test_date):
+    if birth_date is None or birth_date > test_date:
+        return "none"
     age = (
         test_date.year
         - birth_date.year
@@ -13,6 +15,30 @@ def raven_age_group(birth_date, test_date):
     if 16 <= age <= 30:
         return "base"
     return str(age) if age in (35, 40, 45, 50, 55, 60) else "none"
+
+
+RAVEN_REPORT_POLICY = "raven-safeguards-1"
+RAVEN_LEGACY_REASON = (
+    "Для збереженого розрахунку Равена не підтверджено підстави перетворення. "
+    "Доступні сирі бали за серіями та сума."
+)
+RAVEN_NORM_REASON = "Для дати обстеження немає підтвердженої вікової норми."
+RAVEN_ROW_REASON = "У таблиці 3 очікувані бали за серіями не дорівнюють сумі рядка."
+
+
+def raven_calculation_view(calculation, code, version):
+    if not calculation or (code, version) != ("raven", "annex-a-1"):
+        return calculation
+    if calculation.get("report_policy") == RAVEN_REPORT_POLICY:
+        return calculation
+    return {
+        **calculation,
+        "validity": "indeterminate",
+        "norm_group": "none",
+        "warnings": [RAVEN_LEGACY_REASON],
+        "conclusions": [],
+        "derived": [],
+    }
 
 
 def normalized_answer(value):
@@ -130,43 +156,47 @@ def apply_tables(scoring, result, norm):
                 "Немає однозначного значення в таблиці" if sten is None else None,
             )
     elif adapter == "raven":
-        expected = scoring["expected"].get(str(scores["total"]))
-        if expected:
-            deviations = {
-                code: scores[code] - value
-                for code, value in zip("ABCDE", expected, strict=True)
-            }
-            for code, deviation in deviations.items():
-                metric(
-                    "deviation_" + code, "Відхилення · серія " + code, deviation, "бали"
-                )
-            variation = sum(abs(v) for v in deviations.values())
-            metric("variation", "Індекс варіабельності", variation, "бали")
-            if variation >= 7:
-                result["validity"] = "invalid"
-                result["warnings"].append(
-                    "Індекс варіабельності 7 або більше. За джерелом результат ненадійний."
-                )
-            elif any(abs(v) > 2 for v in deviations.values()):
-                result["warnings"].append(
-                    "Відхилення за серією перевищує два бали. Перевірте профіль."
-                )
-        else:
-            metric(
-                "variation",
-                "Індекс варіабельності",
-                None,
-                "бали",
-                "Для цієї суми в таблиці 3 немає рядка",
-            )
-        base = scoring["iq"].get(str(scores["total"]))
+        result["report_policy"] = RAVEN_REPORT_POLICY
+        total = scores["total"]
+        expected = scoring["expected"].get(str(total))
         factor = scoring["age_factors"].get(norm)
+        reason = None
+        if not expected:
+            reason = "Для цієї суми в таблиці 3 немає рядка."
+        elif sum(expected) != total:
+            reason = RAVEN_ROW_REASON
+        if reason or not factor:
+            result["validity"] = "indeterminate"
+            if reason:
+                result["warnings"].append(reason)
+            if not factor:
+                result["warnings"].append(RAVEN_NORM_REASON)
+            metric("variation", "Індекс варіабельності", None, "бали", reason or RAVEN_NORM_REASON)
+            metric("iq", "Віковий показник", None, "IQ", reason or RAVEN_NORM_REASON)
+            return result
+        deviations = {
+            code: scores[code] - value
+            for code, value in zip("ABCDE", expected, strict=True)
+        }
+        for code, deviation in deviations.items():
+            metric("deviation_" + code, "Відхилення · серія " + code, deviation, "бали")
+        variation = sum(abs(v) for v in deviations.values())
+        metric("variation", "Індекс варіабельності", variation, "бали")
+        if variation >= 7:
+            result["validity"] = "invalid"
+            reason = "Індекс варіабельності 7 або більше. За джерелом результат ненадійний."
+        elif any(abs(v) > 2 for v in deviations.values()):
+            result["validity"] = "indeterminate"
+            reason = "Відхилення за серією перевищує два бали. Потрібна оцінка психолога."
+        if reason:
+            result["warnings"].append(reason)
+        base = scoring["iq"].get(str(total))
         metric(
             "iq",
             "Віковий показник",
-            round(base / factor, 2) if base is not None and factor else None,
+            round(base / factor, 2) if base is not None and not reason else None,
             "IQ",
-            "Немає відповідної норми" if base is None or not factor else None,
+            reason or ("У таблиці 4 немає відповідного показника." if base is None else None),
         )
     elif adapter == "barko":
         d, k, s, o = (scores[code] for code in ("D", "K", "S", "O"))

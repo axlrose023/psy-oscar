@@ -100,6 +100,7 @@ def view(row, event, user):
             status = "open" if event_open(event) else "paused"
     result = {
         "status": status,
+        "edition": row.edition if row else None,
         "can_issue": get_config().climate_collection_enabled
         and event_open(event)
         and (not row or not row.closed_at)
@@ -230,6 +231,7 @@ async def form(body: PassRequest, response: Response, uow: FromDishka[UnitOfWork
         return {"submitted": True}
     return {
         "title": TITLE,
+        "edition": row.edition,
         "questions": [{"id": qid, **q} for qid, q in FORMS[row.edition].items()],
     }
 

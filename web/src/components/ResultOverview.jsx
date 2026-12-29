@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { workflow } from "../api/index.js";
+import { reviewLabels, specialistStatus } from "../lib/test-labels.js";
 
 export default function ResultOverview({ data }) {
   const [assessment, setAssessment] = useState(null),
@@ -24,6 +25,7 @@ export default function ResultOverview({ data }) {
     };
   }, [data.id, retry]);
   const validity = data.report?.validity || data.calculation?.validity;
+  const reviewState = specialistStatus(data);
   return (
     <section
       className="result-overview qt-no-print"
@@ -52,8 +54,8 @@ export default function ResultOverview({ data }) {
         </div>
         <div>
           <dt>Оцінка психолога</dt>
-          <dd className={data.reviewed_at ? "" : "workspace-warning"}>
-            {data.reviewed_at ? "Висновок збережено" : "Очікує висновку"}
+          <dd className={reviewState === "conclusion_recorded" ? "" : "workspace-warning"}>
+            {reviewLabels[reviewState]}
           </dd>
         </div>
       </dl>

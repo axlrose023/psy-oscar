@@ -222,7 +222,7 @@ it.each([
   vi.spyOn(care, "visit").mockResolvedValue({
     ...visitRecord, testing: [{ id: "attempt", kind: "attempt", status, title: "Навчальна редакція" }],
   });
-  const detail = vi.spyOn(questionnaires, "detail").mockResolvedValue({ reviewed_at: reviewedAt });
+  const detail = vi.spyOn(questionnaires, "detail").mockResolvedValue({ reviewed_at: reviewedAt, conclusion: reviewedAt ? "Навчальний висновок" : null });
   const user = await guideVisit(testOnly);
   if (target === "visit.conclusion") {
     await hint().findByText("Оцінений тест є в цьому прийомі.");
@@ -316,7 +316,7 @@ it("focuses the first missing required field for a family record before suggesti
 it.each([null, "2026-12-22"])("uses a neutral visit result title with reviewed_at=%s", async (reviewedAt) => {
   vi.spyOn(questionnaires, "detail").mockResolvedValue({
     id: "attempt", status: "scored", title: "Навчальна редакція", revision: 1,
-    respondent_id: "person", care_visit_id: "visit", reviewed_at: reviewedAt,
+    respondent_id: "person", care_visit_id: "visit", reviewed_at: reviewedAt, conclusion: reviewedAt ? "Навчальний висновок" : null,
     calculation: { validity: "not_evaluated", warnings: [] }, warnings: [],
   });
   const user = open(<AttemptResultPage currentUser={psychologist} />, "visit", {

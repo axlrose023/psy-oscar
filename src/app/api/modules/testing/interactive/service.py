@@ -1,7 +1,6 @@
 import datetime
 import hashlib
 import json
-from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy import and_, exists, func, or_, select, update
@@ -13,12 +12,22 @@ from app.api.modules.care.models import CarePlan, CareVisit
 from app.api.modules.events.enums import ActivityType, EventStatus
 from app.api.modules.events.manager import EventManager
 from app.api.modules.events.models import Event, EventAssignee
-from app.api.modules.testing.interactive.annex import raven_age_group, valid_answer
+from app.api.modules.testing.examination_date import check_test_date
+from app.api.modules.testing.interactive.annex import (
+    raven_age_group,
+    raven_calculation_view,
+    valid_answer,
+)
 from app.api.modules.testing.interactive.authoring import (
     authoring_summary,
     validate_manual_methodic,
 )
-from app.api.modules.testing.interactive.editions import packaged, publication_hold
+from app.api.modules.testing.interactive.editions import (
+    MBDO_LEGACY_WARNING,
+    is_mbdo,
+    packaged,
+    publication_hold,
+)
 from app.api.modules.testing.interactive.models import QuestionnaireAttempt as Attempt
 from app.api.modules.testing.interactive.models import QuestionnaireAudit as Audit
 from app.api.modules.testing.interactive.models import QuestionnaireVersion as Version
@@ -27,6 +36,7 @@ from app.api.modules.testing.interactive.report import build_report
 from app.api.modules.testing.interactive.schema import AssignAttempt, ImportVersion
 from app.api.modules.testing.interactive.scoring import calculate
 from app.api.modules.testing.models import TestResult, TestResultHistory
+from app.api.modules.testing.result_view import review_state
 from app.api.modules.testing.workflow.models import AssessmentItem
 from app.api.modules.users.enums import UserRole
 from app.api.modules.users.models import ProfessionalMandate, RespondentAssignment, User
@@ -157,9 +167,12 @@ class QuestionnaireService:
             and a.deadline_at
             and as_utc(a.deadline_at) <= datetime.datetime.now(datetime.UTC)
         ):
+            version = await self.version(a.version_id)
+            if publication_hold(version):
+                return a
             try:
                 await self.finish(
-                    a, await self.version(a.version_id), user, a.revision, expired=True
+                    a, version, user, a.revision, expired=True
                 )
             except HTTPException as exc:
                 if exc.status_code != 409:
@@ -261,18 +274,25 @@ class QuestionnaireService:
         }
         if user.role != UserRole.respondent:
             result.update(
+                assigned_norm_group=a.norm_group,
+                norm_group=self.report_norm(a, v, raven_calculation_view(a.calculation, v.code, v.version)),
                 source_mode=a.source_mode or "electronic",
                 reviewed_at=a.reviewed_at,
+                specialist_status=review_state(a.reviewed_at, a.conclusion)
+                if a.status == "scored" else None,
                 started_at=a.started_at,
                 event_id=a.event_id,
             )
         if detail:
             if user.role == UserRole.respondent:
                 if a.status in ("assigned", "in_progress"):
-                    content = v.content
-                    if a.status == "assigned" and content.get("requires_consent"):
-                        content = {**content, "questions": []}
-                    result.update(content=content, answers=a.answers)
+                    if publication_hold(v):
+                        result["testing_paused"] = True
+                    else:
+                        content = v.content
+                        if a.status == "assigned" and content.get("requires_consent"):
+                            content = {**content, "questions": []}
+                        result.update(content=content, answers=a.answers)
             else:
                 reviewer = (
                     await self.db.get(User, a.reviewed_by_id)
@@ -283,6 +303,9 @@ class QuestionnaireService:
                     select(TestResult).where(TestResult.attempt_id == a.id)
                 )
                 observations = stored_result.notes if stored_result else None
+                warnings = list(v.warnings or [])
+                if a.status == "scored" and is_mbdo(v):
+                    warnings.append(MBDO_LEGACY_WARNING)
                 if (
                     observations
                     == "Автоматичний розрахунок. Достовірність і одиниці показників див. у профілі тестування."
@@ -292,21 +315,31 @@ class QuestionnaireService:
                 result["screening_source"] = await self.screening_source(a, user)
                 self.audit(a, user, "viewed")
                 await self.db.commit()
+                calculation = raven_calculation_view(a.calculation, v.code, v.version)
+                norm_group = self.report_norm(a, v, calculation)
                 result.update(
-                    calculation=a.calculation,
-                    report=build_report(a.calculation),
+                    calculation=calculation,
+                    report=build_report(calculation),
                     conclusion=a.conclusion,
                     observations=observations,
                     test_date=stored_result.test_date if stored_result else None,
                     reviewed_at=a.reviewed_at,
                     reviewed_by_name=label(reviewer) if reviewer else None,
                     started_at=a.started_at,
-                    norm_group_label=v.content.get("norm_groups", {}).get(a.norm_group),
+                    norm_group=norm_group,
+                    norm_group_label=v.content.get("norm_groups", {}).get(norm_group),
+                    run_hold=publication_hold(v) if a.status in ("assigned", "in_progress") else None,
                     source=v.source,
                     checksum=v.checksum,
-                    warnings=v.warnings,
+                    warnings=warnings,
                 )
         return result
+
+    @staticmethod
+    def report_norm(attempt, version, calculation):
+        if calculation and version.code == "raven" and packaged(version):
+            return calculation.get("norm_group", "none")
+        return attempt.norm_group
 
     async def answers_for_staff(self, attempt_id, user):
         a = await self.get(attempt_id, user)
@@ -360,14 +393,22 @@ class QuestionnaireService:
 
     async def dynamics_for_staff(self, respondent_id, user):
         rows = (
-            await self.db.scalars(
-                select(Attempt)
+            await self.db.execute(
+                select(Attempt, TestResult.test_date)
+                .outerjoin(
+                    TestResult,
+                    (TestResult.attempt_id == Attempt.id) & (TestResult.respondent_id == Attempt.respondent_id),
+                )
                 .where(
                     visibility(user),
                     Attempt.respondent_id == respondent_id,
                     Attempt.status == "scored",
                 )
-                .order_by(Attempt.submitted_at.desc(), Attempt.id.desc())
+                .order_by(
+                    TestResult.test_date.desc().nulls_last(),
+                    Attempt.submitted_at.desc().nulls_last(),
+                    Attempt.id.desc(),
+                )
                 .limit(100)
             )
         ).all()
@@ -377,7 +418,7 @@ class QuestionnaireService:
                 for v in (
                     await self.db.scalars(
                         select(Version).where(
-                            Version.id.in_({a.version_id for a in rows})
+                            Version.id.in_({a.version_id for a, _ in rows})
                         )
                     )
                 ).all()
@@ -385,29 +426,38 @@ class QuestionnaireService:
             if rows
             else {}
         )
-        for a in rows:
+        for a, _ in rows:
             self.audit(a, user, "dynamics_viewed")
         await self.db.commit()
-        return {
-            "limit": 100,
-            "items": [
+        items = []
+        for a, test_date in rows:
+            if not a.calculation:
+                continue
+            version = versions[a.version_id]
+            calculation = raven_calculation_view(a.calculation, version.code, version.version)
+            report = build_report(calculation)
+            if not report or not report["scales"]:
+                continue
+            norm_group = self.report_norm(a, version, calculation)
+            items.append(
                 {
                     "id": a.id,
-                    "title": versions[a.version_id].title,
+                    "title": version.title,
                     "version_id": a.version_id,
-                    "version": versions[a.version_id].version,
-                    "norm_group": a.norm_group,
-                    "norm_group_label": versions[a.version_id]
-                    .content.get("norm_groups", {})
-                    .get(a.norm_group),
+                    "version": version.version,
+                    "assigned_norm_group": a.norm_group,
+                    "norm_group": norm_group,
+                    "norm_group_label": version.content.get("norm_groups", {}).get(norm_group),
                     "submitted_at": a.submitted_at,
-                    "validity": a.calculation.get("validity"),
-                    "scales": build_report(a.calculation)["scales"],
+                    "test_date": test_date,
+                    "validity": calculation.get("validity"),
+                    "validity_flags": calculation.get("flags") or [],
+                    "specialist_status": review_state(a.reviewed_at, a.conclusion),
+                    "warnings": [MBDO_LEGACY_WARNING] if is_mbdo(version) else [],
+                    "scales": report["scales"],
                 }
-                for a in rows
-                if a.calculation
-            ],
-        }
+            )
+        return {"limit": 100, "items": items}
 
     async def list(
         self,
@@ -491,7 +541,7 @@ class QuestionnaireService:
         if not attempts:
             return []
         versions = await self.db.execute(
-            select(Version.id, Version.title, Version.version, question_count()).where(
+            select(Version.id, Version.title, Version.code, Version.version, question_count()).where(
                 Version.id.in_({item.version_id for item in attempts})
             )
         )
@@ -519,6 +569,7 @@ class QuestionnaireService:
             Version.warnings,
             Version.source,
             Version.checksum,
+            Version.scoring["engine"].as_string().label("scoring_engine"),
             Version.content["norm_groups"].label("norm_groups"),
             question_count(),
         ).order_by(Version.title, Version.created_at.desc())
@@ -549,6 +600,7 @@ class QuestionnaireService:
                 ),
             }
             for v in rows
+            if user.role == UserRole.admin or not publication_hold(v)
         ]
 
     async def import_version(self, request: ImportVersion):
@@ -674,7 +726,7 @@ class QuestionnaireService:
             not groups and request.norm_group is not None
         ):
             raise HTTPException(400, "Оберіть передбачену методикою таблицю норм")
-        if packaged(v) and v.code == "raven" and respondent.birth_date:
+        if packaged(v) and v.code == "raven":
             date = getattr(request, "test_date", None) or kyiv_day()
             expected = raven_age_group(respondent.birth_date, date)
             if request.norm_group != expected:
@@ -790,11 +842,6 @@ class QuestionnaireService:
     def ensure_runnable(v):
         if reason := publication_hold(v):
             raise HTTPException(409, reason)
-        if v.code == "mbdo" and v.version == "source-2026-10-draft-1":
-            raise HTTPException(
-                409,
-                "Цю редакцію МБДО замінено через помилку таблиці норм. Психолог має призначити виправлену версію",
-            )
 
     async def start(self, attempt_id, user, confirmations=None, *, supervised=False):
         a = await self.get(attempt_id, user)
@@ -815,9 +862,9 @@ class QuestionnaireService:
                     "Інструкцію прочитано й зрозуміло. Участь підтверджено.",
                 )
             now = datetime.datetime.now(datetime.UTC)
-            if packaged(version) and version.code == "raven" and user.birth_date:
+            if packaged(version) and version.code == "raven":
                 on_start = raven_age_group(
-                    user.birth_date, now.astimezone(ZoneInfo("Europe/Kyiv")).date()
+                    user.birth_date, kyiv_day(now)
                 )
                 if a.norm_group != on_start:
                     raise HTTPException(
@@ -884,6 +931,7 @@ class QuestionnaireService:
     async def present(self, attempt_id, question_id, request, user):
         a = await self.get(attempt_id, user)
         v = await self.version(a.version_id)
+        self.ensure_runnable(v)
         first = next(
             (q["id"] for q in v.content["questions"] if q["id"] not in a.answers), None
         )
@@ -924,6 +972,7 @@ class QuestionnaireService:
                 409, "Відповіді можна змінювати лише під час проходження"
             )
         v = await self.version(a.version_id)
+        self.ensure_runnable(v)
         q = next((q for q in v.content["questions"] if q["id"] == question_id), None)
         if not q or not valid_answer(q, request.answer):
             raise HTTPException(400, "Неприпустиме запитання або відповідь")
@@ -1020,6 +1069,7 @@ class QuestionnaireService:
                     409, "Ключ повторного запиту використано з іншими даними"
                 )
             return await self.serialize(await self.get(prior.id, user), user)
+        check_test_date(body.test_date)
         _, _, mandate_id = await self.validate_assignment(body, user)
         a = Attempt(
             version_id=v.id,
@@ -1060,6 +1110,7 @@ class QuestionnaireService:
         if a.status != "in_progress":
             raise HTTPException(409, "Тестування не перебуває в процесі проходження")
         v = await self.version(a.version_id)
+        self.ensure_runnable(v)
         missing = [
             q["id"]
             for q in v.content["questions"]
@@ -1075,11 +1126,19 @@ class QuestionnaireService:
 
     async def finish(self, a, v, user, revision, test_date=None, expired=False):
         self.ensure_runnable(v)
-        calculated = calculate(v.scoring, a.answers, a.norm_group)
+        now = as_utc(a.deadline_at) if expired else datetime.datetime.now(datetime.UTC)
+        study_date = test_date or kyiv_day(as_utc(a.started_at) if a.started_at else now)
+        norm = a.norm_group
+        if packaged(v) and v.code == "raven":
+            person = await self.db.get(User, a.respondent_id)
+            expected = raven_age_group(person.birth_date, study_date)
+            norm = norm if norm == expected else "none"
+        calculated = calculate(v.scoring, a.answers, norm)
+        if packaged(v) and v.code == "raven":
+            calculated["norm_group"] = norm
         calculated["checksum"] = v.checksum
         if expired:
             calculated["time_expired"] = True
-        now = as_utc(a.deadline_at) if expired else datetime.datetime.now(datetime.UTC)
         await self.mutate(
             a,
             revision,
@@ -1092,7 +1151,7 @@ class QuestionnaireService:
             methodic_id=v.methodic_id,
             attempt_id=a.id,
             event_id=a.event_id,
-            test_date=test_date or now.astimezone(ZoneInfo("Europe/Kyiv")).date(),
+            test_date=study_date,
             activity_type=a.activity_type,
             scale_results={
                 (

@@ -1,3 +1,4 @@
+import TestResultStatus from "./TestResultStatus.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { dossierTopics } from "../help/guide-topics.js";
@@ -550,11 +551,7 @@ function LegacyDossier({
                                   ) : (
                                     r.result_text || "—"
                                   )}
-                                  {!r.attempt_id && r.is_valid === false && (
-                                    <small className="sub">
-                                      Недостовірний результат
-                                    </small>
-                                  )}
+                                  <TestResultStatus result={r} />
                                 </td>
                                 <td>{activity(r.activity_type)}</td>
                                 <td>{shortName(r.psychologist)}</td>

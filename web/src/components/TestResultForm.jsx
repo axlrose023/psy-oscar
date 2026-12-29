@@ -5,6 +5,7 @@ import LinkedRecordSelect from "./LinkedRecordSelect.jsx";
 import RespondentDocumentDraft from "./RespondentDocumentDraft.jsx";
 import CaseLink from "./CaseLink.jsx";
 import { downloadBase64 } from "../lib/downloads.js";
+import { kyivDate } from "../lib/dates.js";
 import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { testing as testingApi, events as eventsApi } from "../api/index.js";
 import { METHODIC_CATEGORIES, ACTIVITY_TYPES } from "../data.js";
@@ -15,12 +16,6 @@ import RespondentPicker from "./RespondentPicker.jsx";
 import PaperAnswers from "./PaperAnswers.jsx";
 import DateField from "./DateField.jsx";
 import FilePicker from "./FilePicker.jsx";
-
-function todayIso() {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
-  return d.toISOString().slice(0, 10);
-}
 
 function TestResultFormFields({
   changeRespondent,
@@ -78,15 +73,20 @@ function TestResultFormFields({
   const [respondentId, setRespondentId] = useState(initialRespondentId || "");
   const [methodicId, setMethodicId] = useState(initialMethodicId || "");
   const [eventId, setEventId] = useState(sourceEvent?.id || initialEventId || "");
-  const [testDate, setTestDate] = useState(sourceEvent?.date || todayIso());
+  const [testDate, setTestDate] = useState(sourceEvent?.date || kyivDate());
+  const [storedDate, setStoredDate] = useState(null);
   const [activityType, setActivityType] = useState(sourceEvent?.activity_type || "ppv");
   const [scaleResults, setScaleResults] = useState({});
   const [freeResult, setFreeResult] = useState("");
-  const [isValid, setIsValid] = useState(true);
+  const [isValid, setIsValid] = useState(null);
+  const [validityEdited, setValidityEdited] = useState(false);
+  const [scalesEdited, setScalesEdited] = useState(false);
   const [notes, setNotes] = useState("");
   const [owner, setOwner] = useState(null);
   const [storedMethodic, setStoredMethodic] = useState(null);
   const [loadedResult, setLoadedResult] = useState(null);
+  const [recordWarning, setRecordWarning] = useState(null);
+  const [storedScaleBasis, setStoredScaleBasis] = useState(null);
   const [methodicChange, setMethodicChange] = useState(null);
 
   // редагувати може лише автор запису або адміністратор — решті показуємо перегляд
@@ -100,6 +100,7 @@ function TestResultFormFields({
     methodics.find((m) => m.id === methodicId) ||
     (storedMethodic?.id === methodicId ? storedMethodic : null);
   const catalogScales = selectedMethodic?.scales || [];
+  const ravenWithoutManualTemplate = Boolean(selectedMethodic?.manual_result_hold);
   const hasScales =
     !!catalogScales.length || Object.keys(scaleResults).length > 0;
 
@@ -137,9 +138,13 @@ function TestResultFormFields({
           setRespondentId(r.respondent?.id || "");
           setMethodicId(r.methodic?.id || "");
           setEventId(r.event_id || "");
-          setTestDate(r.test_date || todayIso());
+          setTestDate(r.test_date || kyivDate());
+          setStoredDate(r.test_date);
           setActivityType(r.activity_type || "ppv");
-          setIsValid(r.is_valid !== false);
+          setIsValid(r.is_valid ?? null);
+          setValidityEdited(false);
+          setRecordWarning(r.record_warning || null);
+          setStoredScaleBasis(r.manual_scale_basis ?? null);
           if (r.scale_results) {
             const keys = Object.keys(r.scale_results);
             if (r.methodic?.scales?.length) {
@@ -164,6 +169,8 @@ function TestResultFormFields({
   const setMethodicAndReset = useCallback(
     (id) => {
       setMethodicId(id);
+      setIsValid(null);
+      setScalesEdited(true);
       setPaper({ answers: {} });
       setFile(null);
       const m = methodics.find((mm) => mm.id === id);
@@ -184,6 +191,8 @@ function TestResultFormFields({
 
   function setScaleValue(scale, value) {
     setScaleResults((prev) => ({ ...prev, [scale]: value }));
+    setIsValid(null);
+    setScalesEdited(true);
   }
 
   const hasRecordedAnswers = Boolean(
@@ -199,14 +208,21 @@ function TestResultFormFields({
   }
 
   function buildScalePayload() {
+    if (mode === "note") return null;
     if (hasScales) {
       const filled = Object.entries(scaleResults).filter(
-        ([, v]) => v !== "" && v !== null && v !== undefined,
+        ([, value]) => value != null && String(value).trim(),
       );
       return filled.length > 0 ? Object.fromEntries(filled) : null;
     }
     return freeResult.trim() ? { Результат: freeResult.trim() } : null;
   }
+
+  const savedScales = buildScalePayload();
+  const expectedScales = !scalesEdited && storedScaleBasis !== null ? storedScaleBasis : catalogScales;
+  const completeScales = expectedScales.length > 0 &&
+    expectedScales.length === Object.keys(savedScales || {}).length &&
+    expectedScales.every((key) => Object.hasOwn(savedScales || {}, key));
 
   const guidanceAction = useGuidanceAction();
   async function save() {
@@ -225,6 +241,15 @@ function TestResultFormFields({
       setError("Вкажіть дату тестування");
       return;
     }
+    if (testDate !== storedDate && testDate > kyivDate()) {
+      setError("Дата обстеження не може бути в майбутньому");
+      dateInput.current?.focus();
+      return;
+    }
+    if (isNew && mode !== "answers" && !savedScales && !notes.trim()) {
+      setError(mode === "note" ? "Внесіть текст нотатки" : "Внесіть показники або текст нотатки");
+      return;
+    }
     if (notes.length > 1500) {
       setError("Примітка занадто довга (макс. 1500 символів)");
       return;
@@ -240,8 +265,12 @@ function TestResultFormFields({
       event_id: eventId || null,
       test_date: testDate,
       activity_type: activityType,
-      scale_results: buildScalePayload(),
-      is_valid: isValid,
+      ...(isNew || scalesEdited ? { scale_results: savedScales } : {}),
+      ...(isNew || scalesEdited || validityEdited ? {
+        validity_assessment: mode === "note" || isValid === null
+          ? "not_evaluated"
+          : isValid ? "valid" : "invalid",
+      } : {}),
       notes: notes.trim() || null,
     };
 
@@ -351,6 +380,7 @@ function TestResultFormFields({
             </button>
           )}
           {loading && <div className="ef-loading">Завантаження…</div>}
+          {!loading && recordWarning && <p className="hint" role="status">{recordWarning}</p>}
 
           {error && (
             <div className="ef-error" role="alert" tabIndex={-1} ref={errorRef}>
@@ -389,7 +419,7 @@ function TestResultFormFields({
                   focusOnMount={focusRespondent}
                   onClear={() => changeRespondent(
                     hasRecordedAnswers || eventId || methodicId || notes || !isValid ||
-                    activityType !== "ppv" || testDate !== todayIso()
+                    activityType !== "ppv" || testDate !== kyivDate()
                   )}
                   disabled={!isNew || !!sourceEvent}
                 />
@@ -434,6 +464,7 @@ function TestResultFormFields({
                     </span>
                     <DateField inputRef={dateInput} aria-label="Дата тестування"
                       value={testDate}
+                      max={storedDate === testDate && storedDate > kyivDate() ? storedDate : kyivDate()}
                       onChange={(v) => setTestDate(v)}
                     />
                   </label>
@@ -475,6 +506,7 @@ function TestResultFormFields({
                     onChange={(e) => setMode(e.target.value)}
                   >
                     <option value="manual">Запис психолога</option>
+                    <option value="note">Нотатка психолога</option>
                     <option value="answers">
                       Паперовий бланк · перенести відповіді
                     </option>
@@ -504,7 +536,12 @@ function TestResultFormFields({
               ) : (
                 <>
                   {/* ── Результати ── */}
-                  <div className="ef-block">
+                  {mode !== "note" && ravenWithoutManualTemplate && (
+                    <p className="hint">
+                      {selectedMethodic.manual_result_hold}
+                    </p>
+                  )}
+                  {mode !== "note" && (!isNew || !ravenWithoutManualTemplate) && <div className="ef-block">
                     <div className="ef-block-label">Результати</div>
                     {hasScales ? (
                       <div
@@ -531,6 +568,7 @@ function TestResultFormFields({
                             </span>
                             <input
                               className="input"
+                              readOnly={ravenWithoutManualTemplate}
                               value={scaleResults[scale] ?? ""}
                               onChange={(e) =>
                                 setScaleValue(scale, e.target.value)
@@ -545,39 +583,44 @@ function TestResultFormFields({
                         <textarea
                           className="textarea"
                           rows={3}
+                          readOnly={ravenWithoutManualTemplate}
                           placeholder="Опишіть результат тестування…"
                           value={freeResult}
-                          onChange={(e) => setFreeResult(e.target.value)}
+                          onChange={(e) => {
+                            setFreeResult(e.target.value);
+                            setIsValid(null);
+                            setScalesEdited(true);
+                          }}
                         />
                       </label>
                     )}
-                    <label className="check-row" style={{ marginTop: 10 }}>
-                      <input
-                        type="checkbox"
-                        checked={!isValid}
-                        onChange={(e) => setIsValid(!e.target.checked)}
-                      />
-                      <span className="check-row-text">
-                        <span className="check-row-title">
-                          Результат визначено як недостовірний
-                        </span>
-                        <span className="check-row-sub">
-                          Наприклад, за шкалою брехні або через відмову від
-                          співпраці. Такий результат позначається червоним у
-                          журналі та в досьє, а при складанні довідки система
-                          нагадає окремо зазначити цю методику — цього вимагає
-                          Інструкція.
-                        </span>
-                      </span>
+                    <label className="field">
+                      <span className="field-label">Оцінка достовірності психологом</span>
+                      <select
+                        className="select"
+                        value={isValid === null ? "" : String(isValid)}
+                        disabled={!savedScales}
+                        onChange={(e) => {
+                          setIsValid(e.target.value === "" ? null : e.target.value === "true");
+                          setValidityEdited(true);
+                        }}
+                      >
+                        <option value="">Не оцінено</option>
+                        <option value="true" disabled={!completeScales || ravenWithoutManualTemplate}>Позначити як достовірний</option>
+                        <option value="false">Позначити як недостовірний</option>
+                      </select>
                     </label>
-                  </div>
+                    {savedScales && !completeScales && (
+                      <p className="hint">Повноту показників не підтверджено.</p>
+                    )}
+                  </div>}
 
                   {/* ── Додатково ── */}
                   <div className="ef-block">
                     <div className="ef-block-label">Додатково</div>
                     <label className="field">
                       <span className="field-label">
-                        Спостереження за поведінкою під час тестування
+                        {mode === "note" ? "Нотатка" : "Спостереження за поведінкою під час тестування"}
                       </span>
                       <textarea
                         className="textarea"

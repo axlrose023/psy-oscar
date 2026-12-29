@@ -267,7 +267,7 @@ async def test_period_calendar_revisions_and_frozen_document(
         for fragment in (
             "Співбесіда 01.03.2025",
             "Тестування 02.03.2025",
-            "Результат недостовірний",
+            "Психолог позначив як недостовірний",
             "Перша шкала: 12",
         ):
             assert fragment in xml

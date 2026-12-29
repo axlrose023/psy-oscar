@@ -73,6 +73,9 @@ function EditionQuestions({ version, value, onChange }) {
               </option>
             ))}
           </select>
+          {version.code === "raven" && <small className="hint">
+            Оберіть норму за віком на дату обстеження. Якщо дата народження невідома, доступні сирі бали.
+          </small>}
         </label>
       )}
       <p>
@@ -173,7 +176,7 @@ export default function PaperAnswers({ methodicId, value, onChange }) {
         if (active)
           setVersions(
             rows.filter(
-              (v) => v.methodic_id === methodicId && v.status === "published",
+              (v) => v.methodic_id === methodicId && v.status === "published" && !v.publication_hold,
             ),
           );
       },

@@ -605,6 +605,7 @@ async def render_document(uow, p, s, form, user, issue=None):
     from app.api.modules.care.documents import date_label
     from app.api.modules.testing.interactive.service import result_visibility
     from app.api.modules.testing.models import TestResult
+    from app.api.modules.testing.result_view import result_labels
 
     person = await uow.users.get_by_id(p.respondent_id)
     owner = await uow.users.get_by_id(p.psychologist_id)
@@ -652,14 +653,14 @@ async def render_document(uow, p, s, form, user, issue=None):
                     (
                         r.methodic.name,
                         ", ".join(
-                            f"{k}: {v}" for k, v in (r.scale_results or {}).items()
+                            f"{k}: {v}" for k, v in (r.public_scales or {}).items()
                         ),
-                        "Результат недостовірний" if not r.is_valid else "",
+                        *result_labels(r),
                     ),
                 )
             )
             for r in results
-            if mapped[r.event_id] == stage
+            if mapped[r.event_id] == stage and r.record_kind not in ("empty", "note")
         )
 
     report["tests"] = "; ".join(filter(None, (tests(t["id"]) for t in covered)))

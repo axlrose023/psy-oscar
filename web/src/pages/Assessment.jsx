@@ -1,3 +1,4 @@
+import { reviewLabels, specialistStatus } from "../lib/test-labels.js";
 import { goals } from "../help/guidance.js";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
@@ -278,9 +279,7 @@ export default function AssessmentPage({ actions }) {
                     <small>
                       {a.answered} / {a.total} відповідей
                       {a.status === "scored"
-                        ? a.reviewed_at
-                          ? " · Висновок внесено"
-                          : " · Очікує висновку"
+                        ? ` · ${reviewLabels[specialistStatus(a)]}`
                         : ""}
                     </small>
                   </div>

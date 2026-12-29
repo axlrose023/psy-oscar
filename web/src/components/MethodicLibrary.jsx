@@ -94,7 +94,7 @@ export default function MethodicLibrary({
   );
   const filtered = records
     .filter((m) => {
-      const electronic = m.versions.some((v) => v.status === "published");
+      const electronic = m.versions.some((v) => v.status === "published" && !v.publication_hold);
       const justActivated = m.versions.some(
         (v) => v.id === editionNotice && v.status === "published",
       );
@@ -140,7 +140,7 @@ export default function MethodicLibrary({
     );
   }
   const publishedById = useMemo(
-    () => new Map(catalog.filter((v) => v.status === "published").map((v) => [v.id, v])),
+    () => new Map(catalog.filter((v) => v.status === "published" && !v.publication_hold).map((v) => [v.id, v])),
     [catalog],
   );
   const selectedVersions = checked
@@ -356,7 +356,7 @@ export default function MethodicLibrary({
                     {m.name}
                   </h2>
                   <p className="methodic-format">
-                    {published ? (
+                    {published && !v.publication_hold ? (
                       <>
                         <Icon name="survey" size={16} />
                         {v.total} запитань · Електронне проходження
@@ -413,7 +413,7 @@ export default function MethodicLibrary({
                     </label>
                   )}
                   <div className="methodic-card-bottom">
-                    {published ? (
+                    {published && !v.publication_hold ? (
                       <>
                         <label className="methodic-select">
                           <input

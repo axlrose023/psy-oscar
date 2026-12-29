@@ -32,15 +32,14 @@ from app.api.modules.selection.models import (
     SelectionCase,
 )
 from app.api.modules.selection.routes import leader
-from app.api.modules.testing.interactive.models import QuestionnaireAttempt
 from app.api.modules.testing.models import (
     GroupProtocol,
     InterviewProtocol,
-    Methodic,
     PpvCertificate,
     PpvProtocol,
     TestResult,
 )
+from app.api.modules.testing.result_view import result_labels
 from app.api.modules.testing.services.report_access import (
     report_access,
     report_result_filter,
@@ -484,67 +483,47 @@ async def snapshot(db, user, f):
     if "tests" in sections:
         t = TestResult
         q = (
-            select(
-                t.id,
-                t.test_date,
-                t.activity_type,
-                t.respondent_id,
-                Methodic.name,
-                evt.target_unit,
-                t.attempt_id,
-                t.is_valid,
-                t.notes,
-                t.scale_results,
-                t.scan_type,
-                QuestionnaireAttempt.source_mode,
-                QuestionnaireAttempt.calculation["validity"].as_string(),
-            )
-            .join(Methodic, Methodic.id == t.methodic_id)
+            select(t, evt.target_unit)
             .outerjoin(evt, evt.id == t.event_id)
-            .outerjoin(QuestionnaireAttempt, QuestionnaireAttempt.id == t.attempt_id)
             .where(t.test_date.between(f.start, f.end))
         )
         if personal:
             q = q.where(report_result_filter(user, rights.get(f.person, set())))
-        for key, day, d, pid, name, unit, attempt, valid, notes, scales, scan, source, validity in (
+        for result, unit in (
             await db.execute(
                 individual(authority(q, t.psychologist_id), t.respondent_id)
             )
         ).all():
-            if personal and not allows(pid, d):
+            if personal and not allows(result.respondent_id, result.activity_type):
                 continue
-            detail = "Електронна спроба" if attempt else "Ручний запис"
-            if source == "paper":
+            if result.record_kind in ("empty", "note"):
+                continue
+            detail = "Електронна спроба" if result.attempt_id else "Ручний запис"
+            if result.source_mode == "paper":
                 detail = "Паперовий бланк · перенесено відповіді"
-            elif scan:
+            elif result.scan_type:
                 detail = "Паперовий бланк · готові показники"
             if personal:
-                if attempt:
-                    detail += " · " + {
-                        "valid": "Оцінено за правилами методики",
-                        "invalid": "Є ознаки недостовірності",
-                        "indeterminate": "Потрібна методична перевірка",
-                    }.get(validity, "Достовірність не оцінено автоматично")
-                elif valid is False:
-                    detail += " · Позначено як недостовірний"
-                if notes:
-                    detail += ". " + notes
-                if isinstance(scales, dict):
+                detail += " · " + " · ".join(filter(None, result_labels(result)))
+                if result.notes:
+                    detail += ". " + result.notes
+                if result.public_scales:
                     detail += ". " + ", ".join(
                         f"{k}: {v}"
-                        for k, v in scales.items()
+                        for k, v in result.public_scales.items()
                         if isinstance(v, (str, float, int))
                     )
             add(
                 "tests",
-                key,
-                day,
-                d,
-                name,
+                result.id,
+                result.test_date,
+                result.activity_type,
+                result.methodic.name,
                 unit,
-                pid,
+                result.respondent_id,
                 detail,
-                "/questionnaires/" + str(attempt) if attempt and personal else "",
+                "/questionnaires/" + str(result.attempt_id)
+                if result.attempt_id and personal else "",
                 True,
             )
     if "interviews" in sections:

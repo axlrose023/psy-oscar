@@ -25,9 +25,9 @@ MBDO_CORRECTIONS = {
 
 
 def build_report(calculation: dict | None) -> dict | None:
-    if not calculation:
+    if not calculation or not isinstance(calculation.get("scales"), list):
         return None
-    is_mbdo = calculation["engine"] == "mbdo_source_v1"
+    is_mbdo = calculation.get("engine") == "mbdo_source_v1"
     rows = [
         {
             **s,

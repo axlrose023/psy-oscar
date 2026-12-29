@@ -1,3 +1,5 @@
+import TestResultStatus from "../components/TestResultStatus.jsx";
+import { reviewLabels, specialistStatus, validityLabels } from "../lib/test-labels.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -34,13 +36,6 @@ const dateTime = (value) =>
   value
     ? new Date(value).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv" })
     : "—";
-const validity = {
-  indeterminate: "Потрібна методична перевірка",
-  invalid: "Є ознаки недостовірності",
-  valid: "Оцінено за правилами методики",
-  not_evaluated: "Достовірність не оцінено автоматично",
-};
-
 function sourceLabel(record, attempt) {
   if (!record.attempt_id)
     return record.scan_type
@@ -51,6 +46,15 @@ function sourceLabel(record, attempt) {
   return mode === "paper"
     ? "Паперовий бланк · перенесено відповіді"
     : "Електронне тестування";
+}
+
+function eventSource(record) {
+  if (!record.event_id) return "";
+  return [
+    record.event_is_visit ? "Прийом" : "Захід",
+    record.event_start_time?.slice(0, 5),
+    "№ " + record.event_id.slice(-8),
+  ].filter(Boolean).join(" ");
 }
 
 export function ReportRecord({
@@ -76,6 +80,7 @@ export function ReportRecord({
             {ACTIVITY_TYPES.find((a) => a.value === record.activity_type)
               ?.label || record.activity_type}{" "}
             · {personLabel(record.psychologist)}
+            {record.event_id && <> · {eventSource(record)}</>}
           </p>
         </div>
         {automatic ? (
@@ -106,8 +111,8 @@ export function ReportRecord({
             {detail.total}
           </p>
           <p className="report-validity">
-            {validity[detail.calculation?.validity] ||
-              "Достовірність не оцінено автоматично"}
+            {validityLabels[detail.calculation?.validity] ||
+              validityLabels.not_evaluated}
           </p>
           {exceeded.length > 0 && (
             <p className="report-validity-alert">
@@ -195,10 +200,11 @@ export function ReportRecord({
           )}
           <div className="report-clinician-conclusion">
             <h3>Висновок психолога</h3>
+            <small>{reviewLabels[specialistStatus(detail)]}</small>
             <p className="preserve-lines">
               {detail.conclusion || "Висновок ще не внесено"}
             </p>
-            {detail.reviewed_at && (
+            {specialistStatus(detail) === "conclusion_recorded" && (
               <small>
                 Збережено {dateTime(detail.reviewed_at)} ·{" "}
                 {detail.reviewed_by_name}
@@ -213,12 +219,8 @@ export function ReportRecord({
         </>
       ) : (
         <>
-          <p className="report-record-meta">
-            {sourceLabel(record)} ·{" "}
-            {record.is_valid === false
-              ? "Позначено як недостовірний"
-              : "Без позначки недостовірності"}
-          </p>
+          <p className="report-record-meta">{sourceLabel(record)}</p>
+          <TestResultStatus result={record} />
           <div className="report-scale-details">
             <div className="qt-table-wrap">
               <table className="tbl">
@@ -296,6 +298,8 @@ export default function RespondentReportPage({
     />
   );
 }
+const EMPTY_PRINT_VIEW = {};
+
 function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -319,9 +323,13 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
   const printView =
     location.state?.reportPrint?.person === id
       ? location.state.reportPrint
-      : {};
+      : EMPTY_PRINT_VIEW;
   const choosing = !!printView.choosing;
   const picked = printView.picked || [];
+  const pendingPrintView = useRef(printView);
+  useLayoutEffect(() => {
+    pendingPrintView.current = printView;
+  }, [location.key, printView]);
   const showScales = !!printView.showScales;
   const pageSize = 12;
   const query = JSON.stringify(choosing ? { choosing: true } : {
@@ -438,17 +446,22 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
   }, []);
 
   function printState(changes) {
+    const current = pendingPrintView.current;
     return {
       ...location.state,
-      reportPrint: { ...printView, person: id, ...changes },
+      reportPrint: { ...current, person: id, ...changes(current) },
     };
   }
   function updatePrintView(changes) {
     setPrintError("");
+    const state = printState(changes);
+    pendingPrintView.current = state.reportPrint;
+    printGeneration.current += 1;
+    if (printPage.current) printPage.current.dataset.printable = "false";
     navigate(location.pathname + location.search, {
       replace: true,
       preventScrollReset: true,
-      state: printState(changes),
+      state,
     });
   }
   function changeFilters(change) {
@@ -462,7 +475,9 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
     const visible = new Set(reportRecords(loaded.items, next).map((r) => r.id));
     setView(
       change,
-      printState({ picked: picked.filter((key) => visible.has(key)) }),
+      printState((current) => ({
+        picked: (current.picked || []).filter((key) => visible.has(key)),
+      })),
     );
   }
   useLayoutEffect(() => {
@@ -575,7 +590,7 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
   }
   function chooseForPrint() {
     focusPicker.current = true;
-    setView({ page: 1 }, printState({ choosing: true }));
+    setView({ page: 1 }, printState(() => ({ choosing: true })));
   }
   return (
     <div
@@ -612,7 +627,7 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
         {choosing && (
           <button
             className="btn ghost"
-            onClick={() => setView({ page: 1 }, printState({ choosing: false }))}
+            onClick={() => setView({ page: 1 }, printState(() => ({ choosing: false })))}
           >
             До перегляду
           </button>
@@ -695,7 +710,7 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
               type="checkbox"
               checked={showScales}
               onChange={(e) =>
-                updatePrintView({ showScales: e.target.checked })
+                updatePrintView(() => ({ showScales: e.target.checked }))
               }
             />
             Показати шкали
@@ -731,12 +746,12 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
               <button
                 className="btn ghost small"
                 onClick={() =>
-                  updatePrintView({
+                  updatePrintView((current) => ({
                     picked:
-                      selected.length === available.length
+                      available.every((r) => current.picked?.includes(r.id))
                         ? []
                         : available.map((r) => r.id),
-                  })
+                  }))
                 }
               >
                 {selected.length === available.length
@@ -759,13 +774,15 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
                     type="checkbox"
                     data-guide={index === 0 ? "report.pick" : undefined}
                     checked={pickedIds.has(r.id)}
-                    onChange={(e) =>
-                      updatePrintView({
-                        picked: e.target.checked
-                          ? [...picked, r.id]
-                          : picked.filter((key) => key !== r.id),
-                      })
-                    }
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      updatePrintView((current) => {
+                        const ids = new Set(current.picked);
+                        if (checked) ids.add(r.id);
+                        else ids.delete(r.id);
+                        return { picked: [...ids] };
+                      });
+                    }}
                   />
                   <span>
                     {r.methodic?.name || "Методика"}
@@ -774,6 +791,8 @@ function ReportForPerson({ id, onOpenResult, onAccessDenied, sourceRevision }) {
                         fmtDate(r.test_date),
                         direction,
                         source,
+                        eventSource(r),
+                        r.created_at && "Внесено " + dateTime(r.created_at),
                         edition && "Редакція " + edition,
                         "Запис " + ((page - 1) * pageSize + index + 1),
                       ]

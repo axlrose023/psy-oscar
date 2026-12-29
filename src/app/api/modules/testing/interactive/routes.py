@@ -137,19 +137,21 @@ async def version_status(
     user: User = Depends(AuthenticateAdmin()),
 ):
     v = await service.version(version_id)
+    if request.status == "published":
+        service.ensure_runnable(v)
     if v.authoring:
         return await ManualAuthoring(service.db).status(version_id, request, user)
     if request.status == "published":
-        service.ensure_runnable(v)
         verify_package(v)
-        if not packaged(v) and v.scoring["engine"] != "mbdo_source_v1":
+        if not packaged(v):
             validate_manual_methodic(await service.uow.methodics.get_by_id(v.methodic_id))
-    if request.expected_checksum:
+    expected_checksum = request.expected_checksum or (v.checksum if packaged(v) else None)
+    if expected_checksum:
         result = await service.db.execute(
             update(QuestionnaireVersion)
             .where(
                 QuestionnaireVersion.id == version_id,
-                QuestionnaireVersion.checksum == request.expected_checksum,
+                QuestionnaireVersion.checksum == expected_checksum,
                 QuestionnaireVersion.status == v.status,
             )
             .values(status=request.status)

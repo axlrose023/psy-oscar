@@ -1,18 +1,13 @@
 import { lazy, Suspense, useState } from "react";
 import { useUiFeatures } from "../lib/ui-features.js";
+import { fmtDate, fmtKyivDateTime } from "../lib/people.js";
+import { validityLabels } from "../lib/test-labels.js";
 import {
   compareAttempts,
   comparisonNumber,
 } from "../lib/assessment-comparison.js";
 const Chart = lazy(() => import("./ProfileComparisonChart.jsx"));
-const date = (value) =>
-  new Date(value).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv" });
-const validity = {
-  indeterminate: "Потрібна методична перевірка",
-  invalid: "Є ознаки недостовірності",
-  valid: "Оцінено за правилами методики",
-  not_evaluated: "Достовірність не оцінено",
-};
+const date = (attempt) => attempt.test_date ? fmtDate(attempt.test_date) : "Дата обстеження невідома";
 export default function AssessmentComparison({ attempts, unit, onOpen }) {
   const { features } = useUiFeatures();
   const [firstId, setFirstId] = useState(
@@ -49,13 +44,13 @@ export default function AssessmentComparison({ attempts, unit, onOpen }) {
               >
                 {attempts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {date(a.submitted_at)}
+                    {date(a)} · внесено {fmtKyivDateTime(a.submitted_at)}
                   </option>
                 ))}
               </select>
             </label>
             <small className="workspace-warning">
-              {validity[attempt.validity] || "Не оцінено"}
+              {validityLabels[attempt.validity] || validityLabels.not_evaluated}
             </small>
             <button className="text-btn" onClick={() => onOpen(attempt)}>
               Відкрити результат →
@@ -78,8 +73,8 @@ export default function AssessmentComparison({ attempts, unit, onOpen }) {
               <Suspense fallback={<div className="comparison-chart chart-loading" role="status">Завантаження профілів…</div>}>
                 <Chart
                   rows={rows}
-                  firstLabel={date(first.submitted_at)}
-                  secondLabel={date(second.submitted_at)}
+                  firstLabel={date(first)}
+                  secondLabel={date(second)}
                 />
               </Suspense>
             </div>
@@ -92,8 +87,8 @@ export default function AssessmentComparison({ attempts, unit, onOpen }) {
               <thead>
                 <tr>
                   <th>Шкала</th>
-                  <th>{date(first.submitted_at)}</th>
-                  <th>{date(second.submitted_at)}</th>
+                  <th>{date(first)}</th>
+                  <th>{date(second)}</th>
                   <th>Різниця</th>
                 </tr>
               </thead>

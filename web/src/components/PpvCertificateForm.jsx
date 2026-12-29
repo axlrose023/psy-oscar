@@ -1,3 +1,4 @@
+import TestResultStatus from "./TestResultStatus.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
 import { scaleResultLabel } from "../lib/test-labels.js";
 import useRecordPage from "../hooks/useRecordPage.js";
@@ -386,14 +387,7 @@ function PpvCertificateFormFields({
                                   .map(([k, v]) => `${r.attempt_id ? scaleResultLabel(k) : k}: ${v}`)
                                   .join(", ")
                               : "—"}
-                            {r.is_valid === false && (
-                              <span
-                                style={{ color: "#C0392B", fontWeight: 600 }}
-                              >
-                                {" "}
-                                · недостовірно
-                              </span>
-                            )}
+                            <TestResultStatus result={r} />
                           </td>
                         </tr>
                       ))}
@@ -403,8 +397,8 @@ function PpvCertificateFormFields({
                   {invalid.error && <div role="alert" className="hint">Не вдалося перевірити кількість недостовірних результатів. <button type="button" className="text-btn" onClick={invalid.retry}>Повторити</button></div>}
                   {invalid.total > 0 && (
                     <div className="hint" style={{ color: "#C0392B" }}>
-                      Недостовірних результатів: {invalid.total} —
-                      Інструкція вимагає окремо зазначити їх у довідці.
+                      Результати з ознаками або позначкою недостовірності: {invalid.total}.
+                      Зазначте відповідні методики в довідці.
                     </div>
                   )}
                 </div>

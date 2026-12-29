@@ -1,3 +1,4 @@
+import TestResultStatus from "./TestResultStatus.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -1490,12 +1491,7 @@ export default function EventForm({
                             {screening && multipleTestParticipants && r.respondent && (
                               <small className="sub" style={{ display: "block" }}>{personLabel(r.respondent)}</small>
                             )}
-                            {r.is_valid === false && (
-                              <span style={{ color: "#C0392B" }}>
-                                {" "}
-                                · недостовірно
-                              </span>
-                            )}
+                            <TestResultStatus result={r} />
                           </span>
                         </li>
                       ))}

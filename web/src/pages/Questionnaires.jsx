@@ -6,7 +6,11 @@ import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { GuideTrigger } from "../help/Guide.jsx";
-import { attemptActionLabel, attemptWorkPath, editionLabel, isActiveAttempt } from "../lib/test-labels.js";
+import {
+  attemptActionLabel, attemptWorkPath, editionLabel, isActiveAttempt,
+  reviewLabels, specialistStatus,
+} from "../lib/test-labels.js";
+import { fmtDate } from "../lib/people.js";
 import { useUiFeatures } from "../lib/ui-features.js";
 import useListView, { useLastAvailablePage, useReadKey } from "../hooks/useListView.js";
 import AttemptDataTable from "../components/AttemptDataTable.jsx";
@@ -396,7 +400,7 @@ export default function QuestionnairesPage({
     [expanded, setExpanded] = useState(null),
     [editor, setEditor] = useState(null);
   const [catalogError, setCatalogError] = useState("");
-  const publishedEditions = catalog.filter((version) => version.status === "published");
+  const publishedEditions = catalog.filter((version) => version.status === "published" && !version.publication_hold);
   const noEditions = !loading && !catalogError && publishedEditions.length === 0;
   const [manualEnabled, setManualEnabled] = useState(false);
   const [editionNotice, setEditionNotice] = useState(null);
@@ -888,7 +892,7 @@ export default function QuestionnairesPage({
                   </div>
                 )}
                 <div className="catalog-actions">
-                  {v.status === "published" && (
+                  {v.status === "published" && !v.publication_hold && (
                     <button
                       className="btn primary"
                       onClick={() => {
@@ -1077,6 +1081,9 @@ export default function QuestionnairesPage({
                     </option>
                   ))}
                 </select>
+                {selected.code === "raven" && <small className="hint">
+                  Якщо дата народження невідома, оберіть «Немає відповідної вікової норми».
+                </small>}
               </label>
             )}
             <label className="field">
@@ -1417,8 +1424,8 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
             conclusion,
             observations: observations || null,
           });
-      if (!cancel && d.reviewed_at) confirm({ attempt: id, person: d.respondent_id, visit: d.care_visit_id });
-      if (!cancel && d.reviewed_at && d.screening_source?.event_id) screeningConfirmed({ event: d.screening_source.event_id, result: id });
+      if (!cancel && specialistStatus(d) === "conclusion_recorded") confirm({ attempt: id, person: d.respondent_id, visit: d.care_visit_id });
+      if (!cancel && specialistStatus(d) === "conclusion_recorded" && d.screening_source?.event_id) screeningConfirmed({ event: d.screening_source.event_id, result: id });
       setData(d);
       setConclusion(d.conclusion || "");
       setObservations(d.observations || "");
@@ -1529,9 +1536,9 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
   const fromScreening = !!location.state?.returnState?.reopenEvent?.testPerson;
   const toScreening = fromScreening || (!origin && !!data?.screening_source);
   function back(record = data) {
-    if (record?.reviewed_at && record.care_visit_id)
+    if (record && specialistStatus(record) === "conclusion_recorded" && record.care_visit_id)
       guidanceAction("attempt.review")({ visit: record.care_visit_id, attempt: id });
-    if (record?.reviewed_at && record.screening_source?.event_id)
+    if (record && specialistStatus(record) === "conclusion_recorded" && record.screening_source?.event_id)
       guidanceAction("screen.result")({ event: record.screening_source.event_id, result: id });
     if (fromScreening || (!origin && record?.screening_source)) {
       navigate(origin || "/planning?activity=screening", {
@@ -1558,13 +1565,13 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
             ? { ...goals.find((goal) => goal.id === "visit"), title: "Звірити результат тестування у прийомі", testOnly: true }
             : goals.find((goal) => goal.id === (data.screening_source?.event_id ? "screen" : "test")),
           { visit: data.care_visit_id, event: data.screening_source?.event_id, person: data.respondent_id, attempt: id, result: id },
-          data.reviewed_at ? { [data.screening_source?.event_id ? "screen.result" : "attempt.review"]: true } : {},
-        )}>{data.reviewed_at ? "Продовжити настанову з повернення" : "Продовжити настанову з оцінки"}</button>
+          specialistStatus(data) === "conclusion_recorded" ? { [data.screening_source?.event_id ? "screen.result" : "attempt.review"]: true } : {},
+        )}>{specialistStatus(data) === "conclusion_recorded" ? "Продовжити настанову з повернення" : "Продовжити настанову з оцінки"}</button>
       )}
       <GuideSlot ambient goals="paper" number={4} enabled={data?.source_mode === "paper" && !!data.calculation}
         record="result" recordId={id} person={data?.respondent_id} target="attempt.back"
         action="Звірте людину й показники з бланком. Кнопка повернення відкриє попередній екран." />
-      <GuideSlot ambient goals="visit screen" number={8} enabled={!!(data?.care_visit_id || data?.screening_source?.event_id) && !!data?.reviewed_at && !dirty}
+      <GuideSlot ambient goals="visit screen" number={8} enabled={!!(data?.care_visit_id || data?.screening_source?.event_id) && data && specialistStatus(data) === "conclusion_recorded" && !dirty}
         visit={data?.care_visit_id} event={data?.screening_source?.event_id} record="attempt" recordId={id} target="attempt.back"
         action="Натисніть кнопку повернення над результатом." expected={data?.care_visit_id ? "Відкриється вихідний прийом." : "Відкриється вихідний захід."} />
       <button data-guide="attempt.back"
@@ -1684,7 +1691,9 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
               {workspaceEnabled && <ResultOverview data={data} />}
               <div className="qt-result-context">
                 <strong>{data.respondent_name}</strong>
-                <span>Завершено {date(data.submitted_at)}</span>
+                {data.test_date && <span>Обстеження {fmtDate(data.test_date)}</span>}
+                <span>{data.source_mode === "paper" ? "Внесено" : "Завершено"} {date(data.submitted_at)}</span>
+                <span className="qt-no-print">{reviewLabels[specialistStatus(data)]}</span>
                 {duration !== null && (
                   <span>
                     Час сеансу: {Math.floor(duration / 60)} хв {duration % 60} с
@@ -1764,7 +1773,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     action();
                   }}
                 >
-                  <GuideSlot ambient goals="visit screen test" number={null} detailsTopic="results" enabled={!data.reviewed_at || dirty}
+                  <GuideSlot ambient goals="visit screen test" number={null} detailsTopic="results" enabled={specialistStatus(data) !== "conclusion_recorded" || dirty}
                     visit={data.care_visit_id} event={data.screening_source?.event_id} record="attempt" recordId={id} bindRecord
                     target={dirty && conclusion.trim() ? "review.save" : "review.text"}
                     action={dirty && conclusion.trim() ? "Натисніть «Зберегти оцінку»." : "Внесіть власний висновок у поле «Висновок психолога»."} />
@@ -1807,7 +1816,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     <p className="hint">
                       {dirty
                         ? "Є незбережені зміни"
-                        : data.reviewed_at
+                        : specialistStatus(data) === "conclusion_recorded"
                           ? `Збережено ${date(data.reviewed_at)} · ${data.reviewed_by_name || "Психолог"}`
                           : "Висновок ще не внесено"}
                     </p>
@@ -1819,7 +1828,7 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                       {busy ? "Збереження…" : "Зберегти оцінку"}
                     </button>
                   </div>
-                  <GuideSlot ambient goals="test" number={4} enabled={!!data.reviewed_at && !dirty}
+                  <GuideSlot ambient goals="test" number={4} enabled={specialistStatus(data) === "conclusion_recorded" && !dirty}
                     record="attempt" recordId={id} target="attempt.back" targetScope="questionnaire-result"
                     action="Оцінку збережено. Поверніться до списку або картки, з якої відкрили тест." />
                   {saved && (
@@ -1839,10 +1848,11 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
                     {data.conclusion || "Не внесено"}
                   </p>
                   <p>
-                    Відповідальний:{" "}
-                    {data.reviewed_by_name || data.assigned_by_name}.{" "}
-                    {data.reviewed_at ? date(data.reviewed_at) : ""}
+                    Призначив психолог: {data.assigned_by_name}.
                   </p>
+                  {data.reviewed_by_name && specialistStatus(data) === "conclusion_recorded" && (
+                    <p>Висновок зберіг: {data.reviewed_by_name} · {date(data.reviewed_at)}</p>
+                  )}
                   <div className="qr-export-metadata">
                     <p>Джерело: {reportSourceLabel(data.source)}</p>
                     {currentUser?.role === "admin" && data.checksum && (
@@ -1898,7 +1908,9 @@ export function AttemptResultPage({ currentUser, onOpenEvent }) {
           )}
           {isActiveAttempt(data) && (
             <>
-              {!launchContext ? (
+              {data.run_hold ? (
+                <p className="qt-notice" role="status">{data.run_hold}</p>
+              ) : !launchContext ? (
                 <p role="status" className="hint">Перевіряємо доступний крок тестування…</p>
               ) : launchContext.error ? (
                 <p role="alert" className="ef-error">

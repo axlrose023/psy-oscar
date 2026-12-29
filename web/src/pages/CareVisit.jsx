@@ -1,3 +1,4 @@
+import { specialistStatus } from "../lib/test-labels.js";
 import { useGuidance } from "../help/guidance-context.js";
 import { useGuidanceAction } from "../help/guidance-context.js";
 import { GuideSlot } from "../help/Guidance.jsx";
@@ -355,7 +356,7 @@ function CareEditor({ initial, user, onOpenEvent }) {
     let active = true;
     Promise.allSettled(scored.map(async (item) => {
       if (item.kind === "assessment") return !!(await workflow.assessment(item.id)).conclusion;
-      return !!(await questionnaires.detail(item.id)).reviewed_at;
+      return specialistStatus(await questionnaires.detail(item.id)) === "conclusion_recorded";
     })).then((reviews) => {
       if (active) setTestReview({
         tests: visitTests,

@@ -174,7 +174,7 @@ it("shows actionable limitations without import history, hashes or irrelevant K=
   expect(screen.getByText(/Шкала 5: T-бал недоступний/)).toBeTruthy();
   expect(document.body.textContent).not.toContain("SHA256");
   expect(document.body.textContent).not.toContain(hash);
-  expect(document.body.textContent).not.toContain("source-2026-10-draft-2");
+  expect(screen.getByText("source-2026-10-draft-2", { exact: true })).toBeTruthy();
   expect(document.body.textContent).not.toContain("Перенесено з наданого");
   expect(document.body.textContent).not.toContain("За K=0");
   expect(JSON.stringify(result)).toBe(before);

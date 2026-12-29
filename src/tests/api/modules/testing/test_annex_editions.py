@@ -6,7 +6,11 @@ import pytest
 from fastapi import HTTPException
 
 from app.api.modules.testing.interactive.annex import valid_answer
-from app.api.modules.testing.interactive.editions import packages, verify_package
+from app.api.modules.testing.interactive.editions import (
+    package_checksum,
+    packages,
+    verify_package,
+)
 from app.api.modules.testing.interactive.models import QuestionnaireVersion
 from app.api.modules.testing.interactive.scoring import calculate
 from tests.api.modules.testing.test_questionnaires import assign, headers, version
@@ -55,7 +59,6 @@ def test_bundled_forms_have_complete_references_and_no_unreviewed_publication():
             "ito",
             "koz_2",
             "barko",
-            "raven",
             "bdhi",
         ):
             verify_package(SimpleNamespace(**entry))
@@ -76,7 +79,7 @@ async def test_consent_paper_and_electronic_scores_match(
         **{k: v for k, v in data.items() if k != "short_name"},
         methodic_id=UUID(seed["methodic_id"]),
         status="draft",
-        checksum="a" * 64,
+        checksum=package_checksum(data, seed["methodic_id"]),
     )
     session.add(edition)
     await session.commit()

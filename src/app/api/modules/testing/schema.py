@@ -1,7 +1,8 @@
 import datetime
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
 
 from app.api.common.schema import Pagination, PaginationParams
 from app.api.modules.events.enums import ActivityType
@@ -55,6 +56,7 @@ class MethodicResponse(BaseModel):
     scales: list[str] | None
     is_active: bool
     manual_test_restriction: str | None = None
+    manual_result_hold: str | None = None
 
 
 # --- TestResult ---
@@ -67,7 +69,8 @@ class CreateTestResultRequest(BaseModel):
     test_date: datetime.date
     activity_type: ActivityType = ActivityType.PPV
     scale_results: dict[str, str] | None = None
-    is_valid: bool = True
+    is_valid: bool | None = None
+    validity_assessment: Literal["valid", "invalid", "not_evaluated"] | None = None
     notes: str | None = Field(None, max_length=1500)
 
     model_config = ConfigDict(extra="forbid")
@@ -85,6 +88,7 @@ class UpdateTestResultRequest(BaseModel):
     activity_type: ActivityType | None = None
     scale_results: dict[str, str] | None = None
     is_valid: bool | None = None
+    validity_assessment: Literal["valid", "invalid", "not_evaluated"] | None = None
     notes: str | None = Field(None, max_length=1500)
 
     model_config = ConfigDict(extra="forbid")
@@ -101,21 +105,28 @@ class TestResultResponse(BaseModel):
     respondent: TestResultUserResponse
     psychologist: TestResultUserResponse
     event_id: UUID | None
+    event_start_time: datetime.time | None = None
+    event_is_visit: bool | None = None
     methodic: MethodicResponse
     test_date: datetime.date
     activity_type: ActivityType
-    scale_results: dict[str, str] | None
+    scale_results: dict[str, str] | None = Field(
+        validation_alias=AliasChoices("public_scales", "scale_results")
+    )
     is_valid: bool | None
+    validity: str = "not_evaluated"
+    record_kind: str | None = None
+    record_warning: str | None = None
+    manual_scale_basis: list[str] | None = None
+    specialist_status: str | None = None
+    validity_flags: list[str] | None = None
     notes: str | None
     created_at: datetime.datetime
     updated_at: datetime.datetime
 
     @model_validator(mode="after")
-    def automatic_validity_is_separate(self):
-        # Legacy boolean cannot express an unassessed/indeterminate automatic
-        # profile. Do not label it invalid in certificates or old consumers.
-        if self.attempt_id is not None:
-            self.is_valid = None
+    def compatibility_validity(self):
+        self.is_valid = {"manual_valid": True, "manual_invalid": False}.get(self.validity)
         return self
 
 

@@ -1,3 +1,4 @@
+import TestResultStatus from "../components/TestResultStatus.jsx";
 import { readErrorMessage } from "../lib/request-errors.js";
 import FilterLoading from "../components/FilterLoading.jsx";
 import StableResults from "../components/StableResults.jsx";
@@ -466,11 +467,7 @@ export default function TestingPage({
                     {r.attempt_id && (
                       <span className="sub">Автоматичний розрахунок</span>
                     )}
-                    {!r.attempt_id && r.is_valid === false && (
-                      <span className="sub" style={{ color: "#C0392B" }}>
-                        недостовірно
-                      </span>
-                    )}
+                    <TestResultStatus result={r} />
                   </td>
                   <td>{activityLabel(r.activity_type)}</td>
                   <td>{shortName(r.psychologist)}</td>

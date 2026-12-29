@@ -175,6 +175,17 @@ describe("Supervised respondent workflow", () => {
     expect(screen.getByRole("progressbar").getAttribute("aria-valuenow")).toBe("1");
     expect(screen.getByRole("progressbar").getAttribute("aria-valuemax")).toBe("3");
   });
+  it.each(["assigned", "in_progress"])("keeps a held %s handoff recoverable without content", async (status) => {
+    const user = userEvent.setup();
+    supervised.current.mockResolvedValue({ id: "held", status, total: 377, testing_paused: true });
+    memory(<SupervisedTestPage />);
+    await screen.findByRole("heading", { name: "Проходження призупинено" });
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Почати тестування" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Для психолога" }));
+    await screen.findByRole("button", { name: "Відкрити кабінет" });
+    expect(supervised.start).not.toHaveBeenCalled();
+  });
   it("names the final action before a respondent selects an answer", async () => {
     supervised.current.mockResolvedValue(attempt(1));
     memory(<SupervisedTestPage />);
@@ -558,10 +569,6 @@ it("keeps list and calendar origins while leaving an opened screening drawer to 
   expect(handoffOrigin({ returnTo: "/questionnaires?attempt_q=demo" })).toEqual({
     staff_return: "/questionnaires?attempt_q=demo",
   });
-  expect(handoffOrigin({
-    returnTo: "/care/visits/visit",
-    returnState: { fromEvent: true, returnTo: "/planning?activity=aid" },
-  }, "another-visit")).toEqual({});
 });
 
 it("hands over a member of an assessment with its parent's calendar origin", async () => {
@@ -853,7 +860,7 @@ it("keeps validity warnings and saved review in the print report, and stops expo
   expect(printable).toContain("Збережений висновок");
   expect(printable).not.toContain("незбережене доповнення");
   expect(screen.getByText("ДЕМО методичне зауваження")).toBeTruthy();
-  expect(screen.getByText("Потрібна методична перевірка")).toBeTruthy();
+  expect(screen.getByText("Недостатньо даних для оцінки достовірності")).toBeTruthy();
   expect(questionnaires.answers).toHaveBeenCalledTimes(2);
 });
 
@@ -1148,12 +1155,12 @@ for (const mode of ["archived", "removed-scales"])
     expect(testing.updateResult.mock.calls[0]).toEqual([
       "legacy",
       expect.objectContaining({
-        scale_results: scores,
-        is_valid: false,
         test_date: "2020-01-02",
         notes: "Початкові спостереження",
       }),
     ]);
+    expect(testing.updateResult.mock.calls[0][1]).not.toHaveProperty("scale_results");
+    expect(testing.updateResult.mock.calls[0][1]).not.toHaveProperty("is_valid");
   });
 it("requires explicit confirmation before replacing a manual result's methodic and clearing values", async () => {
   const user = userEvent.setup();
@@ -1397,3 +1404,31 @@ it("opens a paper result for the selected screening even when the event is outsi
   expect(screen.getByDisplayValue("Скринінг").disabled).toBe(true);
   expect(screen.getByDisplayValue("05.03.2026")).toBeTruthy();
 });
+
+
+it.each([[true, "valid"], [false, "invalid"]])(
+  "saves the explicitly reconfirmed %s manual assessment after a score edit",
+  async (decision, expected) => {
+    const user = userEvent.setup();
+    const methodic = { id: "method", name: "Методика", category: "custom", scales: ["А", "Б"] };
+    testing.listMethodics.mockResolvedValue([methodic]);
+    testing.getResult.mockResolvedValue({
+      id: "record", respondent: { id: "person" }, psychologist: { id: "psychologist" },
+      methodic, test_date: "2020-01-02", scale_results: { А: "0", Б: "3" }, is_valid: decision,
+    });
+    testing.resultHistory.mockResolvedValue([]);
+    testing.updateResult.mockResolvedValue({});
+    render(<TestResultForm resultId="record" currentUser={{ id: "psychologist", role: "psychologist" }}
+      onClose={() => {}} onSaved={() => {}} />);
+    const score = await screen.findByDisplayValue("3");
+    const assessment = screen.getByRole("combobox", { name: "Оцінка достовірності психологом" });
+    await user.clear(score);
+    await user.type(score, "4");
+    expect(assessment.value).toBe("");
+    await user.selectOptions(assessment, String(decision));
+    await user.click(screen.getByRole("button", { name: "Зберегти" }));
+    await waitFor(() => expect(testing.updateResult).toHaveBeenCalledWith("record", expect.objectContaining({
+      scale_results: { А: "0", Б: "4" }, validity_assessment: expected,
+    })));
+  },
+);

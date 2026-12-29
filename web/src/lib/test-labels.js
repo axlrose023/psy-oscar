@@ -46,3 +46,26 @@ export function scaleResultLabel(key) {
   const [, label, , unit] = stored;
   return `${label} (${unit === "T" ? "T-бал" : unit})`;
 }
+
+export const validityLabels = {
+  not_evaluated: "Достовірність не оцінено",
+  indeterminate: "Недостатньо даних для оцінки достовірності",
+  invalid: "Є ознаки недостовірності",
+  valid: "Оцінено за правилами методики",
+  manual_invalid: "Психолог позначив як недостовірний",
+  manual_valid: "Психолог позначив як достовірний",
+};
+
+export const reviewLabels = {
+  pending: "Попередній розрахунок · висновок психолога ще не внесено",
+  reviewed: "Переглянуто психологом · висновок не внесено",
+  conclusion_unconfirmed: "Висновок психолога без підтвердженої дати",
+  conclusion_recorded: "Висновок психолога збережено",
+};
+
+export function specialistStatus(record) {
+  if (record.specialist_status) return record.specialist_status;
+  if (record.conclusion?.trim())
+    return record.reviewed_at ? "conclusion_recorded" : "conclusion_unconfirmed";
+  return record.reviewed_at ? "reviewed" : "pending";
+}

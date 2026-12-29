@@ -1,4 +1,5 @@
-import { editionLabel } from "../lib/test-labels.js";
+import { editionLabel, reviewLabels, validityLabels } from "../lib/test-labels.js";
+import { fmtDate, fmtKyivDateTime } from "../lib/people.js";
 import { GuideSlot } from "../help/Guidance.jsx";
 import { useGuidance } from "../help/guidance-context.js";
 import { useEffect, useState, lazy, Suspense } from "react";
@@ -11,12 +12,6 @@ const InteractiveDynamicsChart = lazy(
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { questionnaires } from "../api/index.js";
 const key = (a) => `${a.version_id}/${a.norm_group || ""}`;
-const validities = {
-  not_evaluated: "Не оцінено",
-  indeterminate: "Потрібна перевірка",
-  valid: "За правилами методики",
-  invalid: "Ознаки недостовірності",
-};
 export default function DossierDynamics({ respondentId, onOpen }) {
   const guidance = useGuidance();
   const { enabled: workspaceEnabled } = useClinicalWorkflow();
@@ -279,9 +274,7 @@ export default function DossierDynamics({ respondentId, onOpen }) {
                       )}
                       <circle cx={x(i)} cy={y(p.value)} r="5" fill="#df9b38">
                         <title>
-                          {new Date(p.attempt.submitted_at).toLocaleDateString(
-                            "uk-UA",
-                          )}
+                          {fmtDate(p.attempt.test_date)}
                           : {p.value}
                         </title>
                       </circle>
@@ -297,9 +290,7 @@ export default function DossierDynamics({ respondentId, onOpen }) {
                       textAnchor="middle"
                       fill="#81876e"
                     >
-                      {new Date(p.attempt.submitted_at).toLocaleDateString(
-                        "uk-UA",
-                      )}
+                      {fmtDate(p.attempt.test_date)}
                     </text>
                   )}
                 </g>
@@ -310,7 +301,7 @@ export default function DossierDynamics({ respondentId, onOpen }) {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Завершено</th>
+                  <th>Дата обстеження</th>
                   <th>
                     {scale.label} · {unit === "t" ? "T-бал" : "сирий бал"}
                   </th>
@@ -328,18 +319,20 @@ export default function DossierDynamics({ respondentId, onOpen }) {
                 {points.map((p) => (
                   <tr key={p.attempt.id}>
                     <td>
-                      {new Date(p.attempt.submitted_at).toLocaleString(
-                        "uk-UA",
-                        {
-                          timeZone: "Europe/Kyiv",
-                        },
-                      )}
+                      {fmtDate(p.attempt.test_date)}
+                      <small className="sub">Внесено {fmtKyivDateTime(p.attempt.submitted_at)}</small>
                     </td>
                     <td>{p.value ?? "Недоступний"}</td>
                     {comparison && (
                       <td>{p.comparisonValue ?? "Недоступний"}</td>
                     )}
-                    <td>{validities[p.attempt.validity] || "Не оцінено"}</td>
+                    <td>
+                      {validityLabels[p.attempt.validity] || validityLabels.not_evaluated}
+                      {[...(p.attempt.validity_flags || []), ...(p.attempt.warnings || []),
+                        reviewLabels[p.attempt.specialist_status]].filter(Boolean).map((warning) => (
+                        <small className="sub" key={warning}>{warning}</small>
+                      ))}
+                    </td>
                     <td>
                       <button
                         className="table-link"

@@ -29,6 +29,7 @@ class MethodicService(TestingManager):
         )
         await self.uow.methodics.create(methodic)
         await self.uow.commit()
+        await self.uow.session.refresh(methodic, ["manual_raven"])
         return methodic
 
     async def update_methodic(
@@ -47,4 +48,5 @@ class MethodicService(TestingManager):
         for key, value in data.items():
             setattr(methodic, key, value)
         await self.uow.commit()
+        await self.uow.session.refresh(methodic, ["manual_raven"])
         return methodic

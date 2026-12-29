@@ -1,15 +1,11 @@
 import { ACTIVITY_TYPES } from "../data.js";
 import Icon from "./Icon.jsx";
 import { reportWarnings } from "../lib/report-presentation.js";
+import { fmtDate } from "../lib/people.js";
+import { reviewLabels, specialistStatus, validityLabels } from "../lib/test-labels.js";
 
 const date = (s) =>
   s ? new Date(s).toLocaleString("uk-UA", { timeZone: "Europe/Kyiv" }) : "—";
-const validities = {
-  not_evaluated: "Достовірність не оцінено автоматично",
-  indeterminate: "Потрібна методична перевірка",
-  valid: "За правилами методики",
-  invalid: "Є ознаки недостовірності",
-};
 const checkStatuses = {
   exceeded: "Поріг перевищено",
   not_exceeded: "Поріг не перевищено",
@@ -158,6 +154,18 @@ export default function QuestionnaireReport({
           <dd>{data.respondent_name}</dd>
         </div>
         <div>
+          <dt>Дата обстеження</dt>
+          <dd>{fmtDate(data.test_date)}</dd>
+        </div>
+        {data.version && <div>
+          <dt>Код редакції</dt>
+          <dd>{data.version}</dd>
+        </div>}
+        <div>
+          <dt>Висновок психолога</dt>
+          <dd>{reviewLabels[specialistStatus(data)]}</dd>
+        </div>
+        <div>
           <dt>Таблиця норм</dt>
           <dd>{data.norm_group_label || "Не застосовується"}</dd>
         </div>
@@ -167,7 +175,7 @@ export default function QuestionnaireReport({
           </dt>
           <dd>
             {data.source_mode === "paper"
-              ? `Паперовий бланк · ${data.test_date ? data.test_date.split("-").reverse().join(".") : "—"}`
+              ? "Паперовий бланк"
               : date(data.started_at)}
           </dd>
         </div>
@@ -231,8 +239,7 @@ export default function QuestionnaireReport({
         )}
         <div className="qr-limitations">
           <strong>
-            {validities[data.calculation.validity] ||
-              "Потрібна перевірка психологом"}
+            {validityLabels[data.calculation.validity] || validityLabels.not_evaluated}
           </strong>
           {warnings.map((w) => (
             <p key={w}>{w}</p>

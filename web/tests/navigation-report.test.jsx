@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider, useNavigate } from "react-router-dom";
 import { ClinicalWorkflowContext } from "../src/lib/clinical-workflow.jsx";
@@ -416,6 +416,27 @@ it("keeps checked records on the return route and removes selections outside the
   expect(router.state.location.pathname).toBe("/questionnaires/a2");
   expect(router.state.location.state.returnState.reportPrint.picked).toEqual(["r2"]);
   expect(router.state.location.state.fromReport).toBe(true);
+});
+
+it("preserves rapid changes to different selections and prints exactly those results", async () => {
+  const entries = Array.from({ length: 6 }, (_, i) => ({
+    ...manual, id: `rapid-${i}`, methodic: { id: `m-${i}`, name: `Методика ${i}` },
+  }));
+  testing.listResults.mockResolvedValue({ items: entries, total: entries.length });
+  const user = userEvent.setup();
+  const router = mount(<RespondentReportPage />, "/respondents/p/report");
+  await screen.findByText("Методика 0");
+  await user.click(screen.getByRole("button", { name: "Підготувати до друку" }));
+  const boxes = await screen.findAllByRole("checkbox");
+  act(() => {
+    for (const box of boxes) fireEvent.click(box);
+  });
+  await waitFor(() => expect(boxes.every((box) => box.checked)).toBe(true));
+  expect(new Set(router.state.location.state.reportPrint.picked)).toEqual(new Set(entries.map((r) => r.id)));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Друк / PDF" }).disabled).toBe(false));
+  await user.click(screen.getByRole("button", { name: "Друк / PDF" }));
+  await waitFor(() => expect(window.print).toHaveBeenCalledOnce());
+  expect(document.querySelectorAll(".respondent-report-record")).toHaveLength(6);
 });
 
 it("withdraws the selection and the person on a refusal during the final print check", async () => {

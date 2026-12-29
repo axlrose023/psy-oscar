@@ -1,12 +1,13 @@
-"""Fixed wellbeing questions from Appendix A, XVI, edition 2026-11."""
+"""Versioned closed questions from Appendix A, XVI."""
 
-EDITION = "wellbeing-a-xvi-2026-11-1"
+LEGACY_EDITION = "wellbeing-a-xvi-2026-11-1"
+EDITION = "wellbeing-a-xvi-2026-12-2"
 TITLE = "Взаємини та психологічна підтримка"
 MINIMUM_SUMMARY = 5
 
 # Option indices are stable within this edition. The full Appendix XVI protocol
 # remains available through the existing paper workflow.
-QUESTIONS = {
+LEGACY_QUESTIONS = {
     "3-relations": {
         "text": "Чи задоволені Ви взаємовідносинами у Вашому підрозділі?",
         "options": ("Так", "Ні"),
@@ -53,4 +54,20 @@ QUESTIONS = {
     },
 }
 
-FORMS = {EDITION: QUESTIONS}
+old_question_13 = LEGACY_QUESTIONS["13"]
+old_options_13 = old_question_13["options"]
+
+FORMS = {
+    LEGACY_EDITION: LEGACY_QUESTIONS,
+    EDITION: {
+        **LEGACY_QUESTIONS,
+        "13": {
+            **old_question_13,
+            "options": (
+                *old_options_13[:2],
+                "Відносини переважно байдужі",
+                *old_options_13[2:],
+            ),
+        },
+    },
+}

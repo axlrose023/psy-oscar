@@ -251,6 +251,7 @@ async def test_report_counts_access_and_immutable_issue(
                 methodic_id=method.id,
                 test_date=day,
                 activity_type="aid",
+                scale_results={"Демонстраційна шкала": "0"},
             )
             for _ in range(2)
         ]
@@ -354,10 +355,10 @@ async def test_reports_distinguish_source_and_recorded_validity(
     expected = {}
     for mode, validity, label in [
         ("electronic", "valid", "Оцінено за правилами методики"),
-        ("electronic", "indeterminate", "Потрібна методична перевірка"),
+        ("electronic", "indeterminate", "Недостатньо даних для оцінки достовірності"),
         ("paper", "invalid", "Є ознаки недостовірності"),
-        ("paper", "not_evaluated", "Достовірність не оцінено автоматично"),
-        (None, None, "Позначено як недостовірний"),
+        ("paper", "not_evaluated", "Достовірність не оцінено"),
+        (None, None, "Психолог позначив як недостовірний"),
     ]:
         attempt = None
         if mode:
@@ -382,6 +383,7 @@ async def test_reports_distinguish_source_and_recorded_validity(
             activity_type="screening",
             attempt_id=attempt.id if attempt else None,
             is_valid=validity == "valid",
+            scale_results={"Демонстраційна шкала": "0"},
             scan_type=None if attempt else "application/pdf",
         )
         created.append(result)

@@ -3,13 +3,17 @@
 import copy
 import hashlib
 import json
+from datetime import UTC, date, datetime
 from importlib.resources import files
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import select
 
-from app.api.modules.testing.interactive.models import QuestionnaireVersion
+from app.api.modules.testing.interactive.models import (
+    QuestionnaireAttempt,
+    QuestionnaireVersion,
+)
 from app.api.modules.testing.interactive.scoring import calculate
 from app.api.modules.testing.models import Methodic
 from app.api.modules.testing.models import TestResult as Result
@@ -59,11 +63,12 @@ def test_mbdo_k_zero_does_not_invent_correction(mbdo):
 
 @pytest.mark.parametrize("group", ["female", "male"])
 @pytest.mark.asyncio
-async def test_all_377_mbdo_answers_via_api(
+async def test_mbdo_publication_is_held_and_historical_calculation_is_readable(
     client,
     authenticated_user,
     authenticated_respondent,
     respondent_user,
+    user,
     session,
     mbdo,
     group,
@@ -95,44 +100,76 @@ async def test_all_377_mbdo_answers_via_api(
         headers=admin,
         json={"status": "published"},
     )
-    assert published.status_code == 200
-    assigned = await client.post(
-        "/testing/attempts",
+    assert published.status_code == 409
+    assert "контрольна сума" in published.json()["detail"]
+    v.scoring = {**mbdo["scoring"], "verified": True}
+    await session.commit()
+    fake_attestation = await client.post(
+        f"/testing/questionnaires/{vid}/status",
         headers=admin,
-        json={
-            "version_id": vid,
-            "respondent_id": str(respondent_user.id),
-            "request_id": str(uuid4()),
-            "norm_group": group,
-        },
+        json={"status": "published", "expected_checksum": v.checksum},
     )
-    assert assigned.status_code == 201, assigned.text
-    aid = assigned.json()["id"]
-    started = await client.post(f"/testing/my/attempts/{aid}/start", headers=resp)
-    assert started.status_code == 200
-    public = started.json()
-    assert len(public["content"]["questions"]) == 377
-    assert "scoring" not in public and "calculation" not in public
-    revision = public["revision"]
-    answers = {}
-    for n in range(1, 378):
-        answers[str(n)] = "true" if n % 2 else "false"
-        saved = await client.put(
-            f"/testing/my/attempts/{aid}/answers/{n}",
-            headers=resp,
-            json={"revision": revision, "answer": answers[str(n)]},
-        )
-        assert saved.status_code == 200, saved.text
-        revision = saved.json()["revision"]
-        if n == 123:
-            resumed = (
-                await client.get(f"/testing/my/attempts/{aid}", headers=resp)
-            ).json()
-            assert resumed["answered"] == 123 and resumed["answers"] == answers
-    submitted = await client.post(
-        f"/testing/my/attempts/{aid}/submit", headers=resp, json={"revision": revision}
+    assert fake_attestation.status_code == 409
+    v.scoring = mbdo["scoring"]
+    await session.commit()
+    hold = next(
+        row for row in (await client.get("/testing/questionnaires", headers=admin)).json()
+        if row["id"] == vid
     )
-    assert submitted.status_code == 200
+    assert hold["status"] == "draft" and hold["publication_hold"]
+
+    # A database with a formerly enabled demonstration stays safe.
+    v.status = "published"
+    await session.commit()
+    assignment = {
+        "version_id": vid,
+        "respondent_id": str(respondent_user.id),
+        "request_id": str(uuid4()),
+        "norm_group": group,
+    }
+    assigned = await client.post("/testing/attempts", headers=admin, json=assignment)
+    assert assigned.status_code == 409
+    answers = {str(n): "true" if n % 2 else "false" for n in range(1, 378)}
+    paper = await client.post(
+        "/testing/paper-answers", headers=admin,
+        json={**assignment, "test_date": "2020-01-02", "answers": answers},
+    )
+    assert paper.status_code == 409
+
+    attempt = QuestionnaireAttempt(
+        version_id=v.id, respondent_id=respondent_user.id,
+        assigned_by_id=user.id,
+        request_id=uuid4(), activity_type="ppv", status="in_progress",
+        norm_group=group, answers={},
+    )
+    session.add(attempt)
+    await session.commit()
+    aid = str(attempt.id)
+    public = await client.get(f"/testing/my/attempts/{aid}", headers=resp)
+    assert public.status_code == 200 and "content" not in public.json()
+    resumed = await client.post(f"/testing/my/attempts/{aid}/start", headers=resp)
+    assert resumed.status_code == 409
+    blocked = await client.put(f"/testing/my/attempts/{aid}/answers/1", headers=resp,
+        json={"revision": 0, "answer": answers["1"]})
+    assert blocked.status_code == 409
+
+    snapshot = calculate(mbdo["scoring"], answers, group)
+    attempt.answers = answers
+    attempt.calculation = snapshot
+    attempt.status = "scored"
+    attempt.submitted_at = datetime(2020, 1, 2, tzinfo=UTC)
+    stored = Result(
+        attempt_id=attempt.id, respondent_id=attempt.respondent_id,
+        psychologist_id=attempt.assigned_by_id, methodic_id=v.methodic_id,
+        test_date=date(2020, 1, 2), is_valid=False, scale_results={"L": "12"},
+    )
+    session.add(stored)
+    await session.commit()
+    vid = str(v.id)
+    retired = await client.post(f"/testing/questionnaires/{vid}/status", headers=admin,
+        json={"status": "retired"})
+    assert retired.status_code == 200
+    revision = attempt.revision
     detail = (await client.get(f"/testing/attempts/{aid}", headers=admin)).json()
     assert detail["norm_group_label"] == mbdo["content"]["norm_groups"][group]
     assert detail["report"]["kind"] == "mbdo"
@@ -166,6 +203,11 @@ async def test_all_377_mbdo_answers_via_api(
         await session.scalars(select(Result).where(Result.attempt_id == UUID(aid)))
     ).all()
     assert len(rows) == 1
+    await session.refresh(attempt)
+    assert attempt.calculation == snapshot
+    result = (await client.get(f"/testing/results/{stored.id}", headers=admin)).json()
+    assert result["validity"] == "indeterminate" and result["is_valid"] is None
+    assert result["validity_flags"] == snapshot["flags"]
 
 
 @pytest.mark.asyncio

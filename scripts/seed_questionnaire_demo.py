@@ -10,11 +10,14 @@ from sqlalchemy import select
 from app.api.modules.testing.interactive.models import QuestionnaireVersion
 from app.api.modules.testing.interactive.schema import (
     AssignAttempt,
+    ImportVersion,
     ReviewAttempt,
     Revision,
     SaveAnswer,
+    StartAttempt,
 )
 from app.api.modules.testing.interactive.service import QuestionnaireService
+from app.api.modules.testing.models import Methodic
 from app.api.modules.users.models import RespondentAssignment, User
 from app.database.engine import SessionFactory, engine
 from app.database.uow import UnitOfWork
@@ -68,41 +71,67 @@ async def main():
                         reason="Локальна демонстрація на синтетичних даних",
                     )
                 )
-        v = await db.scalar(
+        service = QuestionnaireService(UnitOfWork(db))
+        version = await db.scalar(
             select(QuestionnaireVersion).where(
-                QuestionnaireVersion.code == "mbdo",
-                QuestionnaireVersion.version == "source-2026-10-draft-2",
+                QuestionnaireVersion.code == "oscar-local-demo",
+                QuestionnaireVersion.version == "1",
             )
         )
-        if v is None:
-            raise SystemExit("Run alembic upgrade head first")
-        # This activation is solely for demonstrating the interface, not methodological approval.
-        v.status = "published"
+        if version is None:
+            title = "Синтетичний бланк для локальної демонстрації"
+            methodic = Methodic(name=title, category="custom")
+            db.add(methodic)
+            await db.flush()
+            options = [{"value": "yes", "label": "Так"}, {"value": "no", "label": "Ні"}]
+            imported = await service.import_version(ImportVersion(
+                methodic_id=methodic.id,
+                code="oscar-local-demo",
+                version="1",
+                title=title,
+                source="Синтетичні дані для перевірки інтерфейсу",
+                content={
+                    "instructions": "Оберіть будь-яку відповідь у кожному прикладі.",
+                    "requires_consent": True,
+                    "questions": [
+                        {"id": str(number), "text": f"Демонстраційний пункт {number}", "options": options}
+                        for number in (1, 2)
+                    ],
+                },
+                scoring={
+                    "engine": "weighted_sum_v1",
+                    "scales": [{"id": "demo", "label": "Технічна сума", "weights": {
+                        "1": {"yes": 1}, "2": {"yes": 1},
+                    }}],
+                },
+            ))
+            version = await service.version(imported["id"])
+        version.status = "published"
         await db.commit()
-        service = QuestionnaireService(UnitOfWork(db))
         for name in ("demo_respondent", "demo_result"):
             result = await service.assign(
                 AssignAttempt(
-                    version_id=v.id,
+                    version_id=version.id,
                     respondent_id=people[name].id,
                     request_id=uuid.uuid5(
-                        uuid.NAMESPACE_URL, "psy-oscar-demo-mbdo-2:" + name
+                        uuid.NAMESPACE_URL, "psy-oscar-demo-synthetic:" + name
                     ),
-                    norm_group="male",
                 ),
                 people["demo_psychologist"],
             )
             attempt_id = result["id"]
             if name == "demo_result" and result["status"] != "scored":
-                started = await service.start(attempt_id, people[name])
+                started = await service.start(
+                    attempt_id, people[name], StartAttempt(understood=True, consent=True)
+                )
                 revision = started["revision"]
-                for q in v.content["questions"]:
+                for q in version.content["questions"]:
                     answer = await service.answer(
                         attempt_id,
                         q["id"],
                         SaveAnswer(
                             revision=revision,
-                            answer="true" if int(q["id"]) % 2 else "false",
+                            answer=q["options"][0]["value"],
                         ),
                         people[name],
                     )

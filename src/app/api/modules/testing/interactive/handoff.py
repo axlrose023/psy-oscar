@@ -64,6 +64,7 @@ PUBLIC_ATTEMPT_FIELDS = frozenset(
         "submitted_at",
         "norm_group",
         "can_manage",
+        "testing_paused",
         "content",
         "answers",
     }
